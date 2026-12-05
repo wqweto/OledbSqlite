@@ -2531,6 +2531,7 @@ library OledbSqliteHelper
         const LPSTR STR_IID_IRowsetInfo                 = "{0C733A55-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IRowsetLocate               = "{0C733A7D-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IRowsetScroll               = "{0C733A7E-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetExactScroll          = "{0C733A7F-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IRowsetIdentity             = "{0C733A09-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IRowsetBookmark             = "{0C733AC2-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IChapteredRowset            = "{0C733A93-2A1C-11CE-ADE5-00AA0044773D}";
@@ -2541,6 +2542,7 @@ library OledbSqliteHelper
         const LPSTR STR_IID_IRowsetRefresh              = "{0C733AA9-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IRowsetFind                 = "{0C733A9D-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IRowsetIndex                = "{0C733A82-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetCurrentIndex         = "{0C733ABD-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IRowPosition                = "{0C733A94-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IRowPositionChange          = "{0997A571-126E-11D0-9F8A-00A0C9A0631E}";
         const LPSTR STR_IID_IRowsetView                 = "{0C733A99-2A1C-11CE-ADE5-00AA0044773D}";

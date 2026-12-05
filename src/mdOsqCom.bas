@@ -468,7 +468,8 @@ Private Sub pvInitKnownIids()
             "{00000003-0000-0000-C000-000000000046}", "IMarshal", "{00000018-0000-0000-C000-000000000046}", "IStdMarshalInfo", _
             "{0000001B-0000-0000-C000-000000000046}", "IIdentityUnmarshal", "{00020400-0000-0000-C000-000000000046}", "IDispatch", _
             "{B196B283-BAB4-101A-B69C-00AA00341D07}", "IProvideClassInfo", "{94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90}", "IAgileObject", _
-            "{00000019-0000-0000-C000-000000000046}", "IExternalConnection", "{0C733ABD-2A1C-11CE-ADE5-00AA0044773D}", "IRowsetCurrentIndex")
+            "{00000019-0000-0000-C000-000000000046}", "IExternalConnection", STR_IID_IRowsetCurrentIndex, "IRowsetCurrentIndex", _
+            STR_IID_IRowsetExactScroll, "IRowsetExactScroll")
 End Sub
 
 Private Sub pvAddKnownIids(vList As Variant)

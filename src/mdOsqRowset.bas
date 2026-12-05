@@ -21,13 +21,6 @@ Private Const STR_MODULE_NAME As String = "mdOsqRowset"
 Private Declare Function vbaObjSetAddref Lib "msvbvm60" Alias "__vbaObjSetAddref" (oDest As Any, ByVal lSrc As LongPtr) As Long
 
 '=========================================================================
-' Constants and member variables
-'=========================================================================
-
-Private Const STR_IID_IRowsetExactScroll    As String = "{0C733A7F-2A1C-11CE-ADE5-00AA0044773D}"
-Private Const STR_IID_IRowsetCurrentIndex   As String = "{0C733ABD-2A1C-11CE-ADE5-00AA0044773D}"
-
-'=========================================================================
 ' Functions
 '=========================================================================
 
