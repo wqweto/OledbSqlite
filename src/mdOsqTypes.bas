@@ -261,7 +261,7 @@ Public Sub InitMetaColumn(uCol As UcsOsqColumn, sName As String, ByVal lType As 
             .Size = Size
         Case DBTYPE_GUID
             .Size = 16
-        Case DBTYPE_DATE
+        Case DBTYPE_DATE, DBTYPE_UI8
             .Size = 8
         Case DBTYPE_UI4, DBTYPE_I4
             .Size = 4

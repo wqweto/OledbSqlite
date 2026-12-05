@@ -2,7 +2,7 @@ Attribute VB_Name = "mdOsqSchema"
 '=========================================================================
 '
 ' OledbSqlite
-' Schema rowsets of IDBSchemaRowset (TABLES, COLUMNS, PRIMARY_KEYS) built
+' Schema rowsets of IDBSchemaRowset (TABLES, COLUMNS, PRIMARY_KEYS, INDEXES) built
 ' from the SQLite catalog as static rowsets
 '
 '=========================================================================
@@ -55,7 +55,7 @@ Public Function GetSchemaList(ByVal lCountPtr As LongPtr, ByVal lSchemasPtr As L
         GetSchemaList = E_INVALIDARG
         Exit Function
     End If
-    vSchemas = Array(STR_DBSCHEMA_TABLES, STR_DBSCHEMA_COLUMNS, STR_DBSCHEMA_PRIMARY_KEYS)
+    vSchemas = Array(STR_DBSCHEMA_TABLES, STR_DBSCHEMA_COLUMNS, STR_DBSCHEMA_PRIMARY_KEYS, STR_DBSCHEMA_INDEXES)
     lCount = UBound(vSchemas) + 1
     lGuidsPtr = AllocMem(lCount * LNG_GUID_SIZE)
     lMasksPtr = AllocMem(lCount * 4)
@@ -89,8 +89,10 @@ Public Function OpenSchemaRowset(oSession As cOsqSession, uSchema As VBGUID, ByV
         pvBuildTables oSession.frDbHandle, aRestrictions, uRows
     ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_COLUMNS)) Then
         pvBuildColumns oSession, aRestrictions, uRows
-    Else
+    ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_PRIMARY_KEYS)) Then
         pvBuildPrimaryKeys oSession.frDbHandle, aRestrictions, uRows
+    Else
+        pvBuildIndexes oSession.frDbHandle, aRestrictions, uRows
     End If
     Set oRowset = New cOsqRowset
     oRowset.frInitStatic oSession, uRows.Columns, uRows.Values, uRows.RowCount
@@ -104,6 +106,8 @@ Private Function pvGetRestrictionCount(uSchema As VBGUID) As Long
         pvGetRestrictionCount = 4
     ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_PRIMARY_KEYS)) Then
         pvGetRestrictionCount = 3
+    ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_INDEXES)) Then
+        pvGetRestrictionCount = 5
     End If
 End Function
 
@@ -186,6 +190,55 @@ Private Sub pvBuildPrimaryKeys(ByVal hDb As LongPtr, aRestrictions() As Variant,
             hStmt = SqlitePrepare(hDb, "SELECT name, pk FROM pragma_table_info(" & QuoteString(CStr(vTable(1))) & ", " & QuoteString(CStr(vTable(0))) & ") WHERE pk > 0 ORDER BY pk")
             Do While SqliteStep(hDb, hStmt)
                 pvAddRow uRows, Array(Null, vTable(0), vTable(1), SqliteColumnText(hStmt, 0), Null, Null, SqliteColumnValue(hStmt, 1))
+            Loop
+            SqliteFinalize hStmt
+        End If
+    Next
+    Exit Sub
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Sub
+
+'--- restrictions: TABLE_CATALOG, TABLE_SCHEMA, INDEX_NAME, TYPE, TABLE_NAME,
+'--- an INTEGER PRIMARY KEY is the rowid without an index of its own and is listed as the clustered "PRIMARY KEY"
+Private Sub pvBuildIndexes(ByVal hDb As LongPtr, aRestrictions() As Variant, uRows As UcsOsqSchemaRows)
+    Const FUNC_NAME     As String = "pvBuildIndexes"
+    Dim vTable          As Variant
+    Dim sTable          As String
+    Dim sSchema         As String
+    Dim hStmt           As LongPtr
+    Dim sName           As String
+    Dim bClustered      As Boolean
+
+    On Error GoTo EH
+    pvDefineColumns uRows, Array("TABLE_CATALOG", DBTYPE_WSTR, "TABLE_SCHEMA", DBTYPE_WSTR, "TABLE_NAME", DBTYPE_WSTR, "INDEX_CATALOG", DBTYPE_WSTR, _
+        "INDEX_SCHEMA", DBTYPE_WSTR, "INDEX_NAME", DBTYPE_WSTR, "PRIMARY_KEY", DBTYPE_BOOL, "UNIQUE", DBTYPE_BOOL, "CLUSTERED", DBTYPE_BOOL, _
+        "TYPE", DBTYPE_UI2, "FILL_FACTOR", DBTYPE_I4, "INITIAL_SIZE", DBTYPE_I4, "NULLS", DBTYPE_I4, "SORT_BOOKMARKS", DBTYPE_BOOL, _
+        "AUTO_UPDATE", DBTYPE_BOOL, "NULL_COLLATION", DBTYPE_I4, "ORDINAL_POSITION", DBTYPE_UI4, "COLUMN_NAME", DBTYPE_WSTR, "COLUMN_GUID", DBTYPE_GUID, _
+        "COLUMN_PROPID", DBTYPE_UI4, "COLLATION", DBTYPE_I2, "CARDINALITY", DBTYPE_UI8, "PAGES", DBTYPE_I4, "FILTER_CONDITION", DBTYPE_WSTR, _
+        "INTEGRATED", DBTYPE_BOOL)
+    If Not pvMatches(aRestrictions(3), DBPROPVAL_IT_BTREE) Then
+        Exit Sub
+    End If
+    For Each vTable In pvGetTableList(hDb)
+        If vTable(2) <> "VIEW" And pvMatches(aRestrictions(0), Null) And pvMatches(aRestrictions(1), vTable(0)) And pvMatches(aRestrictions(4), vTable(1)) Then
+            sSchema = QuoteString(CStr(vTable(0)))
+            sTable = QuoteString(CStr(vTable(1)))
+            hStmt = SqlitePrepare(hDb, "SELECT 'PRIMARY KEY', 1, 'pk', 1, 1, name, 0 FROM pragma_table_info(" & sTable & ", " & sSchema & ") " & _
+                "WHERE pk > 0 AND NOT EXISTS (SELECT 1 FROM pragma_index_list(" & sTable & ", " & sSchema & ") WHERE origin = 'pk') " & _
+                "UNION ALL SELECT il.name, il.""unique"", il.origin, il.origin = 'pk' AND NOT EXISTS (SELECT 1 FROM pragma_index_xinfo(il.name, " & sSchema & ") WHERE cid = -1), " & _
+                "x.seqno + 1, x.name, x.""desc"" FROM pragma_index_list(" & sTable & ", " & sSchema & ") AS il JOIN pragma_index_xinfo(il.name, " & sSchema & ") AS x " & _
+                "WHERE x.key = 1 ORDER BY 1, 5")
+            Do While SqliteStep(hDb, hStmt)
+                sName = SqliteColumnText(hStmt, 0)
+                If pvMatches(aRestrictions(2), sName) Then
+                    bClustered = (SqliteColumnValue(hStmt, 3) <> 0)
+                    pvAddRow uRows, Array(Null, vTable(0), vTable(1), Null, vTable(0), sName, (SqliteColumnText(hStmt, 2) = "pk"), _
+                        (SqliteColumnValue(hStmt, 1) <> 0), bClustered, DBPROPVAL_IT_BTREE, Null, Null, DBPROPVAL_IN_ALLOWNULL, False, True, _
+                        DBPROPVAL_NC_LOW, SqliteColumnValue(hStmt, 4), SqliteColumnValue(hStmt, 5), Null, Null, _
+                        IIf(SqliteColumnValue(hStmt, 6) <> 0, DB_COLLATION_DESC, DB_COLLATION_ASC), Null, Null, Null, bClustered)
+                End If
             Loop
             SqliteFinalize hStmt
         End If

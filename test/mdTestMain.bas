@@ -845,7 +845,8 @@ Private Sub TestExtras()
     On Error GoTo EH
     TestBegin FUNC_NAME
     sFile = pvCreateDb("extras", STR_UPDATE_TABLE & ";CREATE VIEW vu AS SELECT id, name, amount FROM u WHERE id > 2" & _
-        ";CREATE TABLE w (code TEXT PRIMARY KEY, qty INTEGER) WITHOUT ROWID;INSERT INTO w VALUES ('b', 2), ('a', 1), ('c', 3)")
+        ";CREATE TABLE w (code TEXT PRIMARY KEY, qty INTEGER) WITHOUT ROWID;INSERT INTO w VALUES ('b', 2), ('a', 1), ('c', 3)" & _
+        ";CREATE INDEX ix_u_name_amount ON u (name, amount DESC)")
     TraceLog "=== " & FUNC_NAME
     Set cn = cSqliteDb.OpenConnection(sFile)
     Set rs = New ADODB.Recordset
@@ -929,7 +930,12 @@ Private Sub TestExtras()
     AssertEqual "28|name:False", pvSchemaInfo(cn, adSchemaColumns, "COLUMN_NAME", "IS_NULLABLE", Restrictions:=Array(Empty, Empty, "u", "name")), "schema NOT NULL"
     AssertEqual "8|id:1", pvSchemaInfo(cn, adSchemaPrimaryKeys, "COLUMN_NAME", "ORDINAL", Restrictions:=Array(Empty, Empty, "u")), "schema primary keys"
     AssertEqual "9", pvSchemaInfo(cn, adSchemaTables, "TABLE_NAME", "TABLE_TYPE", Restrictions:=Array(Empty, "other")), "schema restriction without rows"
-    TestLog "  unsupported schema: " & pvSchemaInfo(cn, adSchemaIndexes, "TABLE_NAME", "INDEX_NAME")
+    AssertEqual "25|PRIMARY KEY:id|ix_u_name_amount:name|ix_u_name_amount:amount|sqlite_autoindex_u_1:name", _
+        pvSchemaInfo(cn, adSchemaIndexes, "INDEX_NAME", "COLUMN_NAME", Restrictions:=Array(Empty, Empty, Empty, Empty, "u")), "schema indexes"
+    AssertEqual "25|PRIMARY KEY:True|ix_u_name_amount:False|ix_u_name_amount:False|sqlite_autoindex_u_1:False|sqlite_autoindex_w_1:True", _
+        pvSchemaInfo(cn, adSchemaIndexes, "INDEX_NAME", "CLUSTERED"), "schema indexes clustered"
+    AssertEqual "25|name:1|amount:2", pvSchemaInfo(cn, adSchemaIndexes, "COLUMN_NAME", "COLLATION", Restrictions:=Array(Empty, Empty, "ix_u_name_amount")), "schema index collation"
+    TestLog "  unsupported schema: " & pvSchemaInfo(cn, adSchemaForeignKeys, "PK_TABLE_NAME", "FK_TABLE_NAME")
     cn.Close
     Exit Sub
 EH:
