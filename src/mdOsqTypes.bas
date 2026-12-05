@@ -256,6 +256,8 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     Dim lLen            As LongPtr
     Dim lStatus         As Long
     Dim lValuePtr       As LongPtr
+    Dim oStream         As cOsqStream
+    Dim lStreamPtr      As LongPtr
     Dim lSize           As LongPtr
     Dim lBufferPtr      As LongPtr
 
@@ -273,6 +275,16 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
             Call VariantCopyToPtr(lValuePtr, vValue)
         End If
         lLen = 16
+    ElseIf lType = DBTYPE_IUNKNOWN Then
+        '--- storage object: the consumer reads the value through the stream and releases it
+        Set oStream = New cOsqStream
+        lStreamPtr = oStream.frInit(vValue)
+        lLen = oStream.frSize
+        If (uBinding.dwPart And DBPART_VALUE) <> 0 Then
+            PokePtr lValuePtr, lStreamPtr
+        Else
+            UnkRelease lStreamPtr
+        End If
     ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 And pvIsFastType(lType, DerefInt(VarPtr(vValue))) Then
         lStatus = pvSetFastValue(lType, lValuePtr, uBinding.cbMaxLen, VarPtr(vValue), lLen)
     ElseIf (lType And DBTYPE_BYREF) <> 0 Then

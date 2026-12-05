@@ -256,6 +256,9 @@ sequenceDiagram
 - **Как msadce брои скритите колони** (`rsAdjustColumnsInfo`): ако последната колона от `GetColumnInfo` няма DBID с GUID `DBCOL_SPECIALCOL`, CCE добавя `DBPROP_HIDDENCOLUMNS` към върнатия брой и чете след края на масива (crash в `DBFIELD::dfFillColumnInfo`). Затова скритата колона се връща в `GetColumnInfo` с DBID `DBCOL_SPECIALCOL`/`DBKIND_GUID_NAME`. Така CCE не я брои втори път, а ADO (и server-side) не я показва във `Fields`.
 - CCE на ADO не вика `IRowsetChange`/`IRowsetUpdate` на нашия rowset. Всичко минава през `ICommandWithParameters`, а rows affected идва от `sqlite3_changes()`.
 
+## Резултати от етап 6 (допълнения)
+- **Дълги колони като storage object:** CCE първо опитва да свърже `ISLONG` колоните (TEXT, BLOB без размер) като `DBTYPE_IUNKNOWN` (`ISequentialStream`, части VALUE|STATUS), а при отказ минава на `WSTR|BYREF`. При `rs.Resync` обаче изпълнява `SELECT <колоните> FROM "main"."u" WHERE "id"=?` през Command и свързва дългите колони само като `DBTYPE_IUNKNOWN` с VALUE|LENGTH|STATUS. Без поддръжка това дава „Multiple-step operation generated errors“. Сега accessor-ът приема `DBTYPE_IUNKNOWN` (с `IID_ISequentialStream` или `IID_IUnknown`) за WSTR и BYTES колони, а `GetData` връща `cOsqStream`: read-only `ISequentialStream` върху копие на стойността (текстът като UTF-16), с дължина в байтове. CCE чете по 512 байта, докато не получи по-малко. `Write` връща `STG_E_ACCESSDENIED`. `DBPROP_ISequentialStream` остава False, за да не променя server-side поведението на ADO.
+
 ## Именуване
 - Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteDb`.
 - Вътрешните модули и класове имат префикс `mdOsq*`/`cOsq*` (напр. `mdOsqRowset.bas`, `mdOsqSession.bas`), за да не се борят с кода на EXE-то, когато се вграждат. Изключение са `sqlite3win32*` модулите от TC6.

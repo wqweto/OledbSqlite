@@ -145,7 +145,7 @@ Friend Function frCreateAccessor( _
                 End If
                 .pTypeInfo = 0
             End With
-            lStatus = pvValidateBinding(uAccessor.Bindings(lIdx), lFlags, aColumnTypes, bHasBookmark, bIsCommand)
+            lStatus = pvValidateBinding(uAccessor.Bindings(lIdx), uAccessor.Objects(lIdx), lFlags, aColumnTypes, bHasBookmark, bIsCommand)
             If lStatus <> DBBINDSTATUS_OK Then
                 lBad = lBad + 1
             End If
@@ -240,8 +240,9 @@ EH:
     frGetBindings = ComError(FUNC_NAME)
 End Function
 
-Private Function pvValidateBinding(uBinding As DBBINDING, ByVal lFlags As Long, aColumnTypes() As Long, ByVal bHasBookmark As Boolean, ByVal bIsCommand As Boolean) As Long
+Private Function pvValidateBinding(uBinding As DBBINDING, uObject As DBOBJECT, ByVal lFlags As Long, aColumnTypes() As Long, ByVal bHasBookmark As Boolean, ByVal bIsCommand As Boolean) As Long
     Dim lType           As Long
+    Dim lColumnType     As Long
 
     With uBinding
         If (.dwPart And DBPART_ALL) = 0 Or (.dwPart And Not DBPART_ALL) <> 0 Then
@@ -269,7 +270,17 @@ Private Function pvValidateBinding(uBinding As DBBINDING, ByVal lFlags As Long, 
             pvValidateBinding = DBBINDSTATUS_BADORDINAL
             Exit Function
         End If
-        If CanConvertType(aColumnTypes(.iOrdinal), lType, DBCONVERTFLAGS_COLUMN) <> S_OK Then
+        '--- text and binary columns can be read as a storage object through ISequentialStream
+        lColumnType = aColumnTypes(.iOrdinal)
+        If lType = DBTYPE_IUNKNOWN And (lColumnType = DBTYPE_WSTR Or lColumnType = DBTYPE_BYTES) Then
+            If .pObject <> 0 Then
+                If Not IsEqualGuid(uObject.iid, GuidFromString(STR_IID_ISequentialStream)) And Not IsEqualGuid(uObject.iid, GuidFromString(STR_IID_IUnknown)) Then
+                    pvValidateBinding = DBBINDSTATUS_NOINTERFACE
+                End If
+            End If
+            Exit Function
+        End If
+        If CanConvertType(lColumnType, lType, DBCONVERTFLAGS_COLUMN) <> S_OK Then
             pvValidateBinding = DBBINDSTATUS_UNSUPPORTEDCONVERSION
             Exit Function
         End If

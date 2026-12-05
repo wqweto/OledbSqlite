@@ -56,6 +56,7 @@ Public Enum UcsOsqInterface
     ucsIfcRowsetUpdate
     ucsIfcConnectionPointContainer
     ucsIfcConnectionPoint
+    ucsIfcSequentialStream
     [_ucsIfcMax]
 End Enum
 
@@ -113,6 +114,7 @@ Public Sub ComInit()
     RegisterSessionVtables
     RegisterCommandVtables
     RegisterRowsetVtables
+    RegisterStreamVtables
 End Sub
 
 Public Sub ComRegisterInterface(ByVal eKind As UcsOsqInterface, sIids As String, sName As String, ParamArray Methods() As Variant)

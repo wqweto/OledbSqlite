@@ -63,6 +63,7 @@ Public Sub Main()
     TestUpdate
     TestViews
     TestClientSide
+    TestExtras
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
     End If
@@ -831,6 +832,50 @@ EH:
     TestError FUNC_NAME
 End Sub
 
+Private Sub TestExtras()
+    Const FUNC_NAME     As String = "TestExtras"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("extras", STR_UPDATE_TABLE & ";CREATE VIEW vu AS SELECT id, name, amount FROM u WHERE id > 2")
+    TraceLog "=== " & FUNC_NAME
+    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set rs = New ADODB.Recordset
+    TraceLog "--- server-side static SELECT"
+    rs.Open "SELECT * FROM u WHERE id > 2", cn, adOpenStatic, adLockReadOnly, adCmdText
+    TestLog "  SELECT CursorType=" & rs.CursorType & ", bookmark=" & rs.Supports(adBookmark) & ", RecordCount=" & rs.RecordCount
+    rs.Close
+    TraceLog "--- server-side table find/resync"
+    rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    TestLog "  supports find=" & rs.Supports(adFind) & ", resync=" & rs.Supports(adResync) & ", seek=" & rs.Supports(adSeek) & ", index=" & rs.Supports(adIndex)
+    TestLog "  find: " & pvFindError(rs, "name = 'name 5'") & " id=" & pvTryFieldValue(rs, "id")
+    cn.Execute "UPDATE u SET amount = 99 WHERE id = 5", , adExecuteNoRecords
+    TestLog "  resync: " & pvResyncError(rs) & " amount=" & pvTryFieldValue(rs, "amount")
+    rs.Close
+    TraceLog "--- client-side resync"
+    rs.CursorLocation = adUseClient
+    rs.Open "u", cn, adOpenStatic, adLockOptimistic, adCmdTableDirect
+    rs.Find "id = 6"
+    AssertEqual "note 6", rs!note.Value, "long text through a stream"
+    cn.Execute "UPDATE u SET amount = 66, note = 'changed ' || hex(randomblob(2000)) WHERE id = 6", , adExecuteNoRecords
+    AssertEqual vbNullString, pvResyncError(rs), "client-side Resync"
+    AssertEqual 66, rs!amount.Value, "resynced amount"
+    AssertEqual pvQueryDb(sFile, "SELECT note FROM u WHERE id = 6"), rs!note.Value, "resynced long text"
+    rs!amount.Value = 67
+    AssertEqual vbNullString, pvUpdateError(rs), "update after Resync"
+    rs.Close
+    TraceLog "--- schema"
+    TestLog "  schema tables: " & pvSchemaInfo(cn, adSchemaTables)
+    TestLog "  schema columns: " & pvSchemaInfo(cn, adSchemaColumns)
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
 '--- 100 columns x 100k rows walked like GridEx: bookmarks in blocks of 100, then random rows by bookmark
 Private Sub TestPerformance()
     Const FUNC_NAME     As String = "TestPerformance"
@@ -1027,6 +1072,39 @@ Private Function pvUpdateError(rs As ADODB.Recordset) As String
 EH:
     pvUpdateError = "&H" & Hex$(Err.Number) & " " & Err.Description
     TestLog "  expected error: " & pvUpdateError
+End Function
+
+Private Function pvFindError(rs As ADODB.Recordset, sCriteria As String) As String
+    On Error GoTo EH
+    rs.MoveFirst
+    rs.Find sCriteria
+    Exit Function
+EH:
+    pvFindError = "&H" & Hex$(Err.Number) & " " & Err.Description
+End Function
+
+Private Function pvResyncError(rs As ADODB.Recordset) As String
+    On Error GoTo EH
+    rs.Resync adAffectCurrent, adResyncAllValues
+    Exit Function
+EH:
+    pvResyncError = "&H" & Hex$(Err.Number) & " " & Err.Description
+End Function
+
+Private Function pvSchemaInfo(cn As ADODB.Connection, ByVal eSchema As SchemaEnum) As String
+    Dim rs              As ADODB.Recordset
+
+    On Error GoTo EH
+    Set rs = cn.OpenSchema(eSchema)
+    pvSchemaInfo = "fields=" & rs.Fields.Count
+    Do While Not rs.EOF
+        pvSchemaInfo = pvSchemaInfo & "|" & rs.Fields(2).Value & vbNullString
+        rs.MoveNext
+    Loop
+    rs.Close
+    Exit Function
+EH:
+    pvSchemaInfo = "&H" & Hex$(Err.Number) & " " & Err.Description
 End Function
 
 Private Function pvExecuteError(cn As ADODB.Connection, sSql As String) As String
