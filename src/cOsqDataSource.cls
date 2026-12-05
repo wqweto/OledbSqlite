@@ -42,6 +42,7 @@ Private m_sTempDirectory            As String
 Private m_lRowCacheRows             As Long
 Private m_lBusyTimeoutMs            As Long
 Private m_lTextColumnSize           As Long
+Private m_oFts                      As cOsqFts
 
 '=========================================================================
 ' Error management
@@ -79,6 +80,14 @@ Friend Property Get frIsReadOnly() As Boolean
     frIsReadOnly = (m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_MODE) And DB_MODE_WRITE) = 0
 End Property
 
+Friend Property Get frFts() As cOsqFts
+    If m_oFts Is Nothing Then
+        Set m_oFts = New cOsqFts
+        m_oFts.frInit m_hDb
+    End If
+    Set frFts = m_oFts
+End Property
+
 '=========================================================================
 ' Methods
 '=========================================================================
@@ -89,6 +98,13 @@ End Function
 
 Friend Sub frSessionClosed()
     m_lSessions = m_lSessions - 1
+End Sub
+
+'--- called from Class_Terminate of a rowset so no error handler
+Friend Sub frDropFtsIndexes(sTableSql As String)
+    If Not m_oFts Is Nothing Then
+        m_oFts.frDropIndexes sTableSql
+    End If
 End Sub
 
 '--- IDBInitialize
@@ -130,6 +146,7 @@ Friend Function frUninitialize() As Long
         frUninitialize = DB_E_OBJECTOPEN
         Exit Function
     End If
+    Set m_oFts = Nothing
     SqliteClose m_hDb
     m_hDb = 0
 End Function
@@ -365,6 +382,7 @@ Private Sub Class_Initialize()
 End Sub
 
 Private Sub Class_Terminate()
+    Set m_oFts = Nothing
     SqliteClose m_hDb
     ComDestroyObject m_pHeader
 End Sub

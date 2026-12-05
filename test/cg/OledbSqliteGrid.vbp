@@ -14,6 +14,7 @@ Class=cOsqProperties; ..\..\src\cOsqProperties.cls
 Class=cOsqAccessors; ..\..\src\cOsqAccessors.cls
 Class=cOsqStream; ..\..\src\cOsqStream.cls
 Class=cOsqView; ..\..\src\cOsqView.cls
+Class=cOsqFts; ..\..\src\cOsqFts.cls
 Module=mdOsqGlobals; ..\..\src\mdOsqGlobals.bas
 Module=mdOsqCom; ..\..\src\mdOsqCom.bas
 Module=mdOsqProps; ..\..\src\mdOsqProps.bas

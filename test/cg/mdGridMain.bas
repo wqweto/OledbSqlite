@@ -28,7 +28,7 @@ Public Sub Main()
     Set oForm = New frmGridTest
     If bAuto Then
         oForm.frInit App.Path & "\test_meik.db", App.Path & "\gridtest.log"
-        oForm.frRunAuto
+        oForm.frRunAuto ServerOnly:=(InStr(1, Command$, "/server", vbTextCompare) > 0)
         If InStr(1, Command$, "/stay", vbTextCompare) = 0 Then
             Unload oForm
         End If

@@ -1,6 +1,7 @@
 param(
     [switch]$NoBuild,
     [switch]$Interactive,
+    [switch]$ServerOnly,
     [int]$TimeoutSec = 300,
     [string]$Cdb = 'D:\TEMP\windbg\cdb.exe',
     [string]$Rc = 'C:\Program Files (x86)\Microsoft SDKs\Windows\v7.1A\Bin\RC.Exe'
@@ -10,7 +11,7 @@ param(
 # client and server cursors, runs quick filters and writes the timings to bin\gridtest.log.
 # Breaks only on second chance AVs: VB6 raises error 91 (method call on Nothing) as a first-chance AV,
 # GridEX20 hits hundreds of those under On Error Resume Next.
-# -Interactive starts the form without /auto and without cdb.
+# -Interactive starts the form without /auto and without cdb, -ServerOnly skips the client cursor pass.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $root
@@ -54,7 +55,7 @@ $gridLog = Join-Path $bin 'gridtest.log'
 if (Test-Path $gridLog) { Remove-Item $gridLog }
 # a process started under a debugger gets the slow debug heap otherwise
 $env:_NO_DEBUG_HEAP = '1'
-$proc = Start-Process -FilePath $Cdb -ArgumentList "-y `"$bin;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`" /auto" -PassThru -WindowStyle Hidden
+$proc = Start-Process -FilePath $Cdb -ArgumentList "-y `"$bin;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`" /auto$(if ($ServerOnly) { ' /server' })" -PassThru -WindowStyle Hidden
 $hung = -not $proc.WaitForExit($TimeoutSec * 1000)
 if ($hung) {
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue

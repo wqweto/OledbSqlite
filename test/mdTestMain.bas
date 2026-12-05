@@ -53,6 +53,11 @@ Public Sub Main()
         End If
         pvGetFactory().StartTrace sTraceFile
     End If
+    If InStr(1, Command$, "/chapscan", vbTextCompare) > 0 Then
+        TestChapterScan
+        TestFinish
+        Exit Sub
+    End If
     TestConnection
     TestExecute
     TestParameters
@@ -68,9 +73,11 @@ Public Sub Main()
     TestClientSide
     TestExtras
     TestServerFilter
+    TestFtsFilter
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
         TestRealData
+        TestChapterScan
     End If
     TestFinish
     Exit Sub
@@ -1233,6 +1240,198 @@ Private Function pvEditFiltered(sFile As String, ByVal eLocation As ADODB.Cursor
     cn.Close
 End Function
 
+'--- Field LIKE 'MATCH(query)' on a server cursor is an FTS query: a temp FTS4 index kept in sync with writes,
+'--- refilled after other connections commit, or the database's own FTS table with content= the table
+Private Sub TestFtsFilter()
+    Const FUNC_NAME     As String = "TestFtsFilter"
+    Dim sSql            As String
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim vCase           As Variant
+    Dim cnOther         As ADODB.Connection
+    Dim lTempCount      As Long
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sSql = "CREATE TABLE f (id INTEGER PRIMARY KEY, Code VARCHAR(20), Name VARCHAR(100), Note VARCHAR(50));" & _
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " & _
+        "INSERT INTO f SELECT i, CAST(i AS TEXT), 'name ' || (i * 7919 % 2000), CASE WHEN i % 10 = 0 THEN NULL " & _
+        "WHEN i % 3 = 0 THEN 'Алфа ' || i WHEN i % 3 = 1 THEN 'алфа ' || i ELSE 'БЕТА ' || (i % 7) END FROM n;" & _
+        "CREATE VIEW v AS SELECT * FROM f"
+    sFile = pvCreateDb("fts", sSql)
+    Set cn = pvOpenConnection(sFile)
+    Set rs = pvOpenFilterTable(cn, adUseServer, adLockOptimistic)
+    '--- filter and the WHERE of the rows it has to return
+    For Each vCase In Array( _
+            Array("Note LIKE 'MATCH(алфа)'", "id % 10 <> 0 AND id % 3 <> 2"), _
+            Array("Note LIKE 'MATCH(бета 3)'", "id % 10 <> 0 AND id % 3 = 2 AND id % 7 = 3"), _
+            Array("Note LIKE 'MATCH(алф*)'", "id % 10 <> 0 AND id % 3 <> 2"), _
+            Array("Note LIKE 'MATCH(бета OR 15)'", "id % 10 <> 0 AND (id % 3 = 2 OR id = 15)"), _
+            Array("Note = 'MATCH(алфа 1)'", "id = 1"), _
+            Array("Note <> 'MATCH(алфа)'", "NOT (id % 10 <> 0 AND id % 3 <> 2)"), _
+            Array("Note LIKE 'MATCH(алфа)' AND id < 100", "id < 100 AND id % 10 <> 0 AND id % 3 <> 2"), _
+            Array("Note LIKE 'MATCH(бета)' OR id = 3", "(id % 10 <> 0 AND id % 3 = 2) OR id = 3"), _
+            Array("Name LIKE 'MATCH(NAME)'", "1"), _
+            Array("Note LIKE 'match(алфа)'", "0"), _
+            Array("Note LIKE 'MATCH(алфа'", "0"), _
+            Array("Note LIKE 'MATCH алфа'", "0"))
+        TraceLog "=== " & FUNC_NAME & " " & vCase(0)
+        rs.Filter = vCase(0)
+        AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rs), CStr(vCase(0))
+    Next
+    TraceLog "=== " & FUNC_NAME & " sort"
+    rs.Filter = "Note LIKE 'MATCH(алфа 2*)'"
+    rs.Sort = "id DESC"
+    AssertEqual 298, rs!id.Value, "sorted first id"
+    rs.Sort = vbNullString
+    '--- own writes reach the temp index through its triggers
+    TraceLog "=== " & FUNC_NAME & " writes"
+    rs.Filter = adFilterNone
+    rs.AddNew
+    rs!id.Value = 5000
+    rs!Note.Value = "Гама нова"
+    rs.Update
+    rs.Filter = "Note LIKE 'MATCH(гама)'"
+    AssertEqual 1, rs.RecordCount, "added row matches"
+    rs!Note.Value = "zzz"
+    rs.Update
+    rs.Filter = "Note LIKE 'MATCH(гама)'"
+    AssertEqual 0, rs.RecordCount, "edited row no longer matches"
+    rs.Filter = "Note LIKE 'MATCH(zzz)'"
+    AssertEqual 1, rs.RecordCount, "edited row matches its new text"
+    rs.Delete
+    rs.Filter = "Note LIKE 'MATCH(zzz)'"
+    AssertEqual 0, rs.RecordCount, "deleted row"
+    rs.Close
+    '--- a commit of another connection refills the temp index
+    TraceLog "=== " & FUNC_NAME & " other connection"
+    Set cnOther = pvOpenConnection(sFile)
+    cnOther.Execute "INSERT INTO f (id, Note) VALUES (6000, 'Гама друга')"
+    cnOther.Close
+    Set rs = pvOpenFilterTable(cn, adUseServer, adLockReadOnly)
+    rs.Filter = "Note LIKE 'MATCH(гама)'"
+    AssertEqual 1, rs.RecordCount, "row of another connection"
+    rs.Close
+    '--- a view scrolls over a temp snapshot, its index goes away with the rowset
+    TraceLog "=== " & FUNC_NAME & " view"
+    lTempCount = pvQueryValue(cn, "SELECT count(*) FROM temp.sqlite_master WHERE name LIKE 'osq_fts_%' AND type = 'table'")
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseServer
+    rs.Open "v", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+    rs.Filter = "Note LIKE 'MATCH(бета)'"
+    AssertEqual CLng(pvQueryValue(cn, "SELECT count(*) FROM f WHERE id < 5000 AND id % 10 <> 0 AND id % 3 = 2")), rs.RecordCount, "view"
+    rs.Close
+    Set rs = Nothing
+    AssertEqual lTempCount, CLng(pvQueryValue(cn, "SELECT count(*) FROM temp.sqlite_master WHERE name LIKE 'osq_fts_%' AND type = 'table'")), "view index dropped"
+    cn.Close
+    '--- the database's own FTS table, on a read-only connection
+    TraceLog "=== " & FUNC_NAME & " own fts table"
+    sFile = pvCreateDb("fts_own", sSql & ";CREATE VIRTUAL TABLE f_fts USING fts4(content=""f"", Note, tokenize=unicode61);INSERT INTO f_fts(f_fts) VALUES ('rebuild')")
+    Set cn = pvOpenConnection(sFile, ReadOnly:=True)
+    Set rs = pvOpenFilterTable(cn, adUseServer, adLockReadOnly)
+    rs.Filter = "Note LIKE 'MATCH(алфа)'"
+    AssertEqual pvGetExpectedSignature(cn, "id % 10 <> 0 AND id % 3 <> 2"), pvGetIdsSignature(rs), "own fts table"
+    AssertEqual 0&, CLng(pvQueryValue(cn, "SELECT count(*) FROM temp.sqlite_master WHERE name LIKE 'osq_fts_%'")), "no temp index"
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- pvGetIdsSignature of the rows of f matching sWhere in id order
+Private Function pvGetExpectedSignature(cn As ADODB.Connection, sWhere As String) As String
+    Dim rs              As ADODB.Recordset
+
+    Set rs = cn.Execute("SELECT count(*), coalesce(sum(n * id), 0) FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM f WHERE " & sWhere & ")")
+    pvGetExpectedSignature = rs.Fields(0).Value & " rows, sum " & CDbl(rs.Fields(1).Value) & ", RecordCount " & rs.Fields(0).Value
+End Function
+
+'--- filtered and sorted server recordset of bin\test_meik.db contragents read as GridEX loads it: CacheSize 1,
+'--- MoveFirst/MoveNext to EOF reading every field
+Private Sub TestChapterScan()
+    Const FUNC_NAME     As String = "TestChapterScan"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim vCase           As Variant
+    Dim dblTimer        As Double
+    Dim rsClone         As ADODB.Recordset
+    Dim dblView         As Double
+    Dim lCount          As Long
+    Dim dblMove         As Double
+    Dim dblRead         As Double
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = App.Path & "\test_meik.db"
+    If LenB(Dir$(sFile)) = 0 Then
+        TestLog "  skipped: no " & sFile
+        Exit Sub
+    End If
+    Set cn = pvOpenConnection(sFile, ReadOnly:=True)
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseServer
+    rs.Open "contragents", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+    For Each vCase In Array(Array(vbNullString, vbNullString), Array(vbNullString, "Name"), Array("Name LIKE '*а*'", vbNullString), _
+            Array("Name LIKE '*а*'", "Name"), Array("Name LIKE '*иван*'", "Name"), Array("Name LIKE 'MATCH(ет*)' OR Code LIKE 'MATCH(ет*)'", "CgTypeName DESC, Name"))
+        TraceLog "=== " & FUNC_NAME & " filter " & vCase(0) & " sort " & vCase(1)
+        dblTimer = Timer
+        Set rsClone = rs.Clone(adLockReadOnly)
+        If LenB(vCase(0)) <> 0 Then
+            rsClone.Filter = vCase(0)
+        End If
+        If LenB(vCase(1)) <> 0 Then
+            rsClone.Sort = vCase(1)
+        End If
+        rsClone.CacheSize = 1
+        dblView = Timer - dblTimer
+        dblMove = pvScanRecordset(rsClone, ReadFields:=False)
+        dblRead = pvScanRecordset(rsClone, ReadFields:=True)
+        lCount = rsClone.RecordCount
+        TestLog "  filter '" & vCase(0) & "' sort '" & vCase(1) & "': " & lCount & " rows, view " & Format$(dblView, "0.000") & " s, move " & _
+            Format$(dblMove * 1000000# / IIf(lCount > 0, lCount, 1), "0.0") & " us/row, read " & Format$(dblRead, "0.000") & " s (" & _
+            Format$(dblRead * 1000000# / IIf(lCount > 0, lCount, 1), "0.0") & " us/row)"
+        rsClone.Close
+    Next
+    rs.Close
+    '--- the same rows from a client cursor, what ADO alone costs per row
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseClient
+    rs.Open "SELECT * FROM contragents WHERE Name GLOB '*[Ии][Вв][Аа][Нн]*' ORDER BY Name", cn, adOpenStatic, adLockReadOnly, adCmdText
+    dblMove = pvScanRecordset(rs, ReadFields:=False)
+    dblRead = pvScanRecordset(rs, ReadFields:=True)
+    lCount = rs.RecordCount
+    TestLog "  client '*иван*' sort 'Name': " & lCount & " rows, move " & Format$(dblMove * 1000000# / IIf(lCount > 0, lCount, 1), "0.0") & _
+        " us/row, read " & Format$(dblRead, "0.000") & " s (" & Format$(dblRead * 1000000# / IIf(lCount > 0, lCount, 1), "0.0") & " us/row)"
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- seconds for a MoveFirst/MoveNext loop to EOF, optionally reading every field of every row
+Private Function pvScanRecordset(rs As ADODB.Recordset, ByVal ReadFields As Boolean) As Double
+    Dim dblTimer        As Double
+    Dim oField          As ADODB.Field
+    Dim vValue          As Variant
+
+    dblTimer = Timer
+    If Not (rs.BOF And rs.EOF) Then
+        rs.MoveFirst
+    End If
+    Do While Not rs.EOF
+        If ReadFields Then
+            For Each oField In rs.Fields
+                vValue = oField.Value
+            Next
+        End If
+        rs.MoveNext
+    Loop
+    pvScanRecordset = Timer - dblTimer
+End Function
 '--- customer data exported by test\export-ucsdb.ps1, skipped when bin\test_meik.db is missing
 Private Sub TestRealData()
     Const FUNC_NAME     As String = "TestRealData"

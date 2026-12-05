@@ -1,6 +1,6 @@
 VERSION 5.00
 Object = "{E684D8A3-716C-4E59-AA94-7144C04B0074}#1.1#0"; "GridEX20.ocx"
-Begin VB.Form frmGridTest
+Begin VB.Form frmGridTest 
    Caption         =   "OledbSqlite - GridEX Контрагенти"
    ClientHeight    =   7200
    ClientLeft      =   60
@@ -10,70 +10,56 @@ Begin VB.Form frmGridTest
    ScaleHeight     =   7200
    ScaleWidth      =   12000
    StartUpPosition =   2  'CenterScreen
-   Begin VB.Timer tmrFilter
-      Enabled         =   0   'False
-      Interval        =   300
-      Left            =   11400
-      Top             =   600
-   End
-   Begin VB.TextBox txtFilter
+   Begin VB.TextBox txtFilter 
       Height          =   312
       Left            =   900
       TabIndex        =   1
       Top             =   84
       Width           =   3000
    End
-   Begin VB.CheckBox chkFullSearch
-      Caption         =   "Части от думи"
-      Height          =   312
-      Left            =   4020
-      TabIndex        =   2
-      Top             =   84
-      Width           =   1500
-   End
-   Begin VB.OptionButton optClient
+   Begin VB.OptionButton optClient 
       Caption         =   "Client"
       Height          =   312
-      Left            =   5640
+      Left            =   4020
       TabIndex        =   3
+      Top             =   84
+      Width           =   900
+   End
+   Begin VB.OptionButton optServer 
+      Caption         =   "Server"
+      Height          =   312
+      Left            =   4920
+      TabIndex        =   4
       Top             =   84
       Value           =   -1  'True
       Width           =   900
    End
-   Begin VB.OptionButton optServer
-      Caption         =   "Server"
-      Height          =   312
-      Left            =   6540
-      TabIndex        =   4
-      Top             =   84
-      Width           =   900
-   End
-   Begin VB.CheckBox chkAllColumns
+   Begin VB.CheckBox chkAllColumns 
       Caption         =   "Всички колони"
       Height          =   312
-      Left            =   7560
+      Left            =   5940
       TabIndex        =   5
       Top             =   84
       Width           =   1500
    End
-   Begin VB.CheckBox chkGroup
+   Begin VB.CheckBox chkGroup 
       Caption         =   "Групиране"
       Height          =   312
-      Left            =   9120
+      Left            =   7500
       TabIndex        =   6
       Top             =   84
       Width           =   1260
    End
-   Begin VB.CommandButton cmdLoad
+   Begin VB.CommandButton cmdLoad 
       Caption         =   "Зареди"
       Default         =   -1  'True
       Height          =   336
-      Left            =   10500
+      Left            =   8880
       TabIndex        =   7
       Top             =   72
       Width           =   1200
    End
-   Begin GridEX20.GridEX geList
+   Begin GridEX20.GridEX geList 
       Height          =   6000
       Left            =   84
       TabIndex        =   8
@@ -82,25 +68,37 @@ Begin VB.Form frmGridTest
       _ExtentX        =   20870
       _ExtentY        =   10583
       Version         =   "2.0"
+      AutomaticSort   =   -1  'True
       HoldSortSettings=   -1  'True
       BoundColumnIndex=   ""
       ReplaceColumnIndex=   ""
       MethodHoldFields=   -1  'True
+      ContScroll      =   -1  'True
       Options         =   8
       RecordsetType   =   3
       AllowEdit       =   0   'False
       GroupByBoxVisible=   0   'False
       RowHeaders      =   -1  'True
       DataMode        =   1
+      ColumnHeaderHeight=   252
+      FormatStylesCount=   6
+      FormatStyle(1)  =   "frmGridTest.frx":0000
+      FormatStyle(2)  =   "frmGridTest.frx":015C
+      FormatStyle(3)  =   "frmGridTest.frx":020C
+      FormatStyle(4)  =   "frmGridTest.frx":02C0
+      FormatStyle(5)  =   "frmGridTest.frx":0398
+      FormatStyle(6)  =   "frmGridTest.frx":0450
+      ImageCount      =   0
+      PrinterProperties=   "frmGridTest.frx":0530
    End
-   Begin VB.Label labStatus
+   Begin VB.Label labStatus 
       Height          =   252
       Left            =   84
-      TabIndex        =   9
+      TabIndex        =   2
       Top             =   6600
       Width           =   11832
    End
-   Begin VB.Label labFilter
+   Begin VB.Label labFilter 
       Caption         =   "Филтър:"
       Height          =   252
       Left            =   84
@@ -140,6 +138,7 @@ Private Declare Function IsWindowVisible Lib "user32" (ByVal hWnd As LongPtr) As
 Private Const STR_TABLE_NAME            As String = "contragents"
 Private Const STR_FIELD_NAME            As String = "Name"
 Private Const STR_FIELD_CODE            As String = "Code"
+Private Const STR_TAG_VISIBLE           As String = "visible"
 Private Const STR_FIELD_GROUP           As String = "DimValueName"
 Private Const LNG_MARGIN                As Long = 84
 
@@ -168,8 +167,8 @@ Friend Sub frInit(sDbFile As String, sLogFile As String)
     labStatus.Caption = m_sDbFile
 End Sub
 
-'--- loads both cursor locations and runs a few quick filters, timings go to the log
-Friend Sub frRunAuto()
+'--- loads both cursor locations (only server with ServerOnly) and runs a few quick filters, timings go to the log
+Friend Sub frRunAuto(Optional ByVal ServerOnly As Boolean)
     Const FUNC_NAME     As String = "frRunAuto"
     Dim vServer         As Variant
     Dim vText           As Variant
@@ -179,30 +178,32 @@ Friend Sub frRunAuto()
     Show
     DoEvents
     pvLog "window visible " & (IsWindowVisible(hWnd) <> 0)
-    For Each vServer In Array(False, True)
+    For Each vServer In IIf(ServerOnly, Array(True), Array(False, True))
         optServer.Value = vServer
         optClient.Value = Not vServer
         pvLoad
-        For Each vText In Array("а", "ал", "ООД", "1", "/1", "ет|ал")
+        For Each vText In Array("а", "ал", "ООД", "1", "/1", "ет|ал", "ет ал", "ет OR ал", "*ет ал")
             txtFilter.Text = vText
             pvApplyFilter
             DoEvents
         Next
-        chkFullSearch.Value = vbChecked
-        txtFilter.Text = "ет ал"
-        pvApplyFilter
-        chkFullSearch.Value = vbUnchecked
         txtFilter.Text = vbNullString
         pvApplyFilter
         pvMeasureSort vbNullString
         pvMeasureSort "Name"
         pvMeasureSort "CgTypeName DESC, Name"
         chkAllColumns.Value = vbChecked
-        pvRebind "all columns"
+        pvApplyColumnOptions
         chkAllColumns.Value = vbUnchecked
-        chkGroup.Value = vbChecked
+        pvApplyColumnOptions
+        geList.Groups.Add geList.Columns(STR_FIELD_GROUP).Index, jgexSortAscending
         pvRebind "grouped"
-        chkGroup.Value = vbUnchecked
+        txtFilter.Text = "ет"
+        pvApplyFilter
+        pvLog "groups after filter " & geList.Groups.Count & ", sort keys " & geList.SortKeys.Count & ", box " & geList.GroupByBoxVisible
+        txtFilter.Text = vbNullString
+        pvApplyFilter
+        geList.Groups.Clear
         pvRebind "default"
         DoEvents
     Next
@@ -220,7 +221,6 @@ Private Sub pvLoad()
 
     On Error GoTo EH
     Screen.MousePointer = vbHourglass
-    tmrFilter.Enabled = False
     Set geList.ADORecordset = Nothing
     Set m_oBound = Nothing
     Set m_oList = Nothing
@@ -273,12 +273,11 @@ Private Sub pvApplyFilter()
     Dim sStatus         As String
 
     On Error GoTo EH
-    tmrFilter.Enabled = False
     If m_oList Is Nothing Then
         Exit Sub
     End If
     Screen.MousePointer = vbHourglass
-    sFilter = pvBuildFilter(txtFilter.Text, FullSearch:=(chkFullSearch.Value = vbChecked))
+    sFilter = pvBuildFilter(txtFilter.Text, UseMatch:=optServer.Value)
     dblStart = pvGetTimer()
     If LenB(sFilter) = 0 Then
         Set oRs = m_oList
@@ -290,8 +289,8 @@ Private Sub pvApplyFilter()
     dblStart = pvGetTimer()
     pvBindGrid oRs
     dblBind = pvGetTimer() - dblStart
-    sStatus = pvGetCursorName() & " filter '" & txtFilter.Text & "'" & IIf(chkFullSearch.Value = vbChecked, " (full)", vbNullString) & ": " & _
-        oRs.RecordCount & " rows, filter " & pvFormatSeconds(dblFilter) & ", bind " & pvFormatSeconds(dblBind) & ", grid rows " & geList.RowCount
+    sStatus = pvGetCursorName() & " filter '" & txtFilter.Text & "': " & _
+        oRs.RecordCount & " rows, filter " & pvFormatSeconds(dblFilter) & ", bind " & pvFormatSeconds(dblBind) & ", grid rows " & geList.RowCount & ", Filter = " & IIf(LenB(sFilter) <> 0, sFilter, "(none)")
     labStatus.Caption = m_sLoadStatus & " | " & sStatus
     pvLog sStatus
 QH:
@@ -302,7 +301,7 @@ EH:
     Resume QH
 End Sub
 
-'--- rebinds the current recordset after a column layout change
+'--- rebinds the current recordset after a column option changed, columns are held so sort and groups of the user stay
 Private Sub pvRebind(sReason As String)
     Const FUNC_NAME     As String = "pvRebind"
     Dim oRs             As ADODB.Recordset
@@ -310,14 +309,12 @@ Private Sub pvRebind(sReason As String)
     Dim sStatus         As String
 
     On Error GoTo EH
+    pvApplyColumnOptions
     If m_oBound Is Nothing Then
-        pvInitColumns
         Exit Sub
     End If
     Screen.MousePointer = vbHourglass
     Set oRs = m_oBound
-    Set geList.ADORecordset = Nothing
-    pvInitColumns
     dblStart = pvGetTimer()
     pvBindGrid oRs
     sStatus = pvGetCursorName() & " rebind " & sReason & ": bind " & pvFormatSeconds(pvGetTimer() - dblStart) & ", grid rows " & geList.RowCount
@@ -364,8 +361,10 @@ EH:
     Resume QH
 End Sub
 
+'--- HoldSortSettings has to be set before each Set ADORecordset or the grid drops its groups and sort keys
 Private Sub pvBindGrid(oRs As ADODB.Recordset)
     With geList
+        .HoldSortSettings = True
         .HoldFields
         Set .ADORecordset = oRs
         '--- the grid posts itself a message to sort/group on next paint, timings include it
@@ -381,6 +380,17 @@ Private Sub pvBindGrid(oRs As ADODB.Recordset)
     Set m_oBound = oRs
 End Sub
 
+'--- column visibility from chkAllColumns and the group by box from chkGroup, groups and sort keys stay
+Private Sub pvApplyColumnOptions()
+    Dim oCol            As JSColumn
+
+    With geList
+        For Each oCol In .Columns
+            oCol.Visible = (oCol.Tag = STR_TAG_VISIBLE Or chkAllColumns.Value = vbChecked)
+        Next
+        .GroupByBoxVisible = (chkGroup.Value = vbChecked)
+    End With
+End Sub
 '--- columns, widths and captions from Dreem's ctxContragents, the picture columns are skipped
 Private Sub pvInitColumns()
     With geList
@@ -436,10 +446,6 @@ Private Sub pvInitColumns()
     pvAddColumn "CgForInvoiceName", 2000, "Контрагент за фактуриране"
     pvAddColumn "RequiredInvDoc", 800, "Данъчен документ"
     With geList
-        .SortKeys.Add .Columns(STR_FIELD_NAME).Index, jgexSortAscending
-        If chkGroup.Value = vbChecked Then
-            .Groups.Add .Columns(STR_FIELD_GROUP).Index, jgexSortAscending
-        End If
         .GroupByBoxVisible = (chkGroup.Value = vbChecked)
     End With
 End Sub
@@ -464,6 +470,9 @@ Private Sub pvAddColumn( _
         .DataField = sField
         .Width = lWidth
         .Visible = Visible Or (chkAllColumns.Value = vbChecked)
+        If Visible Then
+            .Tag = STR_TAG_VISIBLE
+        End If
         If Numeric Then
             .SortType = jgexSortTypeNumeric
         End If
@@ -476,13 +485,10 @@ Private Sub pvAddColumn( _
     End With
 End Sub
 
-'--- as Dreem's name tool: Name or Code starting with the text, / searches only codes, | separates alternatives
-'--- and full search matches every word anywhere in the field
-Private Function pvBuildFilter(ByVal sText As String, Optional ByVal FullSearch As Boolean) As String
+'--- as Dreem's name tool: Name or Code, / searches only codes, | separates alternatives, see pvBuildAltFilter
+Private Function pvBuildFilter(ByVal sText As String, Optional ByVal UseMatch As Boolean) As String
     Dim vFields         As Variant
     Dim vAlt            As Variant
-    Dim vField          As Variant
-    Dim sTerm           As String
 
     sText = Trim$(sText)
     vFields = Array(STR_FIELD_NAME, STR_FIELD_CODE)
@@ -491,38 +497,75 @@ Private Function pvBuildFilter(ByVal sText As String, Optional ByVal FullSearch 
         sText = Mid$(sText, 2)
     End If
     For Each vAlt In Split(sText, "|")
-        vAlt = Trim$(vAlt)
-        If LenB(vAlt) <> 0 Then
-            For Each vField In vFields
-                sTerm = pvBuildLikeTerm(CStr(vField), CStr(vAlt), FullSearch:=FullSearch)
-                If LenB(sTerm) <> 0 Then
-                    If LenB(pvBuildFilter) <> 0 Then
-                        pvBuildFilter = pvBuildFilter & " OR "
-                    End If
-                    pvBuildFilter = pvBuildFilter & "(" & sTerm & ")"
-                End If
-            Next
-        End If
+        pvBuildFilter = pvJoinOr(pvBuildFilter, pvBuildAltFilter(Trim$(vAlt), vFields, UseMatch))
     Next
 End Function
 
-Private Function pvBuildLikeTerm(sField As String, sValue As String, Optional ByVal FullSearch As Boolean) As String
+'--- a word starting with * gives Field LIKE '*aaa*' OR Field LIKE '*bbb*', else with UseMatch the words become
+'--- FTS prefixes as in Field LIKE 'MATCH(aaa* bbb*)' (AND, OR and NOT stay operators), else Field LIKE 'aaa bbb*'
+Private Function pvBuildAltFilter(sText As String, vFields As Variant, ByVal UseMatch As Boolean) As String
     Dim vWord           As Variant
+    Dim bContains       As Boolean
+    Dim sTerm           As String
+    Dim vField          As Variant
+    Dim sQuery          As String
 
-    If Not FullSearch Then
-        pvBuildLikeTerm = sField & " LIKE '" & Replace(sValue, "'", "''") & "*'"
+    If LenB(sText) = 0 Then
         Exit Function
     End If
-    For Each vWord In Split(sValue, " ")
-        If LenB(vWord) <> 0 Then
-            If LenB(pvBuildLikeTerm) <> 0 Then
-                pvBuildLikeTerm = pvBuildLikeTerm & " AND "
-            End If
-            pvBuildLikeTerm = pvBuildLikeTerm & sField & " LIKE '*" & Replace(vWord, "'", "''") & "*'"
+    For Each vWord In Split(sText, " ")
+        If Left$(vWord, 1) = "*" Then
+            bContains = True
         End If
     Next
+    If bContains Then
+        For Each vWord In Split(sText, " ")
+            sTerm = vWord
+            Do While Left$(sTerm, 1) = "*"
+                sTerm = Mid$(sTerm, 2)
+            Loop
+            Do While Right$(sTerm, 1) = "*"
+                sTerm = Left$(sTerm, Len(sTerm) - 1)
+            Loop
+            If LenB(sTerm) <> 0 Then
+                For Each vField In vFields
+                    pvBuildAltFilter = pvJoinOr(pvBuildAltFilter, vField & " LIKE '*" & Replace(sTerm, "'", "''") & "*'")
+                Next
+            End If
+        Next
+    ElseIf UseMatch Then
+        For Each vWord In Split(sText, " ")
+            sTerm = vWord
+            Select Case sTerm
+            Case vbNullString, "AND", "OR", "NOT"
+            Case Else
+                If Right$(sTerm, 1) <> "*" Then
+                    sTerm = sTerm & "*"
+                End If
+            End Select
+            If LenB(sTerm) <> 0 Then
+                sQuery = sQuery & IIf(LenB(sQuery) <> 0, " ", vbNullString) & sTerm
+            End If
+        Next
+        For Each vField In vFields
+            pvBuildAltFilter = pvJoinOr(pvBuildAltFilter, vField & " LIKE 'MATCH(" & Replace(sQuery, "'", "''") & ")'")
+        Next
+    Else
+        For Each vField In vFields
+            pvBuildAltFilter = pvJoinOr(pvBuildAltFilter, vField & " LIKE '" & Replace(sText, "'", "''") & "*'")
+        Next
+    End If
 End Function
 
+Private Function pvJoinOr(sLeft As String, sRight As String) As String
+    If LenB(sLeft) = 0 Then
+        pvJoinOr = sRight
+    ElseIf LenB(sRight) = 0 Then
+        pvJoinOr = sLeft
+    Else
+        pvJoinOr = sLeft & " OR " & sRight
+    End If
+End Function
 '--- Name inversions between neighbour rows in the first lRows rows of the grid, 0 when it is sorted
 Private Function pvCountUnsorted(ByVal lRows As Long) As Long
     Dim oRs             As ADODB.Recordset
@@ -600,8 +643,7 @@ Private Sub txtFilter_Change()
     If m_bAuto Then
         Exit Sub
     End If
-    tmrFilter.Enabled = False
-    tmrFilter.Enabled = True
+    pvApplyFilter
 End Sub
 
 Private Sub txtFilter_KeyDown(KeyCode As Integer, Shift As Integer)
@@ -610,34 +652,31 @@ Private Sub txtFilter_KeyDown(KeyCode As Integer, Shift As Integer)
     End If
 End Sub
 
-Private Sub tmrFilter_Timer()
-    pvApplyFilter
-End Sub
-
-Private Sub chkFullSearch_Click()
-    If m_bAuto Then
-        Exit Sub
-    End If
-    pvApplyFilter
-End Sub
 
 Private Sub chkAllColumns_Click()
     If m_bAuto Then
         Exit Sub
     End If
-    pvRebind "all columns"
+    pvApplyColumnOptions
 End Sub
 
 Private Sub chkGroup_Click()
     If m_bAuto Then
         Exit Sub
     End If
-    pvRebind "grouped"
+    pvApplyColumnOptions
 End Sub
 
 '=========================================================================
 ' Base class events
 '=========================================================================
+
+Private Sub Form_Activate()
+    If m_bAuto Or Not m_oList Is Nothing Then
+        Exit Sub
+    End If
+    pvLoad
+End Sub
 
 Private Sub Form_Resize()
     Dim sngTop          As Single
@@ -661,7 +700,6 @@ Private Sub Form_Resize()
 End Sub
 
 Private Sub Form_Unload(Cancel As Integer)
-    tmrFilter.Enabled = False
     Set geList.ADORecordset = Nothing
     Set m_oBound = Nothing
     Set m_oList = Nothing

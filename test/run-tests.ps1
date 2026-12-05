@@ -3,6 +3,7 @@ param(
     [switch]$NoBuild,
     [switch]$PageHeap,
     [switch]$Perf,
+    [switch]$ChapterScan,
     [int]$TimeoutSec = 120,
     [string]$Cdb = 'D:\TEMP\windbg\cdb.exe'
 )
@@ -48,6 +49,7 @@ if (Test-Path $testLog) { Remove-Item $testLog }
 $cdbArgs = "-y `"$bin;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`""
 if ($Trace) { $cdbArgs += ' /trace' }
 if ($Perf) { $cdbArgs += ' /perf' }
+if ($ChapterScan) { $cdbArgs += ' /chapscan' }
 if ($PageHeap) { & $gflags /p /enable OledbSqliteTest.exe /full | Out-Null }
 try {
     $proc = Start-Process -FilePath $Cdb -ArgumentList $cdbArgs -PassThru -WindowStyle Hidden

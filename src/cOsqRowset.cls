@@ -95,6 +95,8 @@ Private m_oProps                    As cOsqProperties
 Private m_oAccessors                As cOsqAccessors
 Private m_eMode                     As UcsOsqRowsetMode
 Private m_sTableSql                 As String
+Private m_sSchemaName               As String
+Private m_sTableName                As String
 Private m_aColumns()                As UcsOsqColumn
 Private m_lColumnCount              As Long
 Private m_aColumnTypes()            As Long
@@ -310,6 +312,21 @@ Friend Function frGetColumnExpr(ByVal lOrdinal As Long) As String
     Else
         frGetColumnExpr = QuoteIdentifier(m_aColumns(lOrdinal - 1).Name)
     End If
+End Function
+
+'--- condition on column lOrdinal matching the FTS query in parameter sParam, through an FTS table of the
+'--- database for a base table or a temp index (a snapshot has no base table and does not change)
+Friend Function frGetMatchExpr(ByVal lOrdinal As Long, sParam As String) As String
+    Dim sSchema         As String
+    Dim sTable          As String
+    Dim bTrack          As Boolean
+
+    If LenB(m_sSnapshotSql) = 0 Then
+        sSchema = m_sSchemaName
+        sTable = m_sTableName
+        bTrack = Not m_oSession.frDataSource.frIsReadOnly
+    End If
+    frGetMatchExpr = m_oSession.frDataSource.frFts.frGetMatchExpr(sSchema, sTable, m_sTableSql, m_sRowid, m_aColumns(lOrdinal - 1).Name, frGetColumnExpr(lOrdinal), bTrack, sParam)
 End Function
 
 '--- chapter of the rows matching sWhere (all rows when empty) in the order of sOrderBy, keyset order when empty,
@@ -1849,6 +1866,8 @@ Private Function pvResolveTable(sTable As String) As String
             vType = pvQueryType(CStr(vSchema), aParts(0))
             If Not IsEmpty(vType) Then
                 m_sTableSql = QuoteIdentifier(CStr(vSchema)) & "." & QuoteIdentifier(aParts(0))
+                m_sSchemaName = vSchema
+                m_sTableName = aParts(0)
                 pvResolveTable = vType
                 Exit Function
             End If
@@ -1857,6 +1876,8 @@ Private Function pvResolveTable(sTable As String) As String
         vType = pvQueryType(aParts(0), aParts(1))
         If Not IsEmpty(vType) Then
             m_sTableSql = QuoteIdentifier(aParts(0)) & "." & QuoteIdentifier(aParts(1))
+            m_sSchemaName = aParts(0)
+            m_sTableName = aParts(1)
             pvResolveTable = vType
         End If
     End If
@@ -3652,6 +3673,7 @@ Private Sub Class_Terminate()
     SqliteFinalize m_hStmt
     SqliteFinalize m_hBlockStmt
     If LenB(m_sSnapshotSql) <> 0 Then
+        m_oSession.frDataSource.frDropFtsIndexes m_sSnapshotSql
         SqliteExecQuiet m_oSession.frDbHandle, "DROP TABLE IF EXISTS " & m_sSnapshotSql
     End If
     ComDestroyObject m_pHeader

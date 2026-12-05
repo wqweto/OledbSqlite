@@ -24,6 +24,9 @@ Attribute VB_Exposed = False
 ' and width ignored), LIKE patterns become GLOB with a [Xx] class per
 ' letter (Unicode aware, unlike NOCASE and LIKE).
 '
+' Field LIKE 'MATCH(query)' (or = / <>) runs query as an FTS query on the
+' column, see cOsqFts for where the full-text index comes from.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -34,6 +37,8 @@ Private Const STR_MODULE_NAME As String = "cOsqView"
 '=========================================================================
 
 Private Const DBCOMPAREOPS_MODIFIERS    As Long = DBCOMPAREOPS_CASESENSITIVE Or DBCOMPAREOPS_CASEINSENSITIVE
+Private Const STR_MATCH_PREFIX          As String = "MATCH("
+Private Const STR_MATCH_SUFFIX          As String = ")"
 
 Private m_pHeader                   As LongPtr
 Private m_oRowset                   As cOsqRowset
@@ -47,6 +52,8 @@ Private m_aFilterValues()           As Variant
 Private m_sWhere                    As String
 Private m_aParams()                 As Variant
 Private m_lParamCount               As Long
+Private m_aMatchOrdinals()          As Long
+Private m_lMatchCount               As Long
 Private m_lSortCount                As Long
 Private m_aSortColumns()            As Long
 Private m_aSortOrders()             As Long
@@ -84,7 +91,7 @@ End Function
 '--- filter and sort as one value, a chapter keeps it to recreate its view
 Friend Function frGetSpec() As Variant
     frGetSpec = Array(m_lFilterRows, m_lFilterBindCount, m_baFilterBindings, m_aFilterOps, m_aFilterValues, m_sWhere, m_aParams, m_lParamCount, _
-        m_lSortCount, m_aSortColumns, m_aSortOrders, m_sOrderBy)
+        m_lSortCount, m_aSortColumns, m_aSortOrders, m_sOrderBy, m_aMatchOrdinals, m_lMatchCount)
 End Function
 
 Friend Sub frSetSpec(vSpec As Variant)
@@ -100,6 +107,8 @@ Friend Sub frSetSpec(vSpec As Variant)
     m_aSortColumns = vSpec(9)
     m_aSortOrders = vSpec(10)
     m_sOrderBy = vSpec(11)
+    m_aMatchOrdinals = vSpec(12)
+    m_lMatchCount = vSpec(13)
 End Sub
 
 '--- IViewChapter
@@ -114,8 +123,14 @@ End Function
 
 Friend Function frOpenViewChapter(ByVal hSource As LongPtr, ByVal lChapterPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frOpenViewChapter"
+    Dim lIdx            As Long
+    Dim sExpr           As String
 
     On Error GoTo EH
+    '--- recreates or refills temp full-text indexes gone away or stale since SetFilter
+    For lIdx = 0 To m_lMatchCount - 1
+        sExpr = m_oRowset.frGetMatchExpr(m_aMatchOrdinals(lIdx), "?")
+    Next
     frOpenViewChapter = m_oRowset.frOpenChapter(m_sWhere, m_aParams, m_lParamCount, m_sOrderBy, hSource, frGetSpec(), lChapterPtr)
     Exit Function
 EH:
@@ -140,6 +155,8 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
     Dim sRow            As String
     Dim lItem           As Long
     Dim lStatus         As Long
+    Dim aMatchOrdinals() As Long
+    Dim lMatchCount     As Long
     Dim lParamCount     As Long
     Dim sExpr           As String
     Dim sWhere          As String
@@ -150,6 +167,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
         m_lFilterBindCount = 0
         m_sWhere = vbNullString
         m_lParamCount = 0
+        m_lMatchCount = 0
         Exit Function
     End If
     If Not m_oAccessors.frIsValid(hAccessor) Then
@@ -171,6 +189,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
     ReDim aOps(0 To lRows * lBindCount) As Long
     ReDim aValues(0 To lRows * lBindCount) As Variant
     ReDim aParams(0 To lRows * lBindCount) As Variant
+    ReDim aMatchOrdinals(0 To lRows * lBindCount) As Long
     For lIdx = 0 To lBindCount - 1
         m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
         CopyMem VarPtr(baBindings(lIdx * lBindingSize)), VarPtr(uBinding), lBindingSize
@@ -187,7 +206,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
                     frSetFilter = DB_E_ERRORSOCCURRED
                     Exit Function
                 End If
-                frSetFilter = pvBuildCondition(uBinding.iOrdinal, aOps(lItem), aValues(lItem), aParams, lParamCount, sExpr)
+                frSetFilter = pvBuildCondition(uBinding.iOrdinal, aOps(lItem), aValues(lItem), aParams, lParamCount, aMatchOrdinals, lMatchCount, sExpr)
                 If frSetFilter < 0 Then
                     Exit Function
                 End If
@@ -210,6 +229,8 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
     m_sWhere = sWhere
     m_aParams = aParams
     m_lParamCount = lParamCount
+    m_aMatchOrdinals = aMatchOrdinals
+    m_lMatchCount = lMatchCount
     Exit Function
 EH:
     frSetFilter = ComError(FUNC_NAME)
@@ -376,8 +397,10 @@ Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As L
     frMapColumnIDs = m_oRowset.frMapColumnIDs(lCount, lColumnIdsPtr, lColumnsPtr)
 End Function
 
-'--- SQL condition for one criteria binding, empty for DBCOMPAREOPS_IGNORE, values become parameters
-Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vValue As Variant, aParams() As Variant, lParamCount As Long, sExpr As String) As Long
+'--- SQL condition for one criteria binding, empty for DBCOMPAREOPS_IGNORE, values become parameters,
+'--- the columns of 'MATCH(query)' criteria are added to aMatchOrdinals
+Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vValue As Variant, aParams() As Variant, lParamCount As Long, _
+            aMatchOrdinals() As Long, lMatchCount As Long, sExpr As String) As Long
     Dim lBaseOp         As Long
     Dim sColumn         As String
     Dim bCaseSensitive  As Boolean
@@ -412,6 +435,18 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
             pvBuildCondition = DB_E_BADCOMPAREOP
         End Select
         Exit Function
+    End If
+    If bText And (lBaseOp = DBCOMPAREOPS_EQ Or lBaseOp = DBCOMPAREOPS_NE) And VarType(vValue) = vbString Then
+        If Left$(vValue, Len(STR_MATCH_PREFIX)) = STR_MATCH_PREFIX And Right$(vValue, Len(STR_MATCH_SUFFIX)) = STR_MATCH_SUFFIX Then
+            sPattern = Mid$(vValue, Len(STR_MATCH_PREFIX) + 1, Len(vValue) - Len(STR_MATCH_PREFIX) - Len(STR_MATCH_SUFFIX))
+            sExpr = m_oRowset.frGetMatchExpr(lOrdinal, pvAddParam(sPattern, aParams, lParamCount))
+            aMatchOrdinals(lMatchCount) = lOrdinal
+            lMatchCount = lMatchCount + 1
+            If lBaseOp = DBCOMPAREOPS_NE Then
+                sExpr = "NOT (" & sExpr & ")"
+            End If
+            Exit Function
+        End If
     End If
     Select Case lBaseOp
     Case DBCOMPAREOPS_LT, DBCOMPAREOPS_LE, DBCOMPAREOPS_EQ, DBCOMPAREOPS_GE, DBCOMPAREOPS_GT, DBCOMPAREOPS_NE
@@ -509,7 +544,7 @@ End Function
 '=========================================================================
 
 Private Sub Class_Initialize()
-    m_pHeader =ComCreateObject(ObjPtr(Me), Array(ucsIfcViewChapter, ucsIfcViewFilter, ucsIfcViewSort, ucsIfcViewAccessor, ucsIfcViewColumnsInfo, _
+    m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcViewChapter, ucsIfcViewFilter, ucsIfcViewSort, ucsIfcViewAccessor, ucsIfcViewColumnsInfo, _
         ucsIfcSupportErrorInfo))
 End Sub
 
