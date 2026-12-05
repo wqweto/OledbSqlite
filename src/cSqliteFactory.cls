@@ -36,9 +36,8 @@ Private Const STR_MODULE_NAME As String = "cSqliteFactory"
 '                      Filename)
 '   Mode            -- Read (or ReadOnly) opens the file read-only, anything else
 '                      opens it read/write (default)
-'   CacheSizeMB     -- page cache of the main database in MB (default 100)
-'   TempCacheSizeMB -- page cache of the temp database in MB (default 20), used
-'                      by sorting and by snapshots of views/WITHOUT ROWID tables
+'   CacheSizeMB     -- page cache of the main database in MB (default 100), the
+'                      temp database (snapshots) gets another 20% of it
 '   TempDirectory   -- folder for SQLite temp files (default system temp folder)
 '   RowCacheRows    -- rows cached by server-side cursors (default 1000, in
 '                      blocks of 100, at least 2 blocks)

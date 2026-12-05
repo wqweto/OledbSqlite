@@ -137,8 +137,7 @@ sequenceDiagram
 ### Памет
 | Ключ в connection string-а на `SqliteOpenConnection` | Значение |
 |---|---|
-| `CacheSizeMB` | `PRAGMA main.cache_size`, page cache на основната база |
-| `TempCacheSizeMB` | `PRAGMA temp.cache_size` (snapshot-ите на views и temp таблиците) |
+| `CacheSizeMB` | `PRAGMA main.cache_size`, page cache на основната база. `PRAGMA temp.cache_size` (snapshot-ите и temp таблиците) е винаги 20% от него |
 | `TempDirectory` | `sqlite3_win32_set_directory16` (по подразбиране `%TEMP%`) |
 | `RowCacheRows` | LRU кеш на провайдъра (около 1000 реда) |
 | `Data Source` (`Database`, `Filename`), `Mode=Read` | файлът и отваряне само за четене. Стойностите могат да са в `""` или `'` |
@@ -240,7 +239,7 @@ sequenceDiagram
 
 ## Резултати от етап 4 (views, server-side)
 - View с искано скролиране или bookmark-и (всичко освен `adOpenForwardOnly`) се копира в `temp."osq_snapshot_<адрес>"` със същите имена на колони и декларирани типове (`CREATE TABLE` + `INSERT … SELECT * FROM v`). После се чете с keyset кода от етап 2: типовете идват от декларациите, а колоните без тип се определят по първата не-NULL стойност в snapshot-а. Редът на view-то се запазва (rowid 1..N).
-- Вместо отделна scratch база (`ATTACH ''`) се ползва `temp` схемата. Тя е на диск (`temp_store = FILE`), има свой `cache_size` (`TempCacheSizeMB`) и остава записваема и при read-only връзка. Масивът с ключове остава (8 B/ред), за да няма отделен код за snapshot-а.
+- Вместо отделна scratch база (`ATTACH ''`) се ползва `temp` схемата. Тя е на диск (`temp_store = FILE`), има свой `cache_size` (20% от `CacheSizeMB`) и остава записваема и при read-only връзка. Масивът с ключове остава (8 B/ред), за да няма отделен код за snapshot-а.
 - Snapshot-ът се трие в `Class_Terminate` на rowset-а (`rs.Close`). `rs.Requery` освобождава rowset-а и вика пак `OpenRowset`, т.е. взема нов snapshot. Промени в таблиците след отварянето не се виждат.
 - View-тата са само за четене. При `adLockOptimistic` ADO получава `adLockReadOnly`. `adOpenForwardOnly` чете view-то поточно без snapshot.
 - Snapshot на view върху 100 колони × 100k реда се отваря за 0.49 s под cdb, а паметта остава ≈ 115 MB.

@@ -109,7 +109,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 ## Stage 4 View Snapshot Results (2026-12-05)
 
-- Scrollable view = snapshot in `temp."osq_snapshot_<ObjPtr>"` (same column names + decltypes, `INSERT … SELECT * FROM v`), then read by the stage-2 keyset code; dropped in `Class_Terminate`. Uses the `temp` schema (disk, `TempCacheSizeMB`, writable on read-only connections) instead of `ATTACH ''`; keys array kept for simplicity.
+- Scrollable view = snapshot in `temp."osq_snapshot_<ObjPtr>"` (same column names + decltypes, `INSERT … SELECT * FROM v`), then read by the stage-2 keyset code; dropped in `Class_Terminate`. Uses the `temp` schema (disk, cache = 20% of `CacheSizeMB`, writable on read-only connections) instead of `ATTACH ''`; keys array kept for simplicity.
 - `rs.Requery` = release + new `OpenRowset` → new snapshot. Views are read-only (optimistic → `adLockReadOnly`); forward-only streams without snapshot. 100 cols × 100k snapshot opens in 0.49 s.
 
 ## Stage 5 Client-side (CCE) Results (2026-12-05)

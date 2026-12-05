@@ -29,7 +29,7 @@ Private Const STR_KEYWORDS              As String = "ABORT,ANALYZE,ATTACH,AUTOIN
                                             "IF,IGNORE,INDEXED,INSTEAD,ISNULL,LIMIT,NOTNULL,OFFSET,PLAN,PRAGMA,QUERY,RAISE,RECURSIVE,REGEXP," & _
                                             "REINDEX,RELEASE,RENAME,REPLACE,ROW,SAVEPOINT,TEMP,VACUUM,VIRTUAL,WITHOUT"
 Private Const DEF_CACHE_SIZE_MB         As Long = 100
-Private Const DEF_TEMP_CACHE_SIZE_MB    As Long = 20
+Private Const LNG_TEMP_CACHE_PERCENT    As Long = 20
 Private Const DEF_ROW_CACHE_ROWS        As Long = 1000
 Private Const DEF_BUSY_TIMEOUT_MS       As Long = 5000
 
@@ -38,7 +38,6 @@ Private m_oProps                    As cOsqProperties
 Private m_hDb                       As LongPtr
 Private m_lSessions                 As Long
 Private m_lCacheSizeMB              As Long
-Private m_lTempCacheSizeMB          As Long
 Private m_sTempDirectory            As String
 Private m_lRowCacheRows             As Long
 Private m_lBusyTimeoutMs            As Long
@@ -76,10 +75,6 @@ Friend Property Get frTextColumnSize() As Long
     frTextColumnSize = m_lTextColumnSize
 End Property
 
-Friend Property Get frTempCacheSizeMB() As Long
-    frTempCacheSizeMB = m_lTempCacheSizeMB
-End Property
-
 Friend Property Get frIsReadOnly() As Boolean
     frIsReadOnly = (m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_MODE) And DB_MODE_WRITE) = 0
 End Property
@@ -114,7 +109,7 @@ Friend Function frInitialize() As Long
     End If
     m_hDb = SqliteOpen(sFile, frIsReadOnly)
     Call stub_sqlite3_busy_timeout(m_hDb, m_lBusyTimeoutMs)
-    SqliteExec m_hDb, "PRAGMA cache_size = " & -m_lCacheSizeMB * 1024& & ";PRAGMA temp.cache_size = " & -m_lTempCacheSizeMB * 1024& & ";PRAGMA temp_store = FILE"
+    SqliteExec m_hDb, "PRAGMA cache_size = " & -m_lCacheSizeMB * 1024& & ";PRAGMA temp.cache_size = " & -m_lCacheSizeMB * 1024& * LNG_TEMP_CACHE_PERCENT \ 100 & ";PRAGMA temp_store = FILE"
     With m_oProps
         .frValue(ucsPsDataSourceInfo, DBPROP_DBMSVER) = SqliteGetVersion()
         .frValue(ucsPsDataSourceInfo, DBPROP_DATASOURCENAME) = sFile
@@ -343,7 +338,6 @@ Private Sub pvParseOptions(sText As String)
     Dim sValue          As String
 
     m_lCacheSizeMB = DEF_CACHE_SIZE_MB
-    m_lTempCacheSizeMB = DEF_TEMP_CACHE_SIZE_MB
     m_sTempDirectory = vbNullString
     m_lRowCacheRows = DEF_ROW_CACHE_ROWS
     m_lBusyTimeoutMs = DEF_BUSY_TIMEOUT_MS
@@ -356,8 +350,6 @@ Private Sub pvParseOptions(sText As String)
             Select Case sKey
             Case "cachesizemb"
                 m_lCacheSizeMB = Val(sValue)
-            Case "tempcachesizemb"
-                m_lTempCacheSizeMB = Val(sValue)
             Case "tempdirectory"
                 m_sTempDirectory = sValue
             Case "rowcacherows"
