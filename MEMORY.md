@@ -68,13 +68,13 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 ## Stage Order (decided 2026-12-05)
 
-0 spike → 1 connection → 2 server-side tables read-only → 3 server-side tables updatable → 4 views (server-side snapshot, read-only) → 5 client-side (CCE) → 6 optional extras. Client-side is "as much as possible without complicating the code": reuse the stage-2 forward-only rowset + `IColumnsRowset`, no separate client rowset, no SQL pattern recognition in Command; CCE updates only if they reduce to parameterized commands; `@@IDENTITY`/Resync for `AddNew` are optional (stage 6). Details in `doc/PLAN.md` → Етапи.
+0 spike → 1 connection → 2 server-side tables read-only → 3 server-side tables updatable → 4 views (server-side snapshot, read-only) → 5 client-side (CCE) → 6 optional extras. Client-side is "as much as possible without complicating the code": reuse the stage-2 forward-only rowset + `IColumnsRowset`, no separate client rowset, no SQL pattern recognition in Command; CCE updates only if they reduce to parameterized commands; Resync is optional (stage 6). Details in `doc/PLAN.md` → Етапи.
 
 ## Project Layout and Testing
 
 - `src/` provider code; `prj/OledbSqlite.vbp` release DLL, **built only by the user from the VB6 IDE** with the linker add-in (`bin/cobj/*.cobj`, binary compatibility against `bin/OledbSqlite.cmp`); never `/make` it.
 - `test/OledbSqliteTest.vbp` (Standard EXE with all of `src/` + tests, Unattended, PDB) built headless by `test/run-tests.ps1 [-Trace] [-NoBuild] [-PageHeap] [-TimeoutSec N]` against `winsqlite3.dll` and always run under `cdb.exe` (AV → stack in `bin/cdb.log`, exit 4); results in `bin/testrun.log`, OLE DB call trace in `bin/trace.log` (QI hits/misses, every method + HRESULT, AddRef/Release counts, object create/free).
-- Debugging hangs/crashes: `D:\TEMP\windbg\cdb.exe` (x64, use `.effmach x86`) + `gflags /p /enable OledbSqliteTest.exe /full` for page heap; disable it afterwards.
+- Debugging hangs/crashes: `D:\TEMP\windbg\cdb.exe` (already shows the x86 context of the WOW64 process; `.effmach x86;…` chained in `sxe -c` fails to parse) + `gflags /p /enable OledbSqliteTest.exe /full` for page heap; disable it afterwards. Offline disassembly of ADO/CCE: `cdb -z "…\msadce.dll" -c "uf msadce!Func;q"` with `srv*` symbols.
 
 ## Stage 0 Spike Results (2026-12-05)
 
@@ -111,3 +111,10 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 - Scrollable view = snapshot in `temp."osq_snapshot_<ObjPtr>"` (same column names + decltypes, `INSERT … SELECT * FROM v`), then read by the stage-2 keyset code; dropped in `Class_Terminate`. Uses the `temp` schema (disk, `TempCacheSizeMB`, writable on read-only connections) instead of `ATTACH ''`; keys array kept for simplicity.
 - `rs.Requery` = release + new `OpenRowset` → new snapshot. Views are read-only (optimistic → `adLockReadOnly`); forward-only streams without snapshot. 100 cols × 100k snapshot opens in 0.49 s.
+
+## Stage 5 Client-side (CCE) Results (2026-12-05)
+
+- CCE opens `adCmdTableDirect` via `IOpenRowset` as forward-only (asks `UNIQUEROWS`), reads all with `GetNextRows(0,1)`, then `IColumnsRowset` (`GetAvailableColumns` + `GetColumnsRowset` with 6 optional columns). Sort/Filter/Find/Save XML/disconnect need nothing else.
+- Columns rowset = in-memory static forward-only `cOsqRowset` (`frInitStatic`), column DBIDs `DBCIDGUID`/`GUID_PROPID`; origin from `sqlite3_column_origin_name16`/`table_name16`/`database_name16` + `table_column_metadata`. Single `INTEGER PRIMARY KEY` → `ISAUTOINCREMENT`.
+- Base columns are flagged `DBCOLUMNFLAGS_WRITEUNKNOWN` (+ `KEYCOLUMN` on keys). CCE writes through parameterized Commands (`UPDATE "main"."u" SET "name"=? WHERE "id"=? AND "name"=?`, `INSERT …` + `SELECT @@IDENTITY`, `DELETE … WHERE "id"=?`); 0 rows affected → "Row cannot be located for updating". `SetCommandText` maps exactly `SELECT @@IDENTITY` to `SELECT last_insert_rowid() AS "@@IDENTITY"`. Join SELECTs and views edit their base table the same way.
+- Tables without a key get a trailing hidden `rowid` column in forward mode (`DBPROP_HIDDENCOLUMNS = 1`, `KEYCOLUMN`) so CCE adds `AND "rowid"=?`. **The hidden column must have a `DBCOL_SPECIALCOL` DBID** (`DBKIND_GUID_NAME`): otherwise msadce `rsAdjustColumnsInfo` adds `HIDDENCOLUMNS` to the `GetColumnInfo` count and reads past the array (AV in `DBFIELD::dfFillColumnInfo`); with it ADO also hides it from `Fields` (server-side too).

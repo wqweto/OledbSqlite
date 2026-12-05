@@ -213,6 +213,7 @@ Public Sub InitRowsetProps(oProps As cOsqProperties)
         .frAdd ucsPsRowset, DBPROP_COMMITPRESERVE, vbBoolean, RW, True, "Preserve on Commit"
         .frAdd ucsPsRowset, DBPROP_DEFERRED, vbBoolean, RW, False, "Defer Column"
         .frAdd ucsPsRowset, DBPROP_DELAYSTORAGEOBJECTS, vbBoolean, RW, False, "Delay Storage Object Updates"
+        .frAdd ucsPsRowset, DBPROP_HIDDENCOLUMNS, vbLong, DBPROPFLAGS_READ, 0&, "Hidden Columns"
         .frAdd ucsPsRowset, DBPROP_IAccessor, vbBoolean, RW, True, "IAccessor"
         .frAdd ucsPsRowset, DBPROP_IChapteredRowset, vbBoolean, RW, False, "IChapteredRowset"
         .frAdd ucsPsRowset, DBPROP_IColumnsInfo, vbBoolean, RW, True, "IColumnsInfo"

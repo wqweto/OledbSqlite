@@ -164,7 +164,7 @@ sequenceDiagram
 ### Специфично за CCE (`adUseClient` с редакция)
 - Метаданните от `IColumnsRowset` казват на CCE коя е базовата таблица и кой е ключът (rowid като скрита ключова колона или PK).
 - CCE генерира параметризирани `UPDATE … WHERE key=? [AND col=?]`. При 0 засегнати реда това е конфликт.
-- Новото rowid след `AddNew` (напр. ако CCE праща `SELECT @@IDENTITY`) изисква Command-ът да разпознава SQL шаблони. Това е по желание (етап 6) и се прави само ако trace-ът покаже, че е нужно и е просто.
+- Новото rowid след `AddNew` CCE иска със `SELECT @@IDENTITY`. Command-ът заменя точно този текст с `SELECT last_insert_rowid()`, без друго разпознаване на SQL (виж етап 5).
 
 ---
 
@@ -178,7 +178,7 @@ sequenceDiagram
 | 3 | **Server-side таблици с редакция:** `IRowsetChange` + `IRowsetUpdate`, `adLockOptimistic` по rowid. Новите редове отиват в края на keyset-а, изтритите се прескачат, а bookmark-ите им остават | Edit, AddNew и Delete от Janus GridEx и от код, в и извън транзакция. `adLockPessimistic` се понижава до optimistic |
 | 4 | **Views (server-side):** static snapshot в `temp` схемата, само за четене. Snapshot-ът е таблица с rowid 1..N, затова се чете с rowset-а от етап 2 без масив с ключове | `rs.Open "v", cn, , , adCmdTableDirect` с `adUseServer`. GridEx върху голямо view |
 | 5 | **Client-side (CCE), колкото е евтино:** forward-only rowset от етап 2 + `IColumnsRowset`. Без отделен client-side rowset и без разпознаване на SQL шаблони. Четенето, Sort, Filter, Find и Save идват от CCE наготово. Редакция през CCE се прави, само ако се свежда до параметризирани команди (`ICommandWithParameters`, rows affected от `sqlite3_changes()`). Тук се прави и trace на CCE срещу Jet | Задължително: `adUseClient` върху таблици и views (Sort, Filter, Find, Save, disconnected recordset). По възможност: `Update`, `UpdateBatch` и `Delete` върху таблици с откриване на конфликти |
-| 6 | По желание: CCE `AddNew` с rowid (`@@IDENTITY`) и Resync, `IRowsetResynch` (server-side `rs.Resync`), `IRowsetFind`, `IRowsetIndex` (Seek), `IDBSchemaRowset`, `WITHOUT ROWID` таблици, скролиращи курсори за произволни SELECT-и, редакция на views | |
+| 6 | По желание: CCE Resync, `IRowsetResynch` (server-side `rs.Resync`), `IRowsetFind`, `IRowsetIndex` (Seek), `IDBSchemaRowset`, `WITHOUT ROWID` таблици, скролиращи курсори за произволни SELECT-и, редакция на views | |
 
 ---
 
@@ -245,6 +245,16 @@ sequenceDiagram
 - Snapshot на view върху 100 колони × 100k реда се отваря за 0.49 s под cdb, а паметта остава ≈ 115 MB.
 - Ако snapshot-ът е създаден в транзакция, която после се отмени с `RollbackTrans`, temp таблицата изчезва и четенето на нови редове дава грешка.
 - Колоните на rowset с редакция имат `DBCOLUMNFLAGS_WRITE` (`Field.Attributes` с `adFldUpdatable`).
+
+## Резултати от етап 5 (client-side, CCE)
+- При `adUseClient` и `adCmdTableDirect` CCE (msadce) отваря таблицата през `IOpenRowset` като forward-only rowset (искa `DBPROP_UNIQUEROWS`) и го прочита целия с `GetNextRows(0, 1)`. После QI-ва `IColumnsRowset`, вика `GetAvailableColumns` и `GetColumnsRowset` с 6 незадължителни колони. Чете и DATASOURCEINFO свойства и `GetLiteralInfo`. Sort, Filter, Find, Save (XML) и disconnected recordset работят само с forward-only rowset-а.
+- Columns rowset-ът е статичен forward-only rowset в паметта (`cOsqRowset.frInitStatic`) с 11-те задължителни колони + `BASECATALOGNAME`, `BASESCHEMANAME`, `BASETABLENAME`, `BASECOLUMNNAME`, `KEYCOLUMN`, `ISAUTOINCREMENT`. Колоните му имат DBID `DBCIDGUID`/`GUID_PROPID`. Произходът на всяка колона идва от `sqlite3_column_origin_name16`/`table_name16`/`database_name16` + `sqlite3_table_column_metadata` (PK). Единичен `INTEGER PRIMARY KEY` (rowid) се отбелязва като `ISAUTOINCREMENT`.
+- Колоните с базова колона имат `DBCOLUMNFLAGS_WRITEUNKNOWN` (като при SQLOLEDB), а ключовите имат `DBCOLUMNFLAGS_KEYCOLUMN`.
+- CCE пише през Command с параметри: `UPDATE "main"."u" SET "name"=? WHERE "id"=? AND "name"=?`, `INSERT INTO "main"."u" ("name","amount") VALUES (?,?)` + `SELECT @@IDENTITY` (когато има `ISAUTOINCREMENT`), `DELETE FROM "main"."u" WHERE "id"=?`. 0 засегнати реда е конфликт: „Row cannot be located for updating…“. `SELECT @@IDENTITY` се заменя в `SetCommandText` със `SELECT last_insert_rowid() AS "@@IDENTITY"`, така че новият ред веднага има id.
+- SELECT с join през Command също се редактира: CCE пише само в таблицата, чиито колони са променени. View се редактира през базовата таблица по същия начин, защото произходът на колоните му сочи нея.
+- **Таблица без PK:** CCE слага в WHERE само старите стойности (`WHERE "qty"=?`) и при дублирани стойности обновява повече редове. Затова forward-only rowset върху таблица без ключова колона добавя накрая скрита колона `rowid` (`SELECT *, rowid FROM t`, `KEYCOLUMN`) и `DBPROP_HIDDENCOLUMNS = 1`. CCE генерира `UPDATE "main"."np" SET "qty"=? WHERE "qty"=? AND "rowid"=?`.
+- **Как msadce брои скритите колони** (`rsAdjustColumnsInfo`): ако последната колона от `GetColumnInfo` няма DBID с GUID `DBCOL_SPECIALCOL`, CCE добавя `DBPROP_HIDDENCOLUMNS` към върнатия брой и чете след края на масива (crash в `DBFIELD::dfFillColumnInfo`). Затова скритата колона се връща в `GetColumnInfo` с DBID `DBCOL_SPECIALCOL`/`DBKIND_GUID_NAME`. Така CCE не я брои втори път, а ADO (и server-side) не я показва във `Fields`.
+- CCE на ADO не вика `IRowsetChange`/`IRowsetUpdate` на нашия rowset. Всичко минава през `ICommandWithParameters`, а rows affected идва от `sqlite3_changes()`.
 
 ## Именуване
 - Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteDb`.

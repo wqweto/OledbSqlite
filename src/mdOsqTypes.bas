@@ -22,6 +22,12 @@ Public Type UcsOsqColumn
     Flags                       As Long
     Precision                   As Byte
     Scale                       As Byte
+    BaseSchema                  As String
+    BaseTable                   As String
+    BaseColumn                  As String
+    IsKey                       As Boolean
+    IsAutoIncrement             As Boolean
+    IdPropid                    As Long
 End Type
 
 '=========================================================================

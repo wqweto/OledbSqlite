@@ -62,6 +62,7 @@ Public Sub Main()
     TestForwardOnly
     TestUpdate
     TestViews
+    TestClientSide
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
     End If
@@ -709,6 +710,127 @@ EH:
     TestError FUNC_NAME
 End Sub
 
+Private Sub TestClientSide()
+    Const FUNC_NAME     As String = "TestClientSide"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim sXml            As String
+    Dim sError          As String
+    Dim lCount          As Long
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("client", STR_UPDATE_TABLE & ";CREATE VIEW vu AS SELECT id, name, amount FROM u WHERE id > 2")
+    TraceLog "=== " & FUNC_NAME
+    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseClient
+    TraceLog "--- open table"
+    rs.Open "u", cn, adOpenStatic, adLockBatchOptimistic, adCmdTableDirect
+    TraceLog "--- opened"
+    TestLog "  CursorType=" & rs.CursorType & ", LockType=" & rs.LockType
+    AssertEqual 10, rs.RecordCount, "RecordCount"
+    pvAssertField rs.Fields("name"), adVarWChar, 50
+    TestLog "  id attributes=&H" & Hex$(rs!id.Attributes) & ", name attributes=&H" & Hex$(rs!Name.Attributes)
+    TestLog "  BASETABLENAME=" & pvTryProperty(rs!Name, "BASETABLENAME") & ", KEYCOLUMN=" & pvTryProperty(rs!id, "KEYCOLUMN")
+    '--- Sort, Filter and Find come from the cursor engine
+    rs.Sort = "amount DESC"
+    rs.MoveFirst
+    AssertEqual 10, rs!id.Value, "sorted first"
+    rs.Sort = vbNullString
+    rs.Filter = "id > 7"
+    AssertEqual 3, rs.RecordCount, "filtered RecordCount"
+    rs.Filter = adFilterNone
+    rs.MoveFirst
+    rs.Find "name = 'name 5'"
+    AssertEqual 5, rs!id.Value, "Find"
+    '--- disconnected recordset saved as XML and read back
+    Set rs.ActiveConnection = Nothing
+    sXml = App.Path & "\test_client.xml"
+    pvDeleteFile sXml
+    rs.Save sXml, adPersistXML
+    rs.Close
+    rs.Open sXml, , , , adCmdFile
+    AssertEqual 10, rs.RecordCount, "RecordCount from XML"
+    rs.Close
+    pvDeleteFile sXml
+    '--- edits through the cursor engine
+    TraceLog "--- edit"
+    rs.Open "u", cn, adOpenStatic, adLockOptimistic, adCmdTableDirect
+    rs.Find "id = 2"
+    rs!Name.Value = "client 2"
+    TestLog "  update: " & pvUpdateError(rs)
+    TraceLog "--- edit done"
+    AssertEqual "client 2", pvQueryDb(sFile, "SELECT name FROM u WHERE id = 2"), "client-side edit"
+    TraceLog "--- addnew"
+    rs.AddNew Array("name", "amount"), Array("client new", 7)
+    TraceLog "--- addnew done"
+    AssertEqual 11, pvTryFieldValue(rs, "id"), "new id from @@IDENTITY"
+    AssertEqual "1", pvQueryDb(sFile, "SELECT count(*) FROM u WHERE name = 'client new'"), "client-side AddNew"
+    TraceLog "--- delete"
+    rs.MoveFirst
+    rs.Find "id = 3"
+    rs.Delete
+    TraceLog "--- delete done"
+    AssertEqual "0", pvQueryDb(sFile, "SELECT count(*) FROM u WHERE id = 3"), "client-side Delete"
+    '--- a row changed by someone else is a conflict
+    rs.MoveFirst
+    rs.Find "id = 4"
+    pvExecuteRaw sFile, "UPDATE u SET name = 'someone else' WHERE id = 4"
+    rs!Name.Value = "mine"
+    sError = pvUpdateError(rs)
+    AssertTrue LenB(sError) <> 0, "conflict reported"
+    rs.CancelUpdate
+    AssertEqual "someone else", pvQueryDb(sFile, "SELECT name FROM u WHERE id = 4"), "conflicting row kept"
+    rs.Close
+    '--- batch of edits
+    rs.Open "u", cn, adOpenStatic, adLockBatchOptimistic, adCmdTableDirect
+    rs.Find "id = 5"
+    rs!amount.Value = 55
+    rs.MoveNext
+    rs!amount.Value = 66
+    rs.UpdateBatch
+    AssertEqual "55|66", pvQueryDb(sFile, "SELECT group_concat(amount, '|') FROM (SELECT amount FROM u WHERE id IN (5, 6) ORDER BY id)"), "client-side UpdateBatch"
+    rs.Close
+    '--- SQL text with a join edits the base table of the changed column
+    rs.Open "SELECT u.id, u.name, n.n FROM u JOIN (SELECT 7 AS n) n ON u.id = n.n", cn, adOpenStatic, adLockOptimistic, adCmdText
+    TestLog "  join: BASETABLENAME=" & pvTryProperty(rs!Name, "BASETABLENAME") & ", n BASETABLENAME=" & pvTryProperty(rs!n, "BASETABLENAME")
+    rs!Name.Value = "joined 7"
+    TestLog "  join update: " & pvUpdateError(rs)
+    AssertEqual "joined 7", pvQueryDb(sFile, "SELECT name FROM u WHERE id = 7"), "edit through SQL text"
+    rs.Close
+    '--- a table without a primary key
+    cn.Execute "CREATE TABLE np (name TEXT, qty INTEGER); INSERT INTO np VALUES ('a', 1), ('b', 1), ('c', 3)", , adExecuteNoRecords
+    rs.Open "np", cn, adOpenStatic, adLockOptimistic, adCmdTableDirect
+    AssertEqual 2, rs.Fields.Count, "hidden rowid is not a field"
+    rs.Find "name = 'b'"
+    rs!qty.Value = 11
+    TestLog "  np update: " & pvUpdateError(rs)
+    AssertEqual "1|11|3", pvQueryDb(sFile, "SELECT group_concat(qty, '|') FROM (SELECT qty FROM np ORDER BY rowid)"), "edit of a table without a key"
+    rs.Close
+    rs.CursorLocation = adUseServer
+    rs.Open "np", cn, adOpenForwardOnly, adLockReadOnly, adCmdTableDirect
+    AssertEqual 2, rs.Fields.Count, "hidden rowid is not a server-side field"
+    AssertEqual "a", rs!Name.Value, "server-side forward read"
+    rs.Close
+    rs.CursorLocation = adUseClient
+    '--- views read the same way
+    rs.Open "vu", cn, adOpenStatic, adLockOptimistic, adCmdTableDirect
+    lCount = rs.RecordCount
+    AssertEqual 8, lCount, "view RecordCount"
+    '--- column origins point to the base table, so the cursor engine edits through the view
+    rs.Find "id = 5"
+    rs!amount.Value = 55
+    TestLog "  view update: " & pvUpdateError(rs)
+    AssertEqual "55", pvQueryDb(sFile, "SELECT amount FROM u WHERE id = 5"), "edit through a view"
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
 '--- 100 columns x 100k rows walked like GridEx: bookmarks in blocks of 100, then random rows by bookmark
 Private Sub TestPerformance()
     Const FUNC_NAME     As String = "TestPerformance"
@@ -880,6 +1002,14 @@ Private Function pvQueryDb(sFile As String, sSql As String) As String
 EH:
     pvQueryDb = "<error &H" & Hex$(Err.Number) & " " & Err.Description & ">"
     SqliteClose hDb
+End Function
+
+Private Function pvTryProperty(oField As ADODB.Field, sName As String) As String
+    On Error GoTo EH
+    pvTryProperty = oField.Properties(sName).Value & vbNullString
+    Exit Function
+EH:
+    pvTryProperty = "<error &H" & Hex$(Err.Number) & ">"
 End Function
 
 Private Function pvQueryValue(cn As ADODB.Connection, sSql As String) As Variant

@@ -36,8 +36,8 @@ if (-not $NoBuild) {
 $script = Join-Path $bin 'cdb.script'
 $cdbLog = Join-Path $bin 'cdb.log'
 @'
-sxe -c ".effmach x86;.echo TEST-AV;r;kb 60;q" av
-sxe -c ".effmach x86;.echo TEST-SOV;kb 60;q" sov
+sxe -c ".echo TEST-AV;r;kb 60;ub @eip L20;q" av
+sxe -c ".echo TEST-SOV;kb 60;q" sov
 g
 g
 q

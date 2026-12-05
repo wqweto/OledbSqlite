@@ -169,6 +169,10 @@ End Function
 
 Friend Function frSetCommandText(ByVal lDialectPtr As LongPtr, ByVal lTextPtr As LongPtr) As Long
     m_sText = StrFromPtrW(lTextPtr)
+    '--- the cursor engine asks for the rowid of a new row the SQL Server way
+    If StrComp(Trim$(m_sText), "SELECT @@IDENTITY", vbTextCompare) = 0 Then
+        m_sText = "SELECT last_insert_rowid() AS ""@@IDENTITY"""
+    End If
     If lDialectPtr <> 0 Then
         m_uDialect = GuidFromPtr(lDialectPtr)
     Else

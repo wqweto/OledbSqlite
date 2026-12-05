@@ -97,6 +97,10 @@ Private m_aDeleted()                As Long
 Private m_lDeletedCount             As Long
 Private m_bDeferred                 As Boolean
 Private m_sSnapshotSql              As String
+Private m_lHiddenCount              As Long
+Private m_bStatic                   As Boolean
+Private m_aStaticValues()           As Variant
+Private m_lStaticCount              As Long
 Private m_aPending()                As UcsOsqPending
 Private m_lPendingCount             As Long
 
@@ -177,6 +181,18 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
     Else
         m_hStmt = SqlitePrepare(hDb, "SELECT * FROM " & m_sTableSql)
         pvLoadColumns m_hStmt, 0, SampleTable:=True
+        '--- without a primary key the cursor engine finds rows by a hidden rowid column
+        If sType = "table" And Not pvHasKeyColumn() Then
+            m_sRowid = pvGetRowidName(hDb)
+            If LenB(m_sRowid) <> 0 Then
+                SqliteFinalize m_hStmt
+                m_hStmt = SqlitePrepare(hDb, "SELECT *, " & m_sRowid & " FROM " & m_sTableSql)
+                pvLoadColumns m_hStmt, 0, SampleTable:=True
+                m_aColumns(m_lColumnCount - 1).IsKey = True
+                m_lHiddenCount = 1
+                m_oProps.frFix ucsPsRowset, DBPROP_HIDDENCOLUMNS, m_lHiddenCount
+            End If
+        End If
         pvStartForward
     End If
     pvCreateHeader
@@ -199,6 +215,28 @@ Friend Sub frInitStatement(oSession As cOsqSession, oCommand As cOsqCommand, ByV
     If m_bEof Then
         SqliteReset m_hStmt
     End If
+    pvCreateHeader
+End Sub
+
+'--- forward-only rowset over values in memory (lRowCount rows of aValues(column, row)), used for the columns rowset
+Friend Sub frInitStatic(oSession As cOsqSession, aColumns() As UcsOsqColumn, aValues() As Variant, ByVal lRowCount As Long)
+    Dim lIdx            As Long
+
+    Set m_oSession = oSession
+    m_eMode = ucsRsmForward
+    m_bStatic = True
+    m_lColumnCount = UBound(aColumns) + 1
+    ReDim m_aColumns(0 To m_lColumnCount) As UcsOsqColumn
+    ReDim m_aColumnTypes(0 To m_lColumnCount) As Long
+    m_aColumnTypes(0) = DBTYPE_I4
+    For lIdx = 0 To m_lColumnCount - 1
+        m_aColumns(lIdx) = aColumns(lIdx)
+        m_aColumnTypes(lIdx + 1) = aColumns(lIdx).DbType
+    Next
+    m_aStaticValues = aValues
+    m_lStaticCount = lRowCount
+    m_bEof = (lRowCount = 0)
+    pvFixProps
     pvCreateHeader
 End Sub
 
@@ -390,7 +428,7 @@ Friend Function frRestartPosition(ByVal hReserved As LongPtr) As Long
     Const FUNC_NAME     As String = "frRestartPosition"
 
     On Error GoTo EH
-    If m_eMode = ucsRsmForward Then
+    If m_eMode = ucsRsmForward And Not m_bStatic Then
         If m_lFetchPos = 0 And Not m_bEof Then
             Exit Function
         End If
@@ -654,14 +692,25 @@ Friend Function frGetColumnInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As Lo
         Else
             With m_aColumns(lIdx - 1)
                 uInfo.pwszName = lBufferPtr + aOffset(lIdx) * 2
-                uInfo.dwFlags = .Flags Or IIf(m_bUpdatable, DBCOLUMNFLAGS_WRITE, 0)
+                uInfo.dwFlags = pvGetColumnFlags(m_aColumns(lIdx - 1))
                 uInfo.ulColumnSize = .Size
                 uInfo.wType = .DbType
                 uInfo.bPrecision = .Precision
                 uInfo.bScale = .Scale
+                If .IdPropid <> 0 Then
+                    uInfo.columnid.uGuid = GuidFromString(STR_DBCIDGUID)
+                    uInfo.columnid.eKind = DBKIND_GUID_PROPID
+                    uInfo.columnid.uName = .IdPropid
+                ElseIf lIdx > m_lColumnCount - m_lHiddenCount Then
+                    '--- a DBCOL_SPECIALCOL id keeps a hidden column out of the ADO fields
+                    uInfo.columnid.uGuid = GuidFromString(STR_DBCOL_SPECIALCOL)
+                    uInfo.columnid.eKind = DBKIND_GUID_NAME
+                    uInfo.columnid.uName = uInfo.pwszName
+                Else
+                    uInfo.columnid.eKind = DBKIND_NAME
+                    uInfo.columnid.uName = uInfo.pwszName
+                End If
             End With
-            uInfo.columnid.eKind = DBKIND_NAME
-            uInfo.columnid.uName = uInfo.pwszName
         End If
         CopyMem lOutPtr + (lIdx - lFirst) * lInfoSize, VarPtr(uInfo), lInfoSize
     Next
@@ -710,6 +759,13 @@ Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As L
                 If IsEqualGuid(uColumnId.uGuid, GuidFromString(STR_DBCOL_SPECIALCOL)) Then
                     lOrdinal = 0
                 End If
+            ElseIf IsEqualGuid(uColumnId.uGuid, GuidFromString(STR_DBCIDGUID)) Then
+                For lJdx = 0 To m_lColumnCount - 1
+                    If m_aColumns(lJdx).IdPropid = uColumnId.uName Then
+                        lOrdinal = lJdx + 1
+                        Exit For
+                    End If
+                Next
             End If
         End Select
         PokePtr lColumnsPtr + lIdx * PTR_SIZE, lOrdinal
@@ -728,11 +784,98 @@ End Function
 '--- IColumnsRowset
 
 Friend Function frGetAvailableColumns(ByVal lCountPtr As LongPtr, ByVal lColumnsPtr As LongPtr) As Long
-    frGetAvailableColumns = E_NOTIMPL
+    Const FUNC_NAME     As String = "frGetAvailableColumns"
+    Dim aIds            As Variant
+    Dim lIdSize         As Long
+    Dim uId             As DBID
+    Dim lOutPtr         As LongPtr
+    Dim lIdx            As Long
+
+    On Error GoTo EH
+    If lCountPtr = 0 Or lColumnsPtr = 0 Then
+        frGetAvailableColumns = E_INVALIDARG
+        Exit Function
+    End If
+    aIds = pvGetOptionalColumnIds()
+    lIdSize = LenB(uId)
+    lOutPtr = AllocMem((UBound(aIds) + 1) * lIdSize)
+    uId.uGuid = GuidFromString(STR_DBCIDGUID)
+    uId.eKind = DBKIND_GUID_PROPID
+    For lIdx = 0 To UBound(aIds)
+        uId.uName = aIds(lIdx)
+        CopyMem lOutPtr + lIdx * lIdSize, VarPtr(uId), lIdSize
+    Next
+    PokePtr lCountPtr, UBound(aIds) + 1
+    PokePtr lColumnsPtr, lOutPtr
+    Exit Function
+EH:
+    frGetAvailableColumns = ComError(FUNC_NAME)
 End Function
 
+'--- one row per column with the required metadata and the requested optional columns (all available when none)
 Friend Function frGetColumnsRowset(ByVal lUnkOuter As LongPtr, ByVal lCount As LongPtr, ByVal lColumnsPtr As LongPtr, ByVal riid As LongPtr, ByVal lSetCount As Long, ByVal lSetsPtr As LongPtr, ByVal lRowsetPtr As LongPtr) As Long
-    frGetColumnsRowset = E_NOTIMPL
+    Const FUNC_NAME     As String = "frGetColumnsRowset"
+    Dim aRequired       As Variant
+    Dim aOptional       As Variant
+    Dim aIds()          As Long
+    Dim lIdx            As Long
+    Dim lIdCount        As Long
+    Dim uId             As DBID
+    Dim aMeta()         As UcsOsqColumn
+    Dim aValues()       As Variant
+    Dim lCol            As Long
+    Dim oRowset         As cOsqRowset
+
+    On Error GoTo EH
+    If lRowsetPtr = 0 Then
+        frGetColumnsRowset = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lRowsetPtr, 0
+    If lUnkOuter <> 0 Then
+        frGetColumnsRowset = DB_E_NOAGGREGATION
+        Exit Function
+    End If
+    aRequired = Array(DBCOLUMN_IDNAME, DBCOLUMN_GUID, DBCOLUMN_PROPID, DBCOLUMN_NAME, DBCOLUMN_NUMBER, DBCOLUMN_TYPE, DBCOLUMN_TYPEINFO, _
+        DBCOLUMN_COLUMNSIZE, DBCOLUMN_PRECISION, DBCOLUMN_SCALE, DBCOLUMN_FLAGS)
+    aOptional = pvGetOptionalColumnIds()
+    ReDim aIds(0 To UBound(aRequired) + UBound(aOptional) + 1) As Long
+    For lIdx = 0 To UBound(aRequired)
+        aIds(lIdx) = aRequired(lIdx)
+    Next
+    lIdCount = UBound(aRequired) + 1
+    If lCount = 0 Then
+        For lIdx = 0 To UBound(aOptional)
+            aIds(lIdCount) = aOptional(lIdx)
+            lIdCount = lIdCount + 1
+        Next
+    Else
+        For lIdx = 0 To lCount - 1
+            CopyMem VarPtr(uId), lColumnsPtr + lIdx * LenB(uId), LenB(uId)
+            If uId.eKind <> DBKIND_GUID_PROPID Or Not IsEqualGuid(uId.uGuid, GuidFromString(STR_DBCIDGUID)) Or Not pvIsInArray(aOptional, uId.uName) Then
+                frGetColumnsRowset = DB_E_BADCOLUMNID
+                Exit Function
+            End If
+            If Not pvIsInArray(aIds, uId.uName) Then
+                aIds(lIdCount) = uId.uName
+                lIdCount = lIdCount + 1
+            End If
+        Next
+    End If
+    ReDim aMeta(0 To lIdCount - 1) As UcsOsqColumn
+    ReDim aValues(0 To lIdCount - 1, 0 To m_lColumnCount - 1) As Variant
+    For lCol = 0 To lIdCount - 1
+        pvInitMetaColumn aMeta(lCol), aIds(lCol)
+        For lIdx = 0 To m_lColumnCount - 1
+            aValues(lCol, lIdx) = pvGetMetaValue(aIds(lCol), lIdx)
+        Next
+    Next
+    Set oRowset = New cOsqRowset
+    oRowset.frInitStatic m_oSession, aMeta, aValues, m_lColumnCount
+    frGetColumnsRowset = oRowset.frQueryInterface(riid, lRowsetPtr)
+    Exit Function
+EH:
+    frGetColumnsRowset = ComError(FUNC_NAME)
 End Function
 
 '--- IRowsetInfo
@@ -1198,8 +1341,9 @@ Private Sub pvFixProps()
             .frFix ucsPsRowset, vID, m_bUpdatable
         Next
         .frFix ucsPsRowset, DBPROP_IRowsetUpdate, m_bDeferred
+        .frFix ucsPsRowset, DBPROP_IColumnsRowset, (m_eMode = ucsRsmForward And Not m_bStatic)
         For Each vID In Array(DBPROP_IRowsetResynch, DBPROP_IRowsetRefresh, DBPROP_IRowsetFind, _
-                DBPROP_IRowsetIndex, DBPROP_IRowsetView, DBPROP_IRowsetBookmark, DBPROP_IColumnsRowset, DBPROP_IConnectionPointContainer, _
+                DBPROP_IRowsetIndex, DBPROP_IRowsetView, DBPROP_IRowsetBookmark, DBPROP_IConnectionPointContainer, _
                 DBPROP_ISequentialStream, DBPROP_IStream, DBPROP_IStorage, DBPROP_ILockBytes, DBPROP_IChapteredRowset, DBPROP_IMultipleResults, _
                 DBPROP_OTHERINSERT, DBPROP_LITERALBOOKMARKS, DBPROP_LITERALIDENTITY, DBPROP_MAYWRITECOLUMN)
             .frFix ucsPsRowset, vID, False
@@ -1223,9 +1367,13 @@ Private Sub pvCreateHeader()
     ElseIf m_eMode = ucsRsmKeyset Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
             ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcSupportErrorInfo))
-    Else
+    ElseIf m_bStatic Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowset, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
             ucsIfcRowsetInfo, ucsIfcSupportErrorInfo))
+    Else
+        '--- the cursor engine reads base tables and keys through IColumnsRowset
+        m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowset, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
+            ucsIfcRowsetInfo, ucsIfcRowsetColumnsRowset, ucsIfcSupportErrorInfo))
     End If
 End Sub
 
@@ -1255,8 +1403,194 @@ Private Sub pvLoadColumns(ByVal hStmt As LongPtr, ByVal lFirstCol As Long, ByVal
         End With
         InitColumnType m_aColumns(lIdx), lValueType, lTextSize
         m_aColumnTypes(lIdx + 1) = m_aColumns(lIdx).DbType
+        If LenB(m_sSnapshotSql) = 0 Then
+            pvLoadOrigin hStmt, lFirstCol + lIdx, m_aColumns(lIdx)
+        End If
     Next
 End Sub
+
+'--- base table, column and key flags of a result column, empty for expressions
+Private Sub pvLoadOrigin(ByVal hStmt As LongPtr, ByVal lCol As Long, uCol As UcsOsqColumn)
+    Dim baSchema()      As Byte
+    Dim baTable()       As Byte
+    Dim baColumn()      As Byte
+    Dim lDeclTypePtr    As LongPtr
+    Dim lNotNull        As Long
+    Dim lPrimaryKey     As Long
+    Dim lAutoInc        As Long
+    Dim sSql            As String
+
+    uCol.BaseColumn = StrFromPtrW(stub_sqlite3_column_origin_name16(hStmt, lCol))
+    If LenB(uCol.BaseColumn) = 0 Then
+        Exit Sub
+    End If
+    uCol.BaseSchema = StrFromPtrW(stub_sqlite3_column_database_name16(hStmt, lCol))
+    uCol.BaseTable = StrFromPtrW(stub_sqlite3_column_table_name16(hStmt, lCol))
+    baSchema = ToUtf8Array(uCol.BaseSchema)
+    baTable = ToUtf8Array(uCol.BaseTable)
+    baColumn = ToUtf8Array(uCol.BaseColumn)
+    If stub_sqlite3_table_column_metadata(m_oSession.frDbHandle, VarPtr(baSchema(0)), VarPtr(baTable(0)), VarPtr(baColumn(0)), VarPtr(lDeclTypePtr), 0, _
+            VarPtr(lNotNull), VarPtr(lPrimaryKey), VarPtr(lAutoInc)) <> SQLITE_OK Then
+        Exit Sub
+    End If
+    uCol.IsKey = (lPrimaryKey <> 0)
+    uCol.IsAutoIncrement = (lAutoInc <> 0)
+    '--- a single INTEGER PRIMARY KEY column is the rowid, filled in on INSERT like an identity
+    If uCol.IsKey And Not uCol.IsAutoIncrement And UCase$(StrFromPtrUtf8(lDeclTypePtr)) = "INTEGER" Then
+        sSql = "SELECT count(*) FROM pragma_table_info(" & QuoteString(uCol.BaseTable) & ", " & QuoteString(uCol.BaseSchema) & ") WHERE pk > 0"
+        uCol.IsAutoIncrement = (SqliteQueryValue(m_oSession.frDbHandle, sSql) = 1)
+    End If
+End Sub
+
+Private Function pvHasKeyColumn() As Boolean
+    Dim lIdx            As Long
+
+    For lIdx = 0 To m_lColumnCount - 1
+        If m_aColumns(lIdx).IsKey Then
+            pvHasKeyColumn = True
+            Exit Function
+        End If
+    Next
+End Function
+
+Private Function pvGetOptionalColumnIds() As Variant
+    pvGetOptionalColumnIds = Array(DBCOLUMN_BASECATALOGNAME, DBCOLUMN_BASESCHEMANAME, DBCOLUMN_BASETABLENAME, DBCOLUMN_BASECOLUMNNAME, _
+        DBCOLUMN_KEYCOLUMN, DBCOLUMN_ISAUTOINCREMENT)
+End Function
+
+Private Function pvIsInArray(vArray As Variant, ByVal lValue As Long) As Boolean
+    Dim vItem           As Variant
+
+    For Each vItem In vArray
+        If vItem = lValue Then
+            pvIsInArray = True
+            Exit Function
+        End If
+    Next
+End Function
+
+'--- name and type of a column of the columns rowset
+Private Sub pvInitMetaColumn(uCol As UcsOsqColumn, ByVal lPropid As Long)
+    Dim lType           As Long
+    Dim lSize           As Long
+    Dim sName           As String
+
+    lType = DBTYPE_WSTR
+    lSize = 128
+    Select Case lPropid
+    Case DBCOLUMN_IDNAME
+        sName = "DBCOLUMN_IDNAME"
+    Case DBCOLUMN_GUID
+        sName = "DBCOLUMN_GUID"
+        lType = DBTYPE_GUID
+        lSize = 16
+    Case DBCOLUMN_PROPID
+        sName = "DBCOLUMN_PROPID"
+        lType = DBTYPE_UI4
+    Case DBCOLUMN_NAME
+        sName = "DBCOLUMN_NAME"
+    Case DBCOLUMN_NUMBER
+        sName = "DBCOLUMN_NUMBER"
+        lType = DBTYPE_UI4
+    Case DBCOLUMN_TYPE
+        sName = "DBCOLUMN_TYPE"
+        lType = DBTYPE_UI2
+    Case DBCOLUMN_TYPEINFO
+        sName = "DBCOLUMN_TYPEINFO"
+        lType = DBTYPE_IUNKNOWN
+        lSize = PTR_SIZE
+    Case DBCOLUMN_COLUMNSIZE
+        sName = "DBCOLUMN_COLUMNSIZE"
+        lType = DBTYPE_UI4
+    Case DBCOLUMN_PRECISION
+        sName = "DBCOLUMN_PRECISION"
+        lType = DBTYPE_UI2
+    Case DBCOLUMN_SCALE
+        sName = "DBCOLUMN_SCALE"
+        lType = DBTYPE_I2
+    Case DBCOLUMN_FLAGS
+        sName = "DBCOLUMN_FLAGS"
+        lType = DBTYPE_UI4
+    Case DBCOLUMN_BASECATALOGNAME
+        sName = "DBCOLUMN_BASECATALOGNAME"
+    Case DBCOLUMN_BASESCHEMANAME
+        sName = "DBCOLUMN_BASESCHEMANAME"
+    Case DBCOLUMN_BASETABLENAME
+        sName = "DBCOLUMN_BASETABLENAME"
+    Case DBCOLUMN_BASECOLUMNNAME
+        sName = "DBCOLUMN_BASECOLUMNNAME"
+    Case DBCOLUMN_KEYCOLUMN
+        sName = "DBCOLUMN_KEYCOLUMN"
+        lType = DBTYPE_BOOL
+    Case DBCOLUMN_ISAUTOINCREMENT
+        sName = "DBCOLUMN_ISAUTOINCREMENT"
+        lType = DBTYPE_BOOL
+    End Select
+    With uCol
+        .Name = sName
+        .DbType = lType
+        .IdPropid = lPropid
+        .Flags = DBCOLUMNFLAGS_ISNULLABLE Or DBCOLUMNFLAGS_MAYBENULL
+        If lType = DBTYPE_WSTR Then
+            .Size = lSize
+        Else
+            .Flags = .Flags Or DBCOLUMNFLAGS_ISFIXEDLENGTH
+            .Size = IIf(lType = DBTYPE_UI4, 4, IIf(lType = DBTYPE_BOOL Or lType = DBTYPE_UI2 Or lType = DBTYPE_I2, 2, lSize))
+        End If
+    End With
+End Sub
+
+'--- value of a column of the columns rowset for column lIdx of this rowset
+Private Function pvGetMetaValue(ByVal lPropid As Long, ByVal lIdx As Long) As Variant
+    pvGetMetaValue = Null
+    With m_aColumns(lIdx)
+        Select Case lPropid
+        Case DBCOLUMN_IDNAME, DBCOLUMN_NAME
+            pvGetMetaValue = .Name
+        Case DBCOLUMN_NUMBER
+            pvGetMetaValue = lIdx + 1
+        Case DBCOLUMN_TYPE
+            pvGetMetaValue = .DbType
+        Case DBCOLUMN_COLUMNSIZE
+            pvGetMetaValue = CLng(.Size)
+        Case DBCOLUMN_PRECISION
+            pvGetMetaValue = CLng(.Precision)
+        Case DBCOLUMN_SCALE
+            pvGetMetaValue = CLng(.Scale)
+        Case DBCOLUMN_FLAGS
+            pvGetMetaValue = pvGetColumnFlags(m_aColumns(lIdx))
+        Case DBCOLUMN_BASESCHEMANAME
+            If LenB(.BaseSchema) <> 0 Then
+                pvGetMetaValue = .BaseSchema
+            End If
+        Case DBCOLUMN_BASETABLENAME
+            If LenB(.BaseTable) <> 0 Then
+                pvGetMetaValue = .BaseTable
+            End If
+        Case DBCOLUMN_BASECOLUMNNAME
+            If LenB(.BaseColumn) <> 0 Then
+                pvGetMetaValue = .BaseColumn
+            End If
+        Case DBCOLUMN_KEYCOLUMN
+            pvGetMetaValue = .IsKey
+        Case DBCOLUMN_ISAUTOINCREMENT
+            pvGetMetaValue = .IsAutoIncrement
+        End Select
+    End With
+End Function
+
+'--- columns of a base table are writable through the rowset or, for the cursor engine, through commands
+Private Function pvGetColumnFlags(uCol As UcsOsqColumn) As Long
+    pvGetColumnFlags = uCol.Flags
+    If m_bUpdatable Then
+        pvGetColumnFlags = pvGetColumnFlags Or DBCOLUMNFLAGS_WRITE
+    ElseIf m_eMode = ucsRsmForward And LenB(uCol.BaseColumn) <> 0 Then
+        pvGetColumnFlags = pvGetColumnFlags Or DBCOLUMNFLAGS_WRITEUNKNOWN
+    End If
+    If uCol.IsKey Then
+        pvGetColumnFlags = pvGetColumnFlags Or DBCOLUMNFLAGS_KEYCOLUMN
+    End If
+End Function
 
 Private Function pvSampleValueType(sColumn As String) As Long
     Const FUNC_NAME     As String = "pvSampleValueType"
@@ -1962,7 +2296,9 @@ End Sub
 
 '--- moves the statement to the next row, the first row may already be stepped (m_bHasRow)
 Private Function pvStepForward() As Boolean
-    If m_bHasRow Then
+    If m_bStatic Then
+        pvStepForward = (m_lFetchPos < m_lStaticCount)
+    ElseIf m_bHasRow Then
         m_bHasRow = False
         pvStepForward = True
     ElseIf Not m_bEof Then
@@ -2014,7 +2350,11 @@ Private Function pvFetchForward(ByVal lOffset As Long, ByVal lCount As Long, ByV
         m_lFetchPos = m_lFetchPos + 1
         ReDim aValues(0 To m_lColumnCount) As Variant
         For lCol = 0 To m_lColumnCount - 1
-            aValues(lCol) = SqliteReadColumn(m_hStmt, lCol, m_aColumns(lCol).DbType)
+            If m_bStatic Then
+                aValues(lCol) = m_aStaticValues(lCol, m_lFetchPos - 1)
+            Else
+                aValues(lCol) = SqliteReadColumn(m_hStmt, lCol, m_aColumns(lCol).DbType)
+            End If
         Next
         hRow = pvAllocRow(m_lFetchPos, DBROWSTATUS_S_OK)
         m_aRows(hRow - 1).Values = aValues
