@@ -1,0 +1,397 @@
+VERSION 1.0 CLASS
+BEGIN
+  MultiUse = -1  'True
+  Persistable = 0  'NotPersistable
+  DataBindingBehavior = 0  'vbNone
+  DataSourceBehavior  = 0  'vbNone
+  MTSTransactionMode  = 0  'NotAnMTSObject
+END
+Attribute VB_Name = "cOsqDataSource"
+Attribute VB_GlobalNameSpace = False
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = False
+Attribute VB_Exposed = False
+'=========================================================================
+'
+' OledbSqlite
+' OLE DB data source object: owns the sqlite3 connection handle
+'
+'=========================================================================
+Option Explicit
+DefObj A-Z
+Private Const STR_MODULE_NAME As String = "cOsqDataSource"
+
+'=========================================================================
+' Constants and member variables
+'=========================================================================
+
+Private Const STR_KEYWORDS              As String = "ABORT,ANALYZE,ATTACH,AUTOINCREMENT,CONFLICT,DATABASE,DETACH,EXCLUSIVE,EXPLAIN,FAIL,GLOB," & _
+                                            "IF,IGNORE,INDEXED,INSTEAD,ISNULL,LIMIT,NOTNULL,OFFSET,PLAN,PRAGMA,QUERY,RAISE,RECURSIVE,REGEXP," & _
+                                            "REINDEX,RELEASE,RENAME,REPLACE,ROW,SAVEPOINT,TEMP,VACUUM,VIRTUAL,WITHOUT"
+Private Const DEF_CACHE_SIZE_MB         As Long = 100
+Private Const DEF_TEMP_CACHE_SIZE_MB    As Long = 20
+Private Const DEF_ROW_CACHE_ROWS        As Long = 1000
+Private Const DEF_BUSY_TIMEOUT_MS       As Long = 5000
+
+Private m_pHeader                   As LongPtr
+Private m_oProps                    As cOsqProperties
+Private m_hDb                       As LongPtr
+Private m_lSessions                 As Long
+Private m_lCacheSizeMB              As Long
+Private m_lTempCacheSizeMB          As Long
+Private m_sTempDirectory            As String
+Private m_lRowCacheRows             As Long
+Private m_lBusyTimeoutMs            As Long
+Private m_lTextColumnSize           As Long
+
+'=========================================================================
+' Error management
+'=========================================================================
+
+Private Function ComError(sFunction As String) As Long
+    ComError = PopComError(PushError, STR_MODULE_NAME, sFunction)
+End Function
+
+'=========================================================================
+' Properties
+'=========================================================================
+
+Friend Property Get frDbHandle() As LongPtr
+    frDbHandle = m_hDb
+End Property
+
+Friend Property Get frIsInitialized() As Boolean
+    frIsInitialized = (m_hDb <> 0)
+End Property
+
+Friend Property Get frProps() As cOsqProperties
+    Set frProps = m_oProps
+End Property
+
+Friend Property Get frRowCacheRows() As Long
+    frRowCacheRows = m_lRowCacheRows
+End Property
+
+Friend Property Get frTextColumnSize() As Long
+    frTextColumnSize = m_lTextColumnSize
+End Property
+
+Friend Property Get frTempCacheSizeMB() As Long
+    frTempCacheSizeMB = m_lTempCacheSizeMB
+End Property
+
+Friend Property Get frIsReadOnly() As Boolean
+    frIsReadOnly = (m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_MODE) And DB_MODE_WRITE) = 0
+End Property
+
+'=========================================================================
+' Methods
+'=========================================================================
+
+Friend Function frGetUnknown() As LongPtr
+    frGetUnknown = ComGetInterface(m_pHeader, ucsIfcDBInitialize)
+End Function
+
+Friend Sub frSessionClosed()
+    m_lSessions = m_lSessions - 1
+End Sub
+
+'--- IDBInitialize
+
+Friend Function frInitialize() As Long
+    Const FUNC_NAME     As String = "frInitialize"
+    Dim sFile           As String
+
+    On Error GoTo EH
+    If m_hDb <> 0 Then
+        frInitialize = DB_E_ALREADYINITIALIZED
+        Exit Function
+    End If
+    pvParseOptions m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_PROVIDERSTRING) & vbNullString
+    sFile = m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_DATASOURCE) & vbNullString
+    If LenB(m_sTempDirectory) <> 0 Then
+        SqliteSetTempDirectory m_sTempDirectory
+    End If
+    m_hDb = SqliteOpen(sFile, frIsReadOnly)
+    Call stub_sqlite3_busy_timeout(m_hDb, m_lBusyTimeoutMs)
+    SqliteExec m_hDb, "PRAGMA cache_size = " & -m_lCacheSizeMB * 1024& & ";PRAGMA temp.cache_size = " & -m_lTempCacheSizeMB * 1024& & ";PRAGMA temp_store = FILE"
+    With m_oProps
+        .frValue(ucsPsDataSourceInfo, DBPROP_DBMSVER) = SqliteGetVersion()
+        .frValue(ucsPsDataSourceInfo, DBPROP_DATASOURCENAME) = sFile
+        .frValue(ucsPsDataSourceInfo, DBPROP_DATASOURCEREADONLY) = frIsReadOnly
+    End With
+    TraceLog "    opened " & sFile & " (SQLite " & SqliteGetVersion() & ")"
+    Exit Function
+EH:
+    If m_hDb <> 0 Then
+        SqliteClose m_hDb
+        m_hDb = 0
+    End If
+    frInitialize = ComError(FUNC_NAME)
+End Function
+
+Friend Function frUninitialize() As Long
+    If m_lSessions > 0 Then
+        frUninitialize = DB_E_OBJECTOPEN
+        Exit Function
+    End If
+    SqliteClose m_hDb
+    m_hDb = 0
+End Function
+
+'--- IDBProperties
+
+Friend Function frGetProperties(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As LongPtr, ByVal lSetCountPtr As LongPtr, ByVal lSetsPtr As LongPtr) As Long
+    frGetProperties = m_oProps.frGetProperties(lIdSetCount, lIdSetsPtr, lSetCountPtr, lSetsPtr, pvGetSetMask())
+End Function
+
+Friend Function frGetPropertyInfo(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As LongPtr, ByVal lInfoSetCountPtr As LongPtr, ByVal lInfoSetsPtr As LongPtr, ByVal lDescBufferPtr As LongPtr) As Long
+    frGetPropertyInfo = m_oProps.frGetPropertyInfo(lIdSetCount, lIdSetsPtr, lInfoSetCountPtr, lInfoSetsPtr, lDescBufferPtr, pvGetSetMask())
+End Function
+
+Friend Function frSetProperties(ByVal lSetCount As Long, ByVal lSetsPtr As LongPtr) As Long
+    Dim eMask           As UcsOsqPropSetMask
+
+    eMask = pvGetSetMask()
+    If m_hDb <> 0 Then
+        eMask = eMask And Not ucsPsmDbInit
+    End If
+    frSetProperties = m_oProps.frSetProperties(lSetCount, lSetsPtr, eMask)
+End Function
+
+'--- IDBInfo
+
+Friend Function frGetKeywords(ByVal lKeywordsPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetKeywords"
+
+    On Error GoTo EH
+    If lKeywordsPtr = 0 Then
+        frGetKeywords = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lKeywordsPtr, 0
+    If m_hDb = 0 Then
+        frGetKeywords = E_UNEXPECTED
+        Exit Function
+    End If
+    PokePtr lKeywordsPtr, AllocWStr(STR_KEYWORDS)
+    Exit Function
+EH:
+    frGetKeywords = ComError(FUNC_NAME)
+End Function
+
+Friend Function frGetLiteralInfo(ByVal lCount As Long, ByVal lLiteralsPtr As LongPtr, ByVal lInfoCountPtr As LongPtr, ByVal lInfosPtr As LongPtr, ByVal lCharBufferPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetLiteralInfo"
+    Const MAX_LEN       As Long = -1
+    Const STR_NAME_INVALID As String = """"
+    Dim vLiterals       As Variant
+    Dim aLiteral()      As Long
+    Dim lIdx            As Long
+    Dim lJdx            As Long
+    Dim aStart()        As Long
+    Dim sBuffer         As String
+    Dim lBufferPtr      As LongPtr
+    Dim lInfosOut       As LongPtr
+    Dim uInfo           As DBLITERALINFO
+    Dim lInfoSize       As Long
+    Dim lGood           As Long
+    Dim lBad            As Long
+
+    On Error GoTo EH
+    If lInfoCountPtr = 0 Or lInfosPtr = 0 Or lCharBufferPtr = 0 Or (lCount <> 0 And lLiteralsPtr = 0) Then
+        frGetLiteralInfo = E_INVALIDARG
+        Exit Function
+    End If
+    PokeLong lInfoCountPtr, 0
+    PokePtr lInfosPtr, 0
+    PokePtr lCharBufferPtr, 0
+    If m_hDb = 0 Then
+        frGetLiteralInfo = E_UNEXPECTED
+        Exit Function
+    End If
+    '--- literal, value, invalid chars, invalid starting chars
+    vLiterals = Array( _
+        DBLITERAL_CATALOG_NAME, "", STR_NAME_INVALID, "", _
+        DBLITERAL_CATALOG_SEPARATOR, ".", "", "", _
+        DBLITERAL_CHAR_LITERAL, "", "", "", _
+        DBLITERAL_COLUMN_ALIAS, "", STR_NAME_INVALID, "", _
+        DBLITERAL_COLUMN_NAME, "", STR_NAME_INVALID, "", _
+        DBLITERAL_CORRELATION_NAME, "", STR_NAME_INVALID, "", _
+        DBLITERAL_INDEX_NAME, "", STR_NAME_INVALID, "", _
+        DBLITERAL_LIKE_PERCENT, "%", "", "", _
+        DBLITERAL_LIKE_UNDERSCORE, "_", "", "", _
+        DBLITERAL_QUOTE, """", "", "", _
+        DBLITERAL_QUOTE_SUFFIX, """", "", "", _
+        DBLITERAL_TABLE_NAME, "", STR_NAME_INVALID, "", _
+        DBLITERAL_TEXT_COMMAND, "", "", "", _
+        DBLITERAL_VIEW_NAME, "", STR_NAME_INVALID, "")
+    If lCount = 0 Then
+        lCount = (UBound(vLiterals) + 1) \ 4
+        ReDim aLiteral(0 To lCount - 1) As Long
+        For lIdx = 0 To lCount - 1
+            aLiteral(lIdx) = vLiterals(lIdx * 4)
+        Next
+    Else
+        ReDim aLiteral(0 To lCount - 1) As Long
+        For lIdx = 0 To lCount - 1
+            aLiteral(lIdx) = DerefLong(lLiteralsPtr + lIdx * 4)
+        Next
+    End If
+    '--- all strings go in one buffer, offsets in chars
+    ReDim aStart(0 To lCount - 1) As Long
+    For lIdx = 0 To lCount - 1
+        aStart(lIdx) = -1
+        For lJdx = 0 To UBound(vLiterals) Step 4
+            If vLiterals(lJdx) = aLiteral(lIdx) Then
+                aStart(lIdx) = Len(sBuffer)
+                sBuffer = sBuffer & vLiterals(lJdx + 1) & vbNullChar & vLiterals(lJdx + 2) & vbNullChar & vLiterals(lJdx + 3) & vbNullChar
+                Exit For
+            End If
+        Next
+    Next
+    If LenB(sBuffer) <> 0 Then
+        lBufferPtr = AllocWStr(sBuffer)
+    End If
+    lInfoSize = LenB(uInfo)
+    lInfosOut = AllocMem(lCount * lInfoSize)
+    For lIdx = 0 To lCount - 1
+        uInfo.lt = aLiteral(lIdx)
+        If aStart(lIdx) >= 0 Then
+            uInfo.pwszLiteralValue = lBufferPtr + aStart(lIdx) * 2
+            uInfo.pwszInvalidChars = uInfo.pwszLiteralValue + (pvGetStrLen(uInfo.pwszLiteralValue) + 1) * 2
+            uInfo.pwszInvalidStartingChars = uInfo.pwszInvalidChars + (pvGetStrLen(uInfo.pwszInvalidChars) + 1) * 2
+            uInfo.fSupported = 1
+            uInfo.cchMaxLen = MAX_LEN
+            lGood = lGood + 1
+        Else
+            uInfo.pwszLiteralValue = 0
+            uInfo.pwszInvalidChars = 0
+            uInfo.pwszInvalidStartingChars = 0
+            uInfo.fSupported = 0
+            uInfo.cchMaxLen = 0
+            lBad = lBad + 1
+        End If
+        CopyMem lInfosOut + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize
+    Next
+    PokeLong lInfoCountPtr, lCount
+    PokePtr lInfosPtr, lInfosOut
+    PokePtr lCharBufferPtr, lBufferPtr
+    If lBad = 0 Then
+        frGetLiteralInfo = S_OK
+    ElseIf lGood = 0 Then
+        frGetLiteralInfo = DB_E_ERRORSOCCURRED
+    Else
+        frGetLiteralInfo = DB_S_ERRORSOCCURRED
+    End If
+    Exit Function
+EH:
+    frGetLiteralInfo = ComError(FUNC_NAME)
+End Function
+
+'--- IDBCreateSession
+
+Friend Function frCreateSession(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal lSessionPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frCreateSession"
+    Dim oSession        As cOsqSession
+
+    On Error GoTo EH
+    If lSessionPtr = 0 Then
+        frCreateSession = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lSessionPtr, 0
+    If m_hDb = 0 Then
+        frCreateSession = E_UNEXPECTED
+        Exit Function
+    End If
+    If lUnkOuter <> 0 Then
+        frCreateSession = DB_E_NOAGGREGATION
+        Exit Function
+    End If
+    Set oSession = New cOsqSession
+    oSession.frInit Me
+    m_lSessions = m_lSessions + 1
+    frCreateSession = oSession.frQueryInterface(riid, lSessionPtr)
+    Exit Function
+EH:
+    frCreateSession = ComError(FUNC_NAME)
+End Function
+
+'--- IPersist
+
+Friend Function frGetClassID(ByVal lClassIdPtr As LongPtr) As Long
+    Dim uGuid           As VBGUID
+
+    If lClassIdPtr = 0 Then
+        frGetClassID = E_INVALIDARG
+        Exit Function
+    End If
+    uGuid = GuidFromString(STR_PROVIDER_CLSID)
+    CopyMem lClassIdPtr, VarPtr(uGuid), 16
+End Function
+
+Friend Function frQueryInterface(ByVal riid As LongPtr, ByVal lObjectPtr As LongPtr) As Long
+    frQueryInterface = ComQueryInterface(m_pHeader, riid, lObjectPtr)
+End Function
+
+Private Function pvGetSetMask() As UcsOsqPropSetMask
+    If m_hDb = 0 Then
+        pvGetSetMask = ucsPsmDbInit
+    Else
+        pvGetSetMask = ucsPsmDbInit Or ucsPsmDataSource Or ucsPsmDataSourceInfo
+    End If
+End Function
+
+Private Sub pvParseOptions(sText As String)
+    Dim vElem           As Variant
+    Dim lPos            As Long
+    Dim sKey            As String
+    Dim sValue          As String
+
+    m_lCacheSizeMB = DEF_CACHE_SIZE_MB
+    m_lTempCacheSizeMB = DEF_TEMP_CACHE_SIZE_MB
+    m_sTempDirectory = vbNullString
+    m_lRowCacheRows = DEF_ROW_CACHE_ROWS
+    m_lBusyTimeoutMs = DEF_BUSY_TIMEOUT_MS
+    m_lTextColumnSize = 0
+    For Each vElem In Split(sText, ";")
+        lPos = InStr(vElem, "=")
+        If lPos > 0 Then
+            sKey = LCase$(Trim$(Left$(vElem, lPos - 1)))
+            sValue = Trim$(Mid$(vElem, lPos + 1))
+            Select Case sKey
+            Case "cachesizemb"
+                m_lCacheSizeMB = Val(sValue)
+            Case "tempcachesizemb"
+                m_lTempCacheSizeMB = Val(sValue)
+            Case "tempdirectory"
+                m_sTempDirectory = sValue
+            Case "rowcacherows"
+                m_lRowCacheRows = Val(sValue)
+            Case "busytimeoutms"
+                m_lBusyTimeoutMs = Val(sValue)
+            Case "textcolumnsize"
+                m_lTextColumnSize = Val(sValue)
+            End Select
+        End If
+    Next
+End Sub
+
+Private Function pvGetStrLen(ByVal lPtr As LongPtr) As Long
+    pvGetStrLen = Len(StrFromPtrW(lPtr))
+End Function
+
+'=========================================================================
+' Base class events
+'=========================================================================
+
+Private Sub Class_Initialize()
+    Set m_oProps = New cOsqProperties
+    InitDataSourceProps m_oProps
+    m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcDBInitialize, ucsIfcDBProperties, ucsIfcDBInfo, ucsIfcDBCreateSession, ucsIfcPersist, ucsIfcSupportErrorInfo))
+End Sub
+
+Private Sub Class_Terminate()
+    SqliteClose m_hDb
+    ComDestroyObject m_pHeader
+End Sub

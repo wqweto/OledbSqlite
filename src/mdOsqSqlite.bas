@@ -1,0 +1,242 @@
+Attribute VB_Name = "mdOsqSqlite"
+'=========================================================================
+'
+' OledbSqlite
+' Thin helpers over the stub_sqlite3_* declares
+'
+'=========================================================================
+Option Explicit
+DefObj A-Z
+Private Const STR_MODULE_NAME As String = "mdOsqSqlite"
+
+'=========================================================================
+' Error management
+'=========================================================================
+
+Private Sub RaiseError(sFunction As String)
+    PopRaiseError PushError, STR_MODULE_NAME, sFunction
+End Sub
+
+'=========================================================================
+' Functions
+'=========================================================================
+
+Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongPtr
+    Const FUNC_NAME     As String = "SqliteOpen"
+    Dim baFile()        As Byte
+    Dim lFlags          As Long
+    Dim hDb             As LongPtr
+    Dim lResult         As Long
+    Dim sError          As String
+
+    On Error GoTo EH
+    baFile = ToUtf8Array(sFile)
+    If bReadOnly Then
+        lFlags = SQLITE_OPEN_READONLY
+    Else
+        lFlags = SQLITE_OPEN_READWRITE Or SQLITE_OPEN_CREATE
+    End If
+    lResult = stub_sqlite3_open_v2(VarPtr(baFile(0)), VarPtr(hDb), lFlags Or SQLITE_OPEN_URI, 0)
+    If lResult <> SQLITE_OK Then
+        sError = SqliteGetError(hDb, lResult)
+        If hDb <> 0 Then
+            Call stub_sqlite3_close_v2(hDb)
+        End If
+        On Error GoTo 0
+        Err.Raise E_FAIL, , "Cannot open " & sFile & ": " & sError
+    End If
+    SqliteOpen = hDb
+    Exit Function
+EH:
+    RaiseError FUNC_NAME
+End Function
+
+Public Sub SqliteClose(ByVal hDb As LongPtr)
+    If hDb <> 0 Then
+        Call stub_sqlite3_close_v2(hDb)
+    End If
+End Sub
+
+Public Function SqliteGetError(ByVal hDb As LongPtr, Optional ByVal ErrCode As Long) As String
+    If hDb <> 0 Then
+        SqliteGetError = StrFromPtrW(stub_sqlite3_errmsg16(hDb))
+    Else
+        SqliteGetError = "SQLite error " & ErrCode
+    End If
+End Function
+
+Public Function SqlitePrepare(ByVal hDb As LongPtr, sSql As String, Optional TailPos As Long) As LongPtr
+    Dim hStmt           As LongPtr
+    Dim lTail           As LongPtr
+    Dim lResult         As Long
+
+    lResult = stub_sqlite3_prepare16_v2(hDb, StrPtr(sSql) + TailPos * 2, LenB(sSql) - TailPos * 2, VarPtr(hStmt), VarPtr(lTail))
+    If lResult <> SQLITE_OK Then
+        If hStmt <> 0 Then
+            Call stub_sqlite3_finalize(hStmt)
+        End If
+        On Error GoTo 0
+        Err.Raise DB_E_ERRORSINCOMMAND, , SqliteGetError(hDb, lResult)
+    End If
+    If lTail <> 0 Then
+        TailPos = (lTail - StrPtr(sSql)) \ 2
+    Else
+        TailPos = Len(sSql)
+    End If
+    SqlitePrepare = hStmt
+End Function
+
+Public Sub SqliteFinalize(hStmt As LongPtr)
+    If hStmt <> 0 Then
+        Call stub_sqlite3_finalize(hStmt)
+        hStmt = 0
+    End If
+End Sub
+
+Public Function SqliteStep(ByVal hDb As LongPtr, ByVal hStmt As LongPtr) As Boolean
+    Dim lResult         As Long
+
+    lResult = stub_sqlite3_step(hStmt)
+    Select Case lResult
+    Case SQLITE_ROW
+        SqliteStep = True
+    Case SQLITE_DONE
+        SqliteStep = False
+    Case Else
+        lResult = stub_sqlite3_reset(hStmt)
+        On Error GoTo 0
+        Err.Raise SqliteGetHResult(lResult), , SqliteGetError(hDb, lResult)
+    End Select
+End Function
+
+Public Function SqliteGetHResult(ByVal lResult As Long) As Long
+    Select Case lResult And &HFF&
+    Case SQLITE_CONSTRAINT
+        SqliteGetHResult = DB_E_INTEGRITYVIOLATION
+    Case SQLITE_BUSY, SQLITE_LOCKED
+        SqliteGetHResult = DB_E_OBJECTOPEN
+    Case SQLITE_NOMEM
+        SqliteGetHResult = E_OUTOFMEMORY
+    Case Else
+        SqliteGetHResult = DB_E_ERRORSINCOMMAND
+    End Select
+End Function
+
+Public Function SqliteExec(ByVal hDb As LongPtr, sSql As String) As Double
+    Const FUNC_NAME     As String = "SqliteExec"
+    Dim lPos            As Long
+    Dim hStmt           As LongPtr
+
+    On Error GoTo EH
+    Do While lPos < Len(sSql)
+        hStmt = SqlitePrepare(hDb, sSql, lPos)
+        If hStmt = 0 Then
+            Exit Do
+        End If
+        Do While SqliteStep(hDb, hStmt)
+        Loop
+        SqliteFinalize hStmt
+    Loop
+    SqliteExec = SqliteGetChanges(hDb)
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
+
+Public Sub SqliteExecQuiet(ByVal hDb As LongPtr, sSql As String)
+    Dim baSql()         As Byte
+
+    If hDb = 0 Then
+        Exit Sub
+    End If
+    baSql = ToUtf8Array(sSql)
+    Call stub_sqlite3_exec(hDb, VarPtr(baSql(0)), 0, 0, 0)
+End Sub
+
+Public Function SqliteQueryValue(ByVal hDb As LongPtr, sSql As String) As Variant
+    Const FUNC_NAME     As String = "SqliteQueryValue"
+    Dim hStmt           As LongPtr
+
+    On Error GoTo EH
+    hStmt = SqlitePrepare(hDb, sSql)
+    If hStmt <> 0 Then
+        If SqliteStep(hDb, hStmt) Then
+            SqliteQueryValue = SqliteColumnValue(hStmt, 0)
+        End If
+        SqliteFinalize hStmt
+    End If
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
+
+Public Function SqliteColumnValue(ByVal hStmt As LongPtr, ByVal lCol As Long) As Variant
+    Dim cyValue         As Currency
+
+    Select Case stub_sqlite3_column_type(hStmt, lCol)
+    Case SQLITE_INTEGER
+        cyValue = stub_sqlite3_column_int64(hStmt, lCol)
+        If cyValue >= -214748.3648@ And cyValue <= 214748.3647@ Then
+            SqliteColumnValue = stub_sqlite3_column_int(hStmt, lCol)
+        Else
+            SqliteColumnValue = CDec(cyValue) * 10000
+        End If
+    Case SQLITE_FLOAT
+        SqliteColumnValue = stub_sqlite3_column_double(hStmt, lCol)
+    Case SQLITE_TEXT
+        SqliteColumnValue = SqliteColumnText(hStmt, lCol)
+    Case SQLITE_BLOB
+        SqliteColumnValue = SqliteColumnBlob(hStmt, lCol)
+    Case Else
+        SqliteColumnValue = Null
+    End Select
+End Function
+
+Public Function SqliteColumnText(ByVal hStmt As LongPtr, ByVal lCol As Long) As String
+    Dim lPtr            As LongPtr
+
+    lPtr = stub_sqlite3_column_text16(hStmt, lCol)
+    If lPtr <> 0 Then
+        SqliteColumnText = StrFromPtrWLen(lPtr, stub_sqlite3_column_bytes16(hStmt, lCol))
+    End If
+End Function
+
+Public Function SqliteColumnBlob(ByVal hStmt As LongPtr, ByVal lCol As Long) As Byte()
+    Dim lPtr            As LongPtr
+    Dim lSize           As Long
+    Dim baValue()       As Byte
+
+    lPtr = stub_sqlite3_column_blob(hStmt, lCol)
+    lSize = stub_sqlite3_column_bytes(hStmt, lCol)
+    If lSize > 0 Then
+        ReDim baValue(0 To lSize - 1) As Byte
+        CopyMem VarPtr(baValue(0)), lPtr, lSize
+    Else
+        baValue = vbNullString
+    End If
+    SqliteColumnBlob = baValue
+End Function
+
+Public Function SqliteColumnName(ByVal hStmt As LongPtr, ByVal lCol As Long) As String
+    SqliteColumnName = StrFromPtrW(stub_sqlite3_column_name16(hStmt, lCol))
+End Function
+
+Public Function SqliteGetChanges(ByVal hDb As LongPtr) As Double
+    SqliteGetChanges = stub_sqlite3_changes(hDb)
+End Function
+
+Public Function SqliteGetVersion() As String
+    SqliteGetVersion = StrFromPtrUtf8(stub_sqlite3_libversion())
+End Function
+
+Public Function SqliteIsAutoCommit(ByVal hDb As LongPtr) As Boolean
+    SqliteIsAutoCommit = (stub_sqlite3_get_autocommit(hDb) <> 0)
+End Function
+
+Public Sub SqliteSetTempDirectory(sPath As String)
+    Const SQLITE_WIN32_TEMP_DIRECTORY_TYPE      As Long = 2
+
+    Call stub_sqlite3_win32_set_directory16(SQLITE_WIN32_TEMP_DIRECTORY_TYPE, StrPtr(sPath))
+End Sub
