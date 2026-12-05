@@ -287,3 +287,12 @@ sequenceDiagram
   - `usp_nom_Get_Contragents` с NULL за всичките 27 параметъра (широка таблица);
   - `usp_inv_Get_Documents` за последните 3 месеца до 28.11.2026 (голям обем).
 - Тестовите `.db` файлове не влизат в git, защото съдържат клиентски данни.
+- `test\export-ucsdb.ps1` (PowerShell 7, `System.Data.SqlClient` + `sqlite3.exe` от msys64) пуска двете процедури и записва всеки result set като таблица в `bin\test_meik.db` (около 240 MB, около 3 минути). SQL типовете стават декларирани типове, които доставчикът разпознава (`DECIMAL(p,s)`, `MONEY`, `DATETIME`, `NVARCHAR(n)`, `UNIQUEIDENTIFIER` като текст, `BIT`). Резултат: `contragents` е 101 колони × 83 758 реда, `documents` е 141 колони × 43 126 реда.
+- `TestRealData` (само с `/perf`, пропуска се без файла) отваря двете таблици server-side и client-side и чете всяко поле на всеки ред. Броят не-NULL стойности трябва да е равен на сбора от `count(col)` в SQLite. Измерено на 2026-12-05:
+
+  | Таблица | Курсор | Отваряне | Пълно четене | Памет |
+  | --- | --- | --- | --- | --- |
+  | contragents | server | 0,09 s | 7,9 s | 150 MB |
+  | contragents | client | 9,4 s | 3,7 s | 500 MB |
+  | documents | server | 0,06 s | 6,8 s | 117 MB |
+  | documents | client | 7,2 s | 2,7 s | 344 MB |

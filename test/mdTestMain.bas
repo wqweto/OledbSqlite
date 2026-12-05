@@ -66,6 +66,7 @@ Public Sub Main()
     TestExtras
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
+        TestRealData
     End If
     TestFinish
     Exit Sub
@@ -1045,6 +1046,70 @@ Private Sub TestPerformance()
     Exit Sub
 EH:
     TestError FUNC_NAME
+End Sub
+
+'--- customer data exported by test\export-ucsdb.ps1, skipped when bin\test_meik.db is missing
+Private Sub TestRealData()
+    Const FUNC_NAME     As String = "TestRealData"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim vTable          As Variant
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = App.Path & "\test_meik.db"
+    If LenB(Dir$(sFile)) = 0 Then
+        TestLog "  skipped: no " & sFile
+        Exit Sub
+    End If
+    Set cn = cSqliteDb.OpenConnection(sFile, ReadOnly:=True)
+    For Each vTable In Array("contragents", "documents")
+        pvScanRealTable cn, CStr(vTable), adUseServer
+        pvScanRealTable cn, CStr(vTable), adUseClient
+    Next
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- reads every field of every row and checks the non-NULL count against SQLite
+Private Sub pvScanRealTable(cn As ADODB.Connection, sTable As String, ByVal eLocation As ADODB.CursorLocationEnum)
+    Dim dblTimer        As Double
+    Dim rs              As ADODB.Recordset
+    Dim sSql            As String
+    Dim lIdx            As Long
+    Dim dblExpected     As Double
+    Dim dblValues       As Double
+    Dim oField          As ADODB.Field
+    Dim vValue          As Variant
+    Dim sLabel          As String
+
+    sLabel = "  " & sTable & IIf(eLocation = adUseClient, " client", " server")
+    dblTimer = Timer
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = eLocation
+    rs.Open sTable, cn, adOpenStatic, adLockReadOnly, adCmdTableDirect
+    AssertEqual pvQueryValue(cn, "SELECT count(*) FROM " & sTable), rs.RecordCount, sTable & " RecordCount"
+    TestLog sLabel & " open: " & Format$(Timer - dblTimer, "0.00") & " s, " & rs.Fields.Count & " fields, " & rs.RecordCount & " rows, private bytes " & pvGetPrivateMB() & " MB"
+    For lIdx = 0 To rs.Fields.Count - 1
+        sSql = sSql & IIf(lIdx > 0, " + ", vbNullString) & "count(""" & rs.Fields(lIdx).Name & """)"
+    Next
+    dblExpected = pvQueryValue(cn, "SELECT " & sSql & " FROM " & sTable)
+    dblTimer = Timer
+    rs.CacheSize = 100
+    Do While Not rs.EOF
+        For Each oField In rs.Fields
+            vValue = oField.Value
+            If Not IsNull(vValue) Then
+                dblValues = dblValues + 1
+            End If
+        Next
+        rs.MoveNext
+    Loop
+    AssertEqual dblExpected, dblValues, sTable & " non-NULL values"
+    TestLog sLabel & " scan: " & Format$(Timer - dblTimer, "0.00") & " s, private bytes " & pvGetPrivateMB() & " MB"
+    rs.Close
 End Sub
 
 Private Sub pvCreatePerfDb(sFile As String, ByVal lRows As Long, ByVal lColumns As Long)
