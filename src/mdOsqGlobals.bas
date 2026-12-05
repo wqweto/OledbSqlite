@@ -34,6 +34,7 @@ Private Declare Function CLSIDFromString Lib "ole32" (ByVal lpsz As LongPtr, pcl
 Private Declare Function StringFromGUID2 Lib "ole32" (rguid As Any, ByVal lpsz As LongPtr, ByVal cchMax As Long) As Long
 Private Declare Function CreateErrorInfo Lib "oleaut32" (pperrinfo As ICreateErrorInfo) As Long
 Private Declare Function SetErrorInfo Lib "oleaut32" (ByVal dwReserved As Long, ByVal perrinfo As IErrorInfo) As Long
+Private Declare Function GetErrorInfo Lib "oleaut32" (ByVal dwReserved As Long, pperrinfo As IErrorInfo) As Long
 
 '=========================================================================
 ' Constants and member variables
@@ -134,6 +135,20 @@ End Sub
 Public Sub ClearComError()
     Call SetErrorInfo(0, Nothing)
 End Sub
+
+Public Function GetComErrorDescription() As String
+    Dim pInfo           As IErrorInfo
+    Dim sText           As String
+
+    If GetErrorInfo(0, pInfo) <> S_OK Then
+        Exit Function
+    End If
+    If pInfo Is Nothing Then
+        Exit Function
+    End If
+    Call pInfo.GetDescription(VarPtr(sText))
+    GetComErrorDescription = sText
+End Function
 
 Public Function GetSystemMessage(ByVal lCode As Long) As String
     Dim sBuffer         As String

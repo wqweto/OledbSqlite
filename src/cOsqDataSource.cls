@@ -150,13 +150,8 @@ Friend Function frGetPropertyInfo(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As
 End Function
 
 Friend Function frSetProperties(ByVal lSetCount As Long, ByVal lSetsPtr As LongPtr) As Long
-    Dim eMask           As UcsOsqPropSetMask
-
-    eMask = pvGetSetMask()
-    If m_hDb <> 0 Then
-        eMask = eMask And Not ucsPsmDbInit
-    End If
-    frSetProperties = m_oProps.frSetProperties(lSetCount, lSetsPtr, eMask)
+    '--- DBINIT stays writable after Initialize (ADO sets timeout and OLE DB services), values apply on the next one
+    frSetProperties = m_oProps.frSetProperties(lSetCount, lSetsPtr, pvGetSetMask())
 End Function
 
 '--- IDBInfo
@@ -320,14 +315,13 @@ End Function
 '--- IPersist
 
 Friend Function frGetClassID(ByVal lClassIdPtr As LongPtr) As Long
-    Dim uGuid           As VBGUID
-
+    '--- ADO turns a CLSID into cn.Provider by instantiating it, which needs a registered provider
     If lClassIdPtr = 0 Then
         frGetClassID = E_INVALIDARG
         Exit Function
     End If
-    uGuid = GuidFromString(STR_PROVIDER_CLSID)
-    CopyMem lClassIdPtr, VarPtr(uGuid), 16
+    ZeroMem lClassIdPtr, 16
+    frGetClassID = E_NOTIMPL
 End Function
 
 Friend Function frQueryInterface(ByVal riid As LongPtr, ByVal lObjectPtr As LongPtr) As Long

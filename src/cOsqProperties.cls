@@ -180,7 +180,8 @@ End Function
 Friend Function frSetProperties( _
             ByVal lSetCount As Long, _
             ByVal lSetsPtr As LongPtr, _
-            ByVal SetMask As Long) As Long
+            ByVal SetMask As Long, _
+            Optional ByVal ReadOnlyMask As Long) As Long
     Const FUNC_NAME     As String = "frSetProperties"
     Dim lIdx            As Long
     Dim uSet            As DBPROPSET
@@ -219,7 +220,7 @@ Friend Function frSetProperties( _
         For lJdx = 0 To uSet.cProperties - 1
             lPropPtr = uSet.rgProperties + lJdx * m_lPropSize
             Call CopyMemory(uProp, ByVal lPropPtr, m_lPropSize)
-            lStatus = pvSetProp(eSet, uProp, lPropPtr + m_lPropValueOffset)
+            lStatus = pvSetProp(eSet, uProp, lPropPtr + m_lPropValueOffset, ReadOnlyMask)
             PokeLong lPropPtr + m_lPropStatusOffset, lStatus
             If TraceEnabled() Then
                 TraceLog "    SetProperty " & GetPropSetName(uSet.guidPropertySet) & "." & uProp.dwPropertyID & " -> status " & lStatus
@@ -445,7 +446,7 @@ Private Sub pvWriteProp(ByVal lPtr As LongPtr, ByVal lID As Long, ByVal lEntry A
     End If
 End Sub
 
-Private Function pvSetProp(ByVal eSet As UcsOsqPropSet, uProp As DBPROP, ByVal lValuePtr As LongPtr) As Long
+Private Function pvSetProp(ByVal eSet As UcsOsqPropSet, uProp As DBPROP, ByVal lValuePtr As LongPtr, ByVal lReadOnlyMask As Long) As Long
     Dim lEntry          As Long
     Dim vValue          As Variant
 
@@ -472,7 +473,7 @@ Private Function pvSetProp(ByVal eSet As UcsOsqPropSet, uProp As DBPROP, ByVal l
                 Exit Function
             End If
         End If
-        If (.Flags And DBPROPFLAGS_WRITE) = 0 Then
+        If (.Flags And DBPROPFLAGS_WRITE) = 0 Or pvIsInMask(lReadOnlyMask, eSet) Then
             If VarType(vValue) <> VarType(.Value) Then
                 pvSetProp = DBPROPSTATUS_NOTSETTABLE
             ElseIf vValue <> .Value Then

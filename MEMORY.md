@@ -4,7 +4,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 ## Core Goal & Entry Point
 
-- Factory entry point: `Set cn = cSqliteDb.Open("x.db", CacheSizeMB:=100)` returning a standard `ADODB.Connection`.
+- Factory entry point: `Set cn = cSqliteDb.OpenConnection("x.db", CacheSizeMB:=100)` returning a standard `ADODB.Connection` (`Open` is a VB6 keyword and cannot be a method name).
 - **No registered OLE DB provider:** `ADODB.Connection` is constructed via `ADOConnectionConstruction15.WrapDSOandSession(pDSO, pSession)` over lightweight in-process DataSource and Session objects. (`ADORecordsetConstruction` is also available for standalone rowsets.)
 - **Target use case:** `adUseServer` recordsets supporting `RecordCount`, `MoveFirst`/`MovePrevious`/`MoveLast`, `Bookmark`, `AbsolutePosition`, and complex binding to a grid control (e.g. 100 columns × 100k rows) without caching the whole rowset in memory.
 - Users can freely choose `adUseServer` or `adUseClient` on recordsets opened from `cn`.
@@ -30,7 +30,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 - **Rules from dual-mode binding:**
   - Only call already-declared `stub_sqlite3_*` functions (no new declares or data symbols like `sqlite3_temp_directory`).
   - Set temp directory via `stub_sqlite3_win32_set_directory16` (`PRAGMA temp_store_directory` is absent under `OMIT_DEPRECATED`).
-  - Lazy init in `cSqliteDb.Open` (no `Sub Main` / DLL-only hooks); compile-time-only OLE DB typelib; prefixed module/public names so embedding in an EXE (possibly alongside TC6) does not collide.
+  - Lazy init in `cSqliteDb.OpenConnection` (no `Sub Main` / DLL-only hooks); compile-time-only OLE DB typelib; prefixed module/public names so embedding in an EXE (possibly alongside TC6) does not collide.
   - Run tests against both source (`winsqlite3.dll`) and release DLL (embedded SQLite).
 
 ## Type Mapping Decisions
@@ -50,7 +50,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 ## Target Grid Control
 
-- **Janus GridEx 2000** as built from `C:\Work\Temp\DecompiledGridEX20` (branch `main`), used with `DataMode = jgexBound`. Its bound-mode fetching and sort/filter/edit behavior is read from that source code; a trace only confirms it. Note: `MSHFlexGrid` loads all rows when bound and is unsuitable.
+- **Janus GridEx 2000** as built from `C:\Work\Temp\DecompiledGridEX20` (branch `main`). It binds only via `Set GridEX1.ADORecordset = rs` (`DataMode` becomes `jgexADO`), needs `Supports(adBookmark)` + `adMovePrevious`, walks bookmarks in blocks of 100, seeks visible rows by `Bookmark` and expects `rs.Bookmark` to read back equal, never uses `RecordCount`/`AbsolutePosition`/`Sort`/`Filter`; sort/group/find load everything via per-row bookmark seeks. Details in `doc/PLAN.md` → Grid. `MSHFlexGrid` loads all rows when bound and is unsuitable.
 
 ## Naming, Platform and Test Data
 
@@ -70,9 +70,16 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 0 spike → 1 connection → 2 server-side tables read-only → 3 server-side tables updatable → 4 views (server-side snapshot, read-only) → 5 client-side (CCE) → 6 optional extras. Client-side is "as much as possible without complicating the code": reuse the stage-2 forward-only rowset + `IColumnsRowset`, no separate client rowset, no SQL pattern recognition in Command; CCE updates only if they reduce to parameterized commands; `@@IDENTITY`/Resync for `AddNew` are optional (stage 6). Details in `doc/PLAN.md` → Етапи.
 
-## Stage 0 Spike — Hypotheses to Verify Before Coding
+## Project Layout and Testing
 
-1. `ADOConnectionConstruction15.WrapDSOandSession` with custom lightweight DSO/Session: exact QI and property calls ADO makes.
-2. Reference trace against Jet/ACE for `adCmdTableDirect` under `adUseServer`. The `adUseClient`/CCE trace (does CCE call `IOpenRowset` or rewrite to `SELECT * FROM t`? what does it send after `AddNew`?) is deferred to stage 5.
-3. Janus GridEx (DecompiledGridEX20 source) with `adUseServer` recordset: does `jgexBound` fetch only visible rows or cache all 100k rows internally? Does it call `rs.Sort`/`rs.Filter` (and does ADO delegate those to `IRowsetView` on server cursors)?
-4. `DBTYPE_I8` (`adBigInt`) behavior in VB6 `Field.Value` and Janus GridEx.
+- `src/` provider code; `prj/OledbSqlite.vbp` release DLL, **built only by the user from the VB6 IDE** with the linker add-in (`bin/cobj/*.cobj`, binary compatibility against `bin/OledbSqlite.cmp`); never `/make` it.
+- `test/OledbSqliteTest.vbp` (Standard EXE with all of `src/` + tests, Unattended, PDB) built headless by `test/run-tests.ps1 [-Trace] [-NoBuild] [-TimeoutSec N]` against `winsqlite3.dll`; results in `bin/testrun.log`, OLE DB call trace in `bin/trace.log` (QI hits/misses, every method + HRESULT, AddRef/Release counts, object create/free).
+- Debugging hangs/crashes: `D:\TEMP\windbg\cdb.exe` (x64, use `.effmach x86`) + `gflags /p /enable OledbSqliteTest.exe /full` for page heap; disable it afterwards.
+
+## Stage 0 Spike Results (2026-12-05)
+
+- `WrapDSOandSession` works with lightweight DSO/Session and **takes over the passed references without AddRef** (releasing them afterwards caused a use-after-free in `cn.Close` that surfaced as a random exit hang in `RtlpFreeHeap`).
+- After `Initialize`, ADO sets `DBPROP_INIT_TIMEOUT` and `DBPROP_INIT_OLEDBSERVICES`; DBINIT stays writable, so the wrap returns `S_OK`.
+- `cn.Provider`/`cn.ConnectionString` fail for any `IPersist::GetClassID` result (ADO instantiates the CLSID); accepted limitation, `GetClassID` returns `E_NOTIMPL`.
+- Server-side `adCmdTableDirect` goes through `IOpenRowset::OpenRowset(IID_IUnknown)`; requested properties and the QI order are listed in `doc/PLAN.md` → Резултати от spike-а. `cn.Execute` creates a command via `IDBCreateCommand(IID_ICommand)`.
+- Remaining open question for stage 2: `DBTYPE_I8` (`adBigInt`) in VB6 `Field.Value` and GridEx.

@@ -174,6 +174,9 @@ Public Function ComCreateObject(ByVal pOwner As LongPtr, Kinds As Variant) As Lo
         PokePtr lSlot + SLOT_HEADER, ComCreateObject
         PokeLong lSlot + SLOT_KIND, eKind
     Next
+    If TraceEnabled() Then
+        TraceLog "  +obj " & m_aIfcName(Kinds(0)) & " &H" & Hex$(ComCreateObject)
+    End If
 End Function
 
 Public Sub ComDestroyObject(ByVal pHeader As LongPtr)
@@ -231,6 +234,10 @@ Public Function ComGetRefCount(ByVal pHeader As LongPtr) As Long
     ComGetRefCount = DerefLong(pHeader + HDR_REFS)
 End Function
 
+Public Function ComThunkError(sModule As String, sFunction As String) As Long
+    ComThunkError = PopComError(PushError, sModule, sFunction)
+End Function
+
 Public Function ComTrace(sMethod As String, ByVal hResult As Long) As Long
     If TraceEnabled() Then
         TraceLog sMethod & " -> " & GetHResultName(hResult)
@@ -256,6 +263,33 @@ Public Function ComTraceIdSets(ByVal lCount As Long, ByVal lIdSetsPtr As LongPtr
         sText = sText & "]"
     Next
     ComTraceIdSets = "(" & sText & ")"
+End Function
+
+Public Function ComTraceBookmark(ByVal lSize As LongPtr, ByVal lPtr As LongPtr) As String
+    If lPtr = 0 Then
+        ComTraceBookmark = "bmk NULL"
+    ElseIf lSize = 1 Then
+        ComTraceBookmark = "bmk " & Choose((DerefInt(lPtr) And &HFF) + 1, "INVALID", "FIRST", "LAST", "?")
+    ElseIf lSize = 4 Then
+        ComTraceBookmark = "bmk " & DerefLong(lPtr)
+    Else
+        ComTraceBookmark = "bmk cb=" & lSize
+    End If
+End Function
+
+Public Function ComTraceBindings(ByVal lCount As LongPtr, ByVal lBindingsPtr As LongPtr) As String
+    Dim uBinding        As DBBINDING
+    Dim lIdx            As Long
+    Dim sText           As String
+
+    If Not TraceEnabled() Or lBindingsPtr = 0 Then
+        Exit Function
+    End If
+    For lIdx = 0 To lCount - 1
+        Call CopyMemory(uBinding, ByVal lBindingsPtr + lIdx * LenB(uBinding), LenB(uBinding))
+        sText = sText & IIf(lIdx > 0, " ", vbNullString) & uBinding.iOrdinal & ":" & (uBinding.wType And &HFFFF&) & ":" & uBinding.dwPart & ":" & uBinding.cbMaxLen & IIf(uBinding.dwMemOwner <> 0, ":prov", vbNullString)
+    Next
+    ComTraceBindings = ", " & lCount & " [" & sText & "]"
 End Function
 
 Public Function GetHResultName(ByVal hResult As Long) As String
@@ -288,10 +322,10 @@ End Function
 Public Function GetIidName(ByVal riid As LongPtr) As String
     Dim sGuid           As String
 
+    sGuid = GuidToString(GuidFromPtr(riid))
     If m_cKnownIids Is Nothing Then
         pvInitKnownIids
     End If
-    sGuid = GuidToString(GuidFromPtr(riid))
     On Error GoTo QH
     GetIidName = m_cKnownIids.Item(sGuid)
     Exit Function
@@ -379,6 +413,9 @@ Private Function pvHeaderRelease(ByVal pHeader As LongPtr) As Long
     lRefs = DerefLong(pHeader + HDR_REFS) - 1
     PokeLong pHeader + HDR_REFS, lRefs
     If lRefs = 0 Then
+        If TraceEnabled() Then
+            TraceLog "  -obj " & m_aIfcName(DerefLong(pHeader + HDR_SLOTS + SLOT_KIND)) & " &H" & Hex$(pHeader)
+        End If
         '--- may run the owner's Class_Terminate, which frees pHeader
         UnkRelease DerefPtr(pHeader + HDR_OWNER)
     End If
@@ -397,15 +434,13 @@ Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
 End Function
 
 Private Sub pvInitKnownIids()
-    Dim vElem           As Variant
-    Dim vSplit          As Variant
-
     Set m_cKnownIids = New Collection
-    For Each vElem In Array( _
+    pvAddKnownIids Array( _
             STR_IID_IUnknown, "IUnknown", STR_IID_ISupportErrorInfo, "ISupportErrorInfo", STR_IID_IErrorInfo, "IErrorInfo", _
             STR_IID_ICreateErrorInfo, "ICreateErrorInfo", STR_IID_IErrorRecords, "IErrorRecords", STR_IID_IErrorLookup, "IErrorLookup", _
             STR_IID_ISQLErrorInfo, "ISQLErrorInfo", STR_IID_IPersist, "IPersist", STR_IID_ISequentialStream, "ISequentialStream", _
-            STR_IID_IConnectionPointContainer, "IConnectionPointContainer", STR_IID_IConnectionPoint, "IConnectionPoint", _
+            STR_IID_IConnectionPointContainer, "IConnectionPointContainer", STR_IID_IConnectionPoint, "IConnectionPoint")
+    pvAddKnownIids Array( _
             STR_IID_IEnumConnectionPoints, "IEnumConnectionPoints", STR_IID_IEnumConnections, "IEnumConnections", _
             STR_IID_IDataConvert, "IDataConvert", STR_IID_IDCInfo, "IDCInfo", STR_IID_IDBInitialize, "IDBInitialize", _
             STR_IID_IDBProperties, "IDBProperties", STR_IID_IDBInfo, "IDBInfo", STR_IID_IDBCreateSession, "IDBCreateSession", _
@@ -417,7 +452,9 @@ Private Sub pvInitKnownIids()
             STR_IID_IMultipleResults, "IMultipleResults", STR_IID_IAccessor, "IAccessor", STR_IID_IColumnsInfo, "IColumnsInfo", _
             STR_IID_IColumnsRowset, "IColumnsRowset", STR_IID_IConvertType, "IConvertType", STR_IID_IRowset, "IRowset", _
             STR_IID_IRowsetInfo, "IRowsetInfo", STR_IID_IRowsetLocate, "IRowsetLocate", STR_IID_IRowsetScroll, "IRowsetScroll", _
-            STR_IID_IRowsetIdentity, "IRowsetIdentity", STR_IID_IRowsetBookmark, "IRowsetBookmark", STR_IID_IChapteredRowset, "IChapteredRowset", _
+            STR_IID_IRowsetIdentity, "IRowsetIdentity")
+    pvAddKnownIids Array( _
+            STR_IID_IRowsetBookmark, "IRowsetBookmark", STR_IID_IChapteredRowset, "IChapteredRowset", _
             STR_IID_IRowsetNotify, "IRowsetNotify", STR_IID_IRowsetChange, "IRowsetChange", STR_IID_IRowsetUpdate, "IRowsetUpdate", _
             STR_IID_IRowsetResynch, "IRowsetResynch", STR_IID_IRowsetRefresh, "IRowsetRefresh", STR_IID_IRowsetFind, "IRowsetFind", _
             STR_IID_IRowsetIndex, "IRowsetIndex", STR_IID_IRowPosition, "IRowPosition", STR_IID_IRowPositionChange, "IRowPositionChange", _
@@ -427,6 +464,13 @@ Private Sub pvInitKnownIids()
             "{0000001B-0000-0000-C000-000000000046}", "IIdentityUnmarshal", "{00020400-0000-0000-C000-000000000046}", "IDispatch", _
             "{B196B283-BAB4-101A-B69C-00AA00341D07}", "IProvideClassInfo", "{94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90}", "IAgileObject", _
             "{00000019-0000-0000-C000-000000000046}", "IExternalConnection")
+End Sub
+
+Private Sub pvAddKnownIids(vList As Variant)
+    Dim vElem           As Variant
+    Dim vSplit          As Variant
+
+    For Each vElem In vList
         If IsEmpty(vSplit) Then
             vSplit = vElem
         Else
@@ -441,19 +485,37 @@ End Sub
 '=========================================================================
 
 Private Function pvQueryInterface(ByVal This As LongPtr, ByVal riid As LongPtr, ByVal ppvObject As LongPtr) As Long
+    On Error GoTo EH
     pvQueryInterface = ComQueryInterface(DerefPtr(This + SLOT_HEADER), riid, ppvObject)
+    Exit Function
+EH:
+    pvQueryInterface = ComThunkError(STR_MODULE_NAME, "pvQueryInterface")
 End Function
 
 Private Function pvAddRef(ByVal This As LongPtr) As Long
     Dim pHeader         As LongPtr
 
+    On Error GoTo EH
     pHeader = DerefPtr(This + SLOT_HEADER)
     pvHeaderAddRef pHeader
     pvAddRef = DerefLong(pHeader + HDR_REFS)
+    If TraceEnabled() Then
+        TraceLog "    AddRef " & m_aIfcName(DerefLong(This + SLOT_KIND)) & " -> " & pvAddRef
+    End If
+    Exit Function
+EH:
+    pvAddRef = ComThunkError(STR_MODULE_NAME, "pvAddRef")
 End Function
 
 Private Function pvRelease(ByVal This As LongPtr) As Long
+    On Error GoTo EH
+    If TraceEnabled() Then
+        TraceLog "    Release " & m_aIfcName(DerefLong(This + SLOT_KIND)) & " -> " & (DerefLong(DerefPtr(This + SLOT_HEADER) + HDR_REFS) - 1)
+    End If
     pvRelease = pvHeaderRelease(DerefPtr(This + SLOT_HEADER))
+    Exit Function
+EH:
+    pvRelease = ComThunkError(STR_MODULE_NAME, "pvRelease")
 End Function
 
 '=========================================================================
@@ -461,5 +523,9 @@ End Function
 '=========================================================================
 
 Private Function pvInterfaceSupportsErrorInfo(ByVal This As LongPtr, ByVal riid As LongPtr) As Long
+    On Error GoTo EH
     pvInterfaceSupportsErrorInfo = S_OK
+    Exit Function
+EH:
+    pvInterfaceSupportsErrorInfo = ComThunkError(STR_MODULE_NAME, "pvInterfaceSupportsErrorInfo")
 End Function

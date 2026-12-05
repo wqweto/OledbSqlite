@@ -3,14 +3,14 @@
 ## Цел
 
 ```vb
-Set cn = cSqliteDb.Open("x.db", CacheSizeMB:=100)      ' обикновен ADODB.Connection
+Set cn = cSqliteDb.OpenConnection("x.db", CacheSizeMB:=100)   ' обикновен ADODB.Connection
 
 rs.CursorLocation = adUseServer                         ' или adUseClient, по избор на потребителя
 rs.Open "Customers", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
-Set GridEX1.ADORecordset = rs                           ' или Set GridEX1.DataSource = rs
+Set GridEX1.ADORecordset = rs                           ' GridEx се връзва само така
 ```
 
-- `cSqliteDb.Open` връща **истински `ADODB.Connection`**, създаден с `ADOConnectionConstruction15.WrapDSOandSession` върху наши lightweight DataSource и Session обекти. Без регистрация: ADO е системен компонент, а нашите обекти не се създават с `CoCreateInstance`.
+- `cSqliteDb.OpenConnection` връща (методът не може да се казва `Open`, защото е ключова дума във VB6) **истински `ADODB.Connection`**, създаден с `ADOConnectionConstruction15.WrapDSOandSession` върху наши lightweight DataSource и Session обекти. Без регистрация: ADO е системен компонент, а нашите обекти не се създават с `CoCreateInstance`.
 - Първоначално рекордсетите се отварят само с **`adCmdTableDirect`** върху **таблици** и **views**.
 - **`adUseServer`**: курсор с ограничена памет (`RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, grid binding).
 - **`adUseClient`**: стандартният CCE на ADO върху наш forward-only rowset. Паметта тук е по избор на потребителя, защото CCE кешира всичко.
@@ -53,7 +53,7 @@ Set GridEX1.ADORecordset = rs                           ' или Set GridEX1.Dat
 Изисквания към кода, за да работи и по двата начина:
 - Всички OLE DB обекти са lightweight (`.bas` vtable) или непублични класове. Публичен е само factory класът.
 - Typelib-ът с OLE DB интерфейсите се ползва **само при компилация**. Не се разпространява и не се регистрира, защото няма marshalling между апартаменти.
-- Кодът не зависи от нищо, което има само в DLL (`Sub Main`, инициализация при зареждане). Инициализацията става мързеливо в `cSqliteDb.Open`.
+- Кодът не зависи от нищо, което има само в DLL (`Sub Main`, инициализация при зареждане). Инициализацията става мързеливо в `cSqliteDb.OpenConnection`.
 - Имената на модулите и публичните символи имат префикс на проекта, за да не се борят с кода на приложението. Модулите `sqlite3win32*` може вече да са в EXE-то от TC6 и тогава са общи.
 - Тестовете вървят в двата режима: срещу изходния код (winsqlite3) и срещу release DLL (вграден SQLite).
 
@@ -74,12 +74,20 @@ Set GridEX1.ADORecordset = rs                           ' или Set GridEX1.Dat
 | без деклариран тип (често при views) | по първия не-NULL ред, fallback `adVarWChar` | |
 
 ### Grid: Janus GridEx
-Тестовият и целевият grid е **Janus GridEx 2000**, build-ът от `C:\Work\Temp\DecompiledGridEX20` (клон `main`), в режим **`DataMode = jgexBound`**. Понеже имаме кода му, поведението се установява от кода, а trace-ът срещу Jet/SQLOLEDB само го потвърждава:
-- дали в bound режим чете само видимите редове през bookmarks/`AbsolutePosition`/`RecordCount`, или зарежда всичко в паметта си (ако зарежда всичко при `jgexBound`, трябва да проверим дали има virtual/unbound режим или property, което спира пълното кеширане);
-- дали при сортиране/групиране вика `rs.Sort`/`rs.Filter` или ги прави вътрешно;
-- как редактира (`Update` след всеки ред или batch) и дали слуша `IRowsetNotify` / ADO събития.
+Тестовият и целевият grid е **Janus GridEx 2000**, build-ът от `C:\Work\Temp\DecompiledGridEX20` (клон `main`). Поведението е установено от кода му:
+- Връзва се **само** със `Set GridEX1.ADORecordset = rs` (тогава `DataMode` става `jgexADO`). Няма `DataSource`/OLE DB път.
+- Изисква `rs.Supports(adBookmark)` и `adMovePrevious`.
+- Обхожда bookmark-ите на блокове по 100 (`CacheSize = 100`, `MoveFirst`/`MoveNext`), после връща `CacheSize = 1`. Таймерът на RecordNavigator минава така през всички редове на заден план.
+- Видимите редове чете с позициониране по `Bookmark` и чете всички полета на реда. След `rs.Bookmark = x` прочита `rs.Bookmark` обратно и очаква **същата стойност**.
+- Не ползва `RecordCount`, `AbsolutePosition`, `Sort`, `Filter`, `Resync` и ADO събития.
+- Sort, групиране, Find, `MoveLast`, печат и запис на нов ред минават през `LoadEntireRecordset` плюс позициониране по bookmark за всеки ред.
+- Редакция: `Field.Value = …` и `Update` за всеки ред, `AddNew`, `Delete adAffectCurrent`. След `Update` прави `rs.Bookmark = rs.Bookmark`, а при `DB_E_DELETEDROW`/`DB_E_BADBOOKMARK` презарежда всичко.
+- Капан: Rebind отваря наново през connection string-а, а нашият `cn.ConnectionString` не работи (вижте резултатите от spike-а).
 
-Резултатите могат да преместят Sort/Filter чрез нов масив с ключове (`IRowsetView`/`IViewSort`/`IViewFilter`) от по желание в задължителните.
+Изводи за нас:
+- Bookmark-ите трябва да са стабилни (rowid или позиция в keyset-а), а `GetRowsAt`/`GetRowsByBookmark` да са евтини.
+- LRU кешът трябва да зарежда последователни блокове от keyset-а наведнъж (prefetch), защото обхождането е последователно.
+- Sort/Filter остават по желание (`IRowsetView` не е нужен на GridEx).
 
 ---
 
@@ -92,7 +100,7 @@ sequenceDiagram
   participant ADO as ADODB.Connection / Recordset
   participant S as Session (наш)
   participant R as Rowset (наш)
-  App->>F: Open("x.db", CacheSizeMB)
+  App->>F: OpenConnection("x.db", CacheSizeMB)
   F->>F: sqlite3_open_v2, PRAGMA cache_size, journal_mode=WAL
   F->>ADO: New Connection + WrapDSOandSession(DSO, Session)
   F-->>App: cn
@@ -127,7 +135,7 @@ sequenceDiagram
 - `BatchOptimistic` при server-side е за по-късен етап (`IRowsetUpdate`). При client-side го поема CCE.
 
 ### Памет
-| Параметър на `Open` | Значение |
+| Параметър на `OpenConnection` | Значение |
 |---|---|
 | `CacheSizeMB` | `PRAGMA main.cache_size`, page cache на основната база |
 | `TempCacheSizeMB` | `PRAGMA scr.cache_size` (snapshot-ите на views) и temp |
@@ -143,7 +151,7 @@ sequenceDiagram
 
 | Обект | Задължителни | По-късно |
 |---|---|---|
-| **DataSource** | `IDBInitialize`, `IDBProperties` (DATASOURCEINFO: име и версия на провайдъра, DBMS, свойства за `cn.Properties`), `IDBInfo` (кавички за идентификатори, ключови думи), `IDBCreateSession`, `IPersist` | `IDBDataSourceAdmin` |
+| **DataSource** | `IDBInitialize`, `IDBProperties` (DATASOURCEINFO: име и версия на провайдъра, DBMS, свойства за `cn.Properties`), `IDBInfo` (кавички за идентификатори, ключови думи), `IDBCreateSession`, `IPersist` (`GetClassID` връща `E_NOTIMPL`) | `IDBDataSourceAdmin` |
 | **Session** | `IGetDataSource`, **`IOpenRowset`** (DBID → `[main.]table`/`view`), `ISessionProperties`, `IDBCreateCommand`, **`ITransactionLocal`** (`BEGIN`/`COMMIT`/`ROLLBACK`, вложените → `SAVEPOINT`) | `IDBSchemaRowset` (`OpenSchema`) |
 | **Command** | `ICommand`, `ICommandText`, `ICommandProperties`, `ICommandWithParameters`, `IAccessor`, `IColumnsInfo`, `IConvertType`, rows affected от `sqlite3_changes()` | `ICommandPrepare`, `IMultipleResults` |
 | **Rowset (общо)** | `IRowset`, `IAccessor`, `IColumnsInfo`, `IRowsetInfo`, `IConvertType`, **`IColumnsRowset`** (BASETABLENAME, BASECOLUMNNAME, KEYCOLUMN, ISAUTOINCREMENT, които CCE ползва) | |
@@ -162,12 +170,8 @@ sequenceDiagram
 
 ## Етапи
 
-| # | Етап | Критерий за готовност |
-|---|---|---|
 Редът е: server-side таблици (четене, после редакция), views, накрая client-side. Всеки етап стъпва на кода от предишния и не въвежда нов вид rowset, освен ако не е неизбежно.
 
-| # | Етап | Критерий за готовност |
-|---|---|---|
 | 0 | **Spike:** копиране на SQLite binding-а от TC6 (stubs, helper, cobj, `LinkBefore`), рамка за lightweight COM обекти върху `typelib/OledbSqliteHelper.tlb` (готов). Минимални DSO/Session с **trace** на всяко извикване при `WrapDSOandSession` и `rs.Open … adCmdTableDirect` с `adUseServer`. **Референтен trace с Jet/ACE** за същото и за Janus GridEx, вързан към server-side recordset | Знаем какво вика ADO при server-side курсор и как GridEx чете от него. Потвърдено е, че `WrapDSOandSession` работи с наши обекти |
 | 1 | **Connection:** `cSqliteDb.Open`, pragma-ите, DSO/Session свойствата, транзакциите, Command за SQL без резултат (`cn.Execute "UPDATE …"`) | `cn.Properties`, `BeginTrans`/`CommitTrans`/`RollbackTrans`, `cn.Execute` |
 | 2 | **Server-side таблици, само за четене:** keyset rowset, `IRowsetLocate`/`IRowsetScroll`/`IRowsetIdentity`, LRU, типовете през `IDataConvert`. `adOpenForwardOnly` като поточен rowset върху `sqlite3_step`, който етап 5 ползва наготово | `RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, forward-only четене. Janus GridEx върху 100 колони × 100k реда с памет ≈ бюджета |
@@ -184,6 +188,21 @@ sequenceDiagram
 - **VB6 lightweight обекти:** success HRESULT-и, out параметри при грешка, reference counting на HROW-овете, reentrancy при `IRowsetNotify`.
 - **Snapshot на голямо view:** отнема време при отваряне и място на диска колкото резултата.
 
+## Структура на проекта
+- `src/`: целият код на провайдъра (`cSqliteDb`, `cOsq*`, `mdOsq*`, `sqlite3win32*`).
+- `prj/OledbSqlite.vbp`: release DLL-ът. **Компилира се само от VB6 IDE с custom linker add-in-а** (`LinkBefore=replace_cobj.bat` заменя `.obj` файловете с `bin/cobj/*.cobj`). Изходът е в `bin/`, а `bin/OledbSqlite.cmp` е target-ът за binary compatibility.
+- `test/OledbSqliteTest.vbp` + `test/run-tests.ps1`: Standard EXE със същия код и тестовете. Компилира се headless с `VB6 /make` и PDB (`CodeViewDebugInfo`), вика `winsqlite3.dll` и е с Unattended execution, т.е. без MsgBox. `run-tests.ps1` спира процеса след `-TimeoutSec`. Резултатите са в `bin/testrun.log`, а с `-Trace` всяко OLE DB извикване отива в `bin/trace.log`.
+- `typelib/`: OLE DB typelib-ът, само за компилация.
+- Всеки vtable thunk има error handler, който превръща VB грешката в HRESULT + `IErrorInfo`. Така грешка в провайдъра никога не стига до C кода на ADO и не показва диалог.
+
+## Резултати от spike-а (етап 0)
+- `WrapDSOandSession` работи с нашите lightweight DSO/Session. ADO QI-ва session-а за `ISessionProperties` и `IRow`/`IRowChange` (няма ги), чете DBINIT/DATASOURCEINFO свойства и после **записва `DBPROP_INIT_TIMEOUT` и `DBPROP_INIT_OLEDBSERVICES`** (−5, т.е. pooling).
+- **ADO поема референциите**, подадени на `WrapDSOandSession`, без `AddRef`. Ако ги освободим след това, Session-ът се освобождава под ADO и `cn.Close` чете освободена памет (`CConnection::_Close`, хванато с full page heap + cdb). Видимият симптом беше случайно увисване в `RtlpFreeHeap` при изход от процеса. Затова `OpenConnection` не освобождава указателите след успешен `WrapDSOandSession`.
+- DBINIT свойствата остават записваеми и след `Initialize` (стойностите важат за следващия `Initialize`), така че `WrapDSOandSession` връща `S_OK`.
+- `cn.Provider` и `cn.ConnectionString` дават грешка при всеки вариант на `IPersist::GetClassID`. С CLSID ADO се опитва да създаде провайдъра (`CoCreateInstance`), което без регистрация не става. Приемаме го като ограничение, а евентуална HKCU регистрация е за етап 6.
+- `cn.Properties` показва всички наши DSO свойства с описанията им. `BeginTrans`/`RollbackTrans` минават през `ITransactionLocal`.
+- `rs.Open "t", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect` (server-side) вика `IOpenRowset::OpenRowset(IID_IUnknown)` с искани `IRowset`, `IColumnsRowset`, `IRowsetIndex`, `IRowsetCurrentIndex`, `OTHERUPDATEDELETE`, `OWNINSERT`, `OWNUPDATEDELETE`, `CANHOLDROWS`, `CANSCROLLBACKWARDS`, `IRowsetLocate`, `IRowsetChange`, `IRowsetUpdate`, `UPDATABILITY`, `IRowsetResynch`, `REMOVEDELETED`, `CANFETCHBACKWARDS` и `ISequentialStream`. После ADO QI-ва `IRowset` и `IRowsetInfo` (`GetProperties` за същите), `IRowsetChange`, `IRowsetUpdate`, `IRowsetLocate`, `IColumnsInfo` (`GetColumnInfo`) и `IAccessor`.
+- `cn.Execute` вика `IDBCreateCommand::CreateCommand(IID_ICommand)`, QI-ва `ICommandProperties`, `ICommandText`, `IConvertType`, `ICommandWithParameters` и `ICommandPrepare`, после `SetProperties(COMMANDTIMEOUT)`, `SetCommandText` и `Execute(IID_IUnknown)`.
 ## Именуване
 - Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteDb`.
 - Вътрешните модули и класове имат префикс `mdOsq*`/`cOsq*` (напр. `mdOsqRowset.bas`, `mdOsqSession.bas`), за да не се борят с кода на EXE-то, когато се вграждат. Изключение са `sqlite3win32*` модулите от TC6.

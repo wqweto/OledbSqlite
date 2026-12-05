@@ -49,11 +49,19 @@ End Function
 '=========================================================================
 
 Private Function pvInitialize(ByVal This As LongPtr) As Long
+    On Error GoTo EH
     pvInitialize = ComTrace("IDBInitialize.Initialize", pvGetOwner(This).frInitialize())
+    Exit Function
+EH:
+    pvInitialize = ComThunkError(STR_MODULE_NAME, "pvInitialize")
 End Function
 
 Private Function pvUninitialize(ByVal This As LongPtr) As Long
+    On Error GoTo EH
     pvUninitialize = ComTrace("IDBInitialize.Uninitialize", pvGetOwner(This).frUninitialize())
+    Exit Function
+EH:
+    pvUninitialize = ComThunkError(STR_MODULE_NAME, "pvUninitialize")
 End Function
 
 '=========================================================================
@@ -61,17 +69,29 @@ End Function
 '=========================================================================
 
 Private Function pvGetProperties(ByVal This As LongPtr, ByVal cPropertyIDSets As Long, ByVal rgPropertyIDSets As LongPtr, ByVal pcPropertySets As LongPtr, ByVal prgPropertySets As LongPtr) As Long
+    On Error GoTo EH
     pvGetProperties = ComTrace("IDBProperties.GetProperties" & ComTraceIdSets(cPropertyIDSets, rgPropertyIDSets), _
         pvGetOwner(This).frGetProperties(cPropertyIDSets, rgPropertyIDSets, pcPropertySets, prgPropertySets))
+    Exit Function
+EH:
+    pvGetProperties = ComThunkError(STR_MODULE_NAME, "pvGetProperties")
 End Function
 
 Private Function pvGetPropertyInfo(ByVal This As LongPtr, ByVal cPropertyIDSets As Long, ByVal rgPropertyIDSets As LongPtr, ByVal pcPropertyInfoSets As LongPtr, ByVal prgPropertyInfoSets As LongPtr, ByVal ppDescBuffer As LongPtr) As Long
+    On Error GoTo EH
     pvGetPropertyInfo = ComTrace("IDBProperties.GetPropertyInfo" & ComTraceIdSets(cPropertyIDSets, rgPropertyIDSets), _
         pvGetOwner(This).frGetPropertyInfo(cPropertyIDSets, rgPropertyIDSets, pcPropertyInfoSets, prgPropertyInfoSets, ppDescBuffer))
+    Exit Function
+EH:
+    pvGetPropertyInfo = ComThunkError(STR_MODULE_NAME, "pvGetPropertyInfo")
 End Function
 
 Private Function pvSetProperties(ByVal This As LongPtr, ByVal cPropertySets As Long, ByVal rgPropertySets As LongPtr) As Long
+    On Error GoTo EH
     pvSetProperties = ComTrace("IDBProperties.SetProperties", pvGetOwner(This).frSetProperties(cPropertySets, rgPropertySets))
+    Exit Function
+EH:
+    pvSetProperties = ComThunkError(STR_MODULE_NAME, "pvSetProperties")
 End Function
 
 '=========================================================================
@@ -79,12 +99,20 @@ End Function
 '=========================================================================
 
 Private Function pvGetKeywords(ByVal This As LongPtr, ByVal ppwszKeywords As LongPtr) As Long
+    On Error GoTo EH
     pvGetKeywords = ComTrace("IDBInfo.GetKeywords", pvGetOwner(This).frGetKeywords(ppwszKeywords))
+    Exit Function
+EH:
+    pvGetKeywords = ComThunkError(STR_MODULE_NAME, "pvGetKeywords")
 End Function
 
 Private Function pvGetLiteralInfo(ByVal This As LongPtr, ByVal cLiterals As Long, ByVal rgLiterals As LongPtr, ByVal pcLiteralInfo As LongPtr, ByVal prgLiteralInfo As LongPtr, ByVal ppCharBuffer As LongPtr) As Long
+    On Error GoTo EH
     pvGetLiteralInfo = ComTrace("IDBInfo.GetLiteralInfo(" & cLiterals & ")", _
         pvGetOwner(This).frGetLiteralInfo(cLiterals, rgLiterals, pcLiteralInfo, prgLiteralInfo, ppCharBuffer))
+    Exit Function
+EH:
+    pvGetLiteralInfo = ComThunkError(STR_MODULE_NAME, "pvGetLiteralInfo")
 End Function
 
 '=========================================================================
@@ -92,8 +120,12 @@ End Function
 '=========================================================================
 
 Private Function pvCreateSession(ByVal This As LongPtr, ByVal pUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal ppDBSession As LongPtr) As Long
+    On Error GoTo EH
     pvCreateSession = ComTrace("IDBCreateSession.CreateSession(" & GetIidName(riid) & ")", _
         pvGetOwner(This).frCreateSession(pUnkOuter, riid, ppDBSession))
+    Exit Function
+EH:
+    pvCreateSession = ComThunkError(STR_MODULE_NAME, "pvCreateSession")
 End Function
 
 '=========================================================================
@@ -101,5 +133,9 @@ End Function
 '=========================================================================
 
 Private Function pvGetClassID(ByVal This As LongPtr, ByVal pClassID As LongPtr) As Long
+    On Error GoTo EH
     pvGetClassID = ComTrace("IPersist.GetClassID", pvGetOwner(This).frGetClassID(pClassID))
+    Exit Function
+EH:
+    pvGetClassID = ComThunkError(STR_MODULE_NAME, "pvGetClassID")
 End Function
