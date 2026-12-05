@@ -441,16 +441,18 @@ Private Sub TestForwardOnly()
     AssertTrue rs.EOF, "empty result EOF"
     AssertEqual 9, rs.Fields.Count, "empty result Fields.Count"
     rs.Close
-    '--- rs.Open with SQL, keyset asked for but forward-only returned
+    '--- rs.Open with SQL, keyset asked for and a static snapshot returned
     Set rs = New ADODB.Recordset
     rs.Open "SELECT id, name FROM k WHERE id <= 20 ORDER BY id DESC", cn, adOpenKeyset, adLockReadOnly, adCmdText
-    TestLog "  SQL CursorType=" & rs.CursorType
+    AssertEqual adOpenStatic, rs.CursorType, "SQL CursorType"
     lCount = 0
     Do While Not rs.EOF
         lCount = lCount + 1
         rs.MoveNext
     Loop
     AssertEqual 20, lCount, "rows of SQL recordset"
+    rs.MoveFirst
+    AssertEqual 20, rs!id.Value, "MoveFirst on SQL recordset"
     rs.Close
     '--- parameterized query
     Set cmd = New ADODB.Command
@@ -837,6 +839,8 @@ Private Sub TestExtras()
     Dim sFile           As String
     Dim cn              As ADODB.Connection
     Dim rs              As ADODB.Recordset
+    Dim vBookmark       As Variant
+    Dim cmd             As ADODB.Command
 
     On Error GoTo EH
     TestBegin FUNC_NAME
@@ -846,7 +850,32 @@ Private Sub TestExtras()
     Set rs = New ADODB.Recordset
     TraceLog "--- server-side static SELECT"
     rs.Open "SELECT * FROM u WHERE id > 2", cn, adOpenStatic, adLockReadOnly, adCmdText
-    TestLog "  SELECT CursorType=" & rs.CursorType & ", bookmark=" & rs.Supports(adBookmark) & ", RecordCount=" & rs.RecordCount
+    AssertEqual adOpenStatic, rs.CursorType, "static SELECT CursorType"
+    AssertEqual True, rs.Supports(adBookmark), "static SELECT bookmarks"
+    AssertEqual 8, rs.RecordCount, "static SELECT RecordCount"
+    rs.MoveLast
+    vBookmark = rs.Bookmark
+    rs.MoveFirst
+    rs.Bookmark = vBookmark
+    AssertEqual 10, rs!id.Value, "static SELECT bookmark"
+    rs.Close
+    '--- duplicate column names and expressions are copied by position
+    rs.Open "SELECT a.id, b.id, a.amount * 2 AS dbl FROM u a JOIN u b ON b.id = a.id + 1 ORDER BY a.id DESC", cn, adOpenKeyset, adLockOptimistic, adCmdText
+    AssertEqual adLockReadOnly, rs.LockType, "JOIN snapshot LockType"
+    AssertEqual "9|3|adDouble", rs.RecordCount & "|" & rs.Fields.Count & "|" & IIf(rs.Fields(2).Type = adDouble, "adDouble", rs.Fields(2).Type), "JOIN snapshot shape"
+    AssertEqual "9/10/27", rs.Fields(0).Value & "/" & rs.Fields(1).Value & "/" & rs.Fields(2).Value, "JOIN snapshot first row"
+    rs.MoveLast
+    AssertEqual "1/2/3", rs.Fields(0).Value & "/" & rs.Fields(1).Value & "/" & rs.Fields(2).Value, "JOIN snapshot last row"
+    rs.Close
+    Set cmd = New ADODB.Command
+    Set cmd.ActiveConnection = cn
+    cmd.CommandText = "SELECT id FROM u WHERE id > ? ORDER BY id"
+    cmd.Parameters.Append cmd.CreateParameter("id", adInteger, adParamInput, , 7)
+    rs.Open cmd, , adOpenStatic, adLockReadOnly
+    AssertEqual "3|8", rs.RecordCount & "|" & rs!id.Value, "parameterized snapshot"
+    rs.Close
+    rs.Open "SELECT * FROM u WHERE id < 0", cn, adOpenStatic, adLockReadOnly, adCmdText
+    AssertEqual "0|True|6", rs.RecordCount & "|" & rs.EOF & "|" & rs.Fields.Count, "empty snapshot"
     rs.Close
     TraceLog "--- server-side table find/resync"
     rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect

@@ -202,20 +202,38 @@ EH:
     frInitTable = ComError(FUNC_NAME)
 End Function
 
-'--- forward-only rowset over a statement of a command, takes over hStmt (already stepped once)
-Friend Sub frInitStatement(oSession As cOsqSession, oCommand As cOsqCommand, ByVal hStmt As LongPtr, ByVal bHasRow As Boolean)
+'--- rowset over a statement of a command, takes over hStmt (already stepped once),
+'--- scrolling reads a read-only keyset over a temp copy of the results
+Friend Sub frInitStatement(oSession As cOsqSession, oCommand As cOsqCommand, ByVal hStmt As LongPtr, ByVal bHasRow As Boolean, oRequested As cOsqProperties)
+    Const FUNC_NAME     As String = "frInitStatement"
+    Dim hDb             As LongPtr
+
+    On Error GoTo EH
     Set m_oSession = oSession
     Set m_oCommand = oCommand
-    m_eMode = ucsRsmForward
+    hDb = m_oSession.frDbHandle
     m_hStmt = hStmt
     m_bHasRow = bHasRow
     m_bEof = Not bHasRow
+    m_eMode = ucsRsmForward
+    If pvNeedsScrolling(oRequested) Then
+        m_eMode = ucsRsmKeyset
+    End If
     pvFixProps
     pvLoadColumns m_hStmt, 0, SampleTable:=False
-    If m_bEof Then
+    If m_eMode = ucsRsmKeyset Then
+        pvCopyStatement hDb
+        m_sRowid = "rowid"
+        m_hBlockStmt = SqlitePrepare(hDb, "SELECT rowid, * FROM " & m_sTableSql & " WHERE rowid BETWEEN ?1 AND ?2")
+        pvLoadKeys hDb
+        pvInitBlocks
+    ElseIf m_bEof Then
         SqliteReset m_hStmt
     End If
     pvCreateHeader
+    Exit Sub
+EH:
+    RaiseError FUNC_NAME
 End Sub
 
 '--- forward-only rowset over values in memory (lRowCount rows of aValues(column, row)), used for the columns rowset
@@ -1416,6 +1434,42 @@ Private Sub pvCreateSnapshot(ByVal hDb As LongPtr)
     Exit Sub
 EH:
     SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Sub
+
+'--- copies the rows left in m_hStmt to a temp table with positional column names and the declared types,
+'--- then releases the statement
+Private Sub pvCopyStatement(ByVal hDb As LongPtr)
+    Const FUNC_NAME     As String = "pvCopyStatement"
+    Dim lIdx            As Long
+    Dim sColumns        As String
+    Dim sValues         As String
+    Dim sName           As String
+    Dim hInsert         As LongPtr
+
+    On Error GoTo EH
+    For lIdx = 0 To m_lColumnCount - 1
+        sColumns = sColumns & IIf(lIdx > 0, ", ", vbNullString) & "c" & lIdx + 1 & " " & m_aColumns(lIdx).DeclType
+        sValues = sValues & IIf(lIdx > 0, ", ?", "?")
+    Next
+    sName = "temp." & QuoteIdentifier("osq_snapshot_" & Hex$(ObjPtr(Me)))
+    SqliteExec hDb, "DROP TABLE IF EXISTS " & sName & ";CREATE TABLE " & sName & " (" & sColumns & ")"
+    m_sSnapshotSql = sName
+    m_sTableSql = sName
+    hInsert = SqlitePrepare(hDb, "INSERT INTO " & sName & " VALUES (" & sValues & ")")
+    Do While m_bHasRow
+        For lIdx = 0 To m_lColumnCount - 1
+            Call stub_sqlite3_bind_value(hInsert, lIdx + 1, stub_sqlite3_column_value(m_hStmt, lIdx))
+        Next
+        SqliteStep hDb, hInsert
+        SqliteReset hInsert
+        m_bHasRow = SqliteStep(hDb, m_hStmt)
+    Loop
+    SqliteFinalize hInsert
+    SqliteFinalize m_hStmt
+    Exit Sub
+EH:
+    SqliteFinalize hInsert
     RaiseError FUNC_NAME
 End Sub
 

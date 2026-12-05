@@ -439,7 +439,7 @@ Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As L
     frMapColumnIDs = E_NOTIMPL
 End Function
 
-'--- runs all statements of the text, the last one returns its rows as a forward-only rowset in oRowset
+'--- runs all statements of the text, the last one returns its rows as a rowset in oRowset
 Private Function pvExecuteText(uParams As DBPARAMS, ByVal lSetIdx As Long, ByVal bWantRows As Boolean, oRowset As cOsqRowset) As Double
     Const FUNC_NAME     As String = "pvExecuteText"
     Dim hDb             As LongPtr
@@ -469,7 +469,7 @@ Private Function pvExecuteText(uParams As DBPARAMS, ByVal lSetIdx As Long, ByVal
                 hRowsetStmt = hStmt
                 hStmt = 0
                 Set oRowset = New cOsqRowset
-                oRowset.frInitStatement m_oSession, Me, hRowsetStmt, bHasRow
+                oRowset.frInitStatement m_oSession, Me, hRowsetStmt, bHasRow, m_oProps
                 Exit Do
             End If
             lTotalChanges = SqliteGetTotalChanges(hDb)
