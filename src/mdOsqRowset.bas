@@ -7,6 +7,7 @@ Attribute VB_Name = "mdOsqRowset"
 ' IRowset, IRowsetLocate and IRowsetScroll share one vtable: a forward-only
 ' rowset exposes it under IRowset only (ucsIfcRowset alias). IRowsetChange
 ' and IRowsetUpdate share one too, immediate mode exposes IRowsetChange only.
+' IRowsetIndex and IRowsetCurrentIndex share one for the integrated index.
 '
 '=========================================================================
 Option Explicit
@@ -24,6 +25,7 @@ Private Declare Function vbaObjSetAddref Lib "msvbvm60" Alias "__vbaObjSetAddref
 '=========================================================================
 
 Private Const STR_IID_IRowsetExactScroll    As String = "{0C733A7F-2A1C-11CE-ADE5-00AA0044773D}"
+Private Const STR_IID_IRowsetCurrentIndex   As String = "{0C733ABD-2A1C-11CE-ADE5-00AA0044773D}"
 
 '=========================================================================
 ' Functions
@@ -77,6 +79,12 @@ Public Sub RegisterRowsetVtables()
     ComRegisterInterface ucsIfcRowsetResynch, STR_IID_IRowsetResynch, "IRowsetResynch", _
         pvAddr(AddressOf pvGetVisibleData), _
         pvAddr(AddressOf pvResynchRows)
+    ComRegisterInterface ucsIfcRowsetIndex, STR_IID_IRowsetCurrentIndex & "|" & STR_IID_IRowsetIndex, "IRowsetCurrentIndex", _
+        pvAddr(AddressOf pvGetIndexInfo), _
+        pvAddr(AddressOf pvSeek), _
+        pvAddr(AddressOf pvSetRange), _
+        pvAddr(AddressOf pvGetIndex), _
+        pvAddr(AddressOf pvSetIndex)
     ComRegisterInterface ucsIfcConnectionPointContainer, STR_IID_IConnectionPointContainer, "IConnectionPointContainer", _
         pvAddr(AddressOf pvEnumConnectionPoints), _
         pvAddr(AddressOf pvFindConnectionPoint)
@@ -460,6 +468,50 @@ Private Function pvResynchRows(ByVal This As LongPtr, ByVal cRows As LongPtr, By
     Exit Function
 EH:
     pvResynchRows = ComThunkError(STR_MODULE_NAME, "pvResynchRows")
+End Function
+
+'=========================================================================
+' Interface IRowsetCurrentIndex
+'=========================================================================
+
+Private Function pvGetIndexInfo(ByVal This As LongPtr, ByVal pcKeyColumns As LongPtr, ByVal prgIndexColumnDesc As LongPtr, ByVal pcIndexPropertySets As LongPtr, ByVal prgIndexPropertySets As LongPtr) As Long
+    On Error GoTo EH
+    pvGetIndexInfo = ComTrace("IRowsetIndex.GetIndexInfo", pvGetOwner(This).frGetIndexInfo(pcKeyColumns, prgIndexColumnDesc, pcIndexPropertySets, prgIndexPropertySets))
+    Exit Function
+EH:
+    pvGetIndexInfo = ComThunkError(STR_MODULE_NAME, "pvGetIndexInfo")
+End Function
+
+Private Function pvSeek(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal cKeyValues As LongPtr, ByVal pData As LongPtr, ByVal dwSeekOptions As Long) As Long
+    On Error GoTo EH
+    pvSeek = ComTrace("IRowsetIndex.Seek(acc " & hAccessor & ", " & cKeyValues & ", &H" & Hex$(dwSeekOptions) & ")", pvGetOwner(This).frSeek(hAccessor, cKeyValues, pData, dwSeekOptions))
+    Exit Function
+EH:
+    pvSeek = ComThunkError(STR_MODULE_NAME, "pvSeek")
+End Function
+
+Private Function pvSetRange(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal cStartKeyColumns As LongPtr, ByVal pStartData As LongPtr, ByVal cEndKeyColumns As LongPtr, ByVal pEndData As LongPtr, ByVal dwRangeOptions As Long) As Long
+    On Error GoTo EH
+    pvSetRange = ComTrace("IRowsetIndex.SetRange(" & cStartKeyColumns & ", " & cEndKeyColumns & ", &H" & Hex$(dwRangeOptions) & ")", E_NOTIMPL)
+    Exit Function
+EH:
+    pvSetRange = ComThunkError(STR_MODULE_NAME, "pvSetRange")
+End Function
+
+Private Function pvGetIndex(ByVal This As LongPtr, ByVal ppIndexID As LongPtr) As Long
+    On Error GoTo EH
+    pvGetIndex = ComTrace("IRowsetCurrentIndex.GetIndex", pvGetOwner(This).frGetIndex(ppIndexID))
+    Exit Function
+EH:
+    pvGetIndex = ComThunkError(STR_MODULE_NAME, "pvGetIndex")
+End Function
+
+Private Function pvSetIndex(ByVal This As LongPtr, ByVal pIndexID As LongPtr) As Long
+    On Error GoTo EH
+    pvSetIndex = ComTrace("IRowsetCurrentIndex.SetIndex", pvGetOwner(This).frSetIndex(pIndexID))
+    Exit Function
+EH:
+    pvSetIndex = ComThunkError(STR_MODULE_NAME, "pvSetIndex")
 End Function
 
 '=========================================================================

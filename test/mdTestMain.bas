@@ -922,6 +922,35 @@ Private Sub TestExtras()
     rs!amount.Value = 67
     AssertEqual vbNullString, pvUpdateError(rs), "update after Resync"
     rs.Close
+    rs.CursorLocation = adUseServer
+    TraceLog "--- index and seek"
+    rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    AssertEqual "True|True", rs.Supports(adIndex) & "|" & rs.Supports(adSeek), "supports index and seek"
+    rs.Index = "ix_u_name_amount"
+    AssertEqual "ix_u_name_amount", rs.Index, "current index"
+    rs.MoveFirst
+    AssertEqual "name 1|name 10|name 2", pvFieldValues(rs, "name", 3), "index order"
+    rs.Seek Array("name 7"), adSeekFirstEQ
+    AssertEqual 7, rs!id.Value, "seek first equal"
+    AssertEqual "name 7|name 8", pvFieldValues(rs, "name", 2), "rows after seek"
+    rs.Seek Array("name 75"), adSeekAfterEQ
+    AssertEqual "name 8", rs!Name.Value, "seek after or equal"
+    rs.Seek Array("name 75"), adSeekBeforeEQ
+    AssertEqual "name 7", rs!Name.Value, "seek before or equal"
+    rs.Seek Array("name 7", 10.5), adSeekFirstEQ
+    AssertEqual 7, rs!id.Value, "seek on two key columns"
+    rs.Seek Array("missing"), adSeekFirstEQ
+    AssertEqual True, rs.EOF, "seek not found"
+    rs.Index = "PRIMARY KEY"
+    rs.Seek 4, adSeekFirstEQ
+    AssertEqual "name 4", rs!Name.Value, "seek on the rowid"
+    rs!amount.Value = 40
+    rs.Update
+    AssertEqual 40, pvQueryValue(cn, "SELECT amount FROM u WHERE id = 4"), "update after seek"
+    rs.Index = vbNullString
+    rs.MoveLast
+    AssertEqual 10, rs!id.Value, "rowid order again"
+    rs.Close
     TraceLog "--- schema"
     AssertEqual "9|u:TABLE|vu:VIEW|w:TABLE", pvSchemaInfo(cn, adSchemaTables, "TABLE_NAME", "TABLE_TYPE"), "schema tables"
     AssertEqual "9|vu:VIEW", pvSchemaInfo(cn, adSchemaTables, "TABLE_NAME", "TABLE_TYPE", Restrictions:=Array(Empty, Empty, Empty, "VIEW")), "schema views"
@@ -1138,6 +1167,19 @@ Private Function pvUpdateError(rs As ADODB.Recordset) As String
 EH:
     pvUpdateError = "&H" & Hex$(Err.Number) & " " & Err.Description
     TestLog "  expected error: " & pvUpdateError
+End Function
+
+'--- values of a field in lCount rows from the current one on, joined by |
+Private Function pvFieldValues(rs As ADODB.Recordset, sField As String, ByVal lCount As Long) As String
+    Dim lIdx            As Long
+
+    For lIdx = 1 To lCount
+        If rs.EOF Then
+            Exit For
+        End If
+        pvFieldValues = pvFieldValues & IIf(lIdx > 1, "|", vbNullString) & rs.Fields(sField).Value
+        rs.MoveNext
+    Next
 End Function
 
 Private Function pvFindError(rs As ADODB.Recordset, sCriteria As String) As String

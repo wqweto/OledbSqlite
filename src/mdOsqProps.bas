@@ -226,6 +226,7 @@ Public Sub InitRowsetProps(oProps As cOsqProperties)
         .frAdd ucsPsRowset, DBPROP_IRowset, vbBoolean, RW, True, "IRowset"
         .frAdd ucsPsRowset, DBPROP_IRowsetBookmark, vbBoolean, RW, False, "IRowsetBookmark"
         .frAdd ucsPsRowset, DBPROP_IRowsetChange, vbBoolean, RW, False, "IRowsetChange"
+        .frAdd ucsPsRowset, DBPROP_IRowsetCurrentIndex, vbBoolean, RW, False, "IRowsetCurrentIndex"
         .frAdd ucsPsRowset, DBPROP_IRowsetFind, vbBoolean, RW, False, "IRowsetFind"
         .frAdd ucsPsRowset, DBPROP_IRowsetIdentity, vbBoolean, RW, False, "IRowsetIdentity"
         .frAdd ucsPsRowset, DBPROP_IRowsetIndex, vbBoolean, RW, False, "IRowsetIndex"

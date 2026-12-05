@@ -178,7 +178,7 @@ sequenceDiagram
 | 3 | **Server-side таблици с редакция:** `IRowsetChange` + `IRowsetUpdate`, `adLockOptimistic` по rowid. Новите редове отиват в края на keyset-а, изтритите се прескачат, а bookmark-ите им остават | Edit, AddNew и Delete от Janus GridEx и от код, в и извън транзакция. `adLockPessimistic` се понижава до optimistic |
 | 4 | **Views (server-side):** static snapshot в `temp` схемата, само за четене. Snapshot-ът е таблица с rowid 1..N, затова се чете с rowset-а от етап 2 без масив с ключове | `rs.Open "v", cn, , , adCmdTableDirect` с `adUseServer`. GridEx върху голямо view |
 | 5 | **Client-side (CCE), колкото е евтино:** forward-only rowset от етап 2 + `IColumnsRowset`. Без отделен client-side rowset и без разпознаване на SQL шаблони. Четенето, Sort, Filter, Find и Save идват от CCE наготово. Редакция през CCE се прави, само ако се свежда до параметризирани команди (`ICommandWithParameters`, rows affected от `sqlite3_changes()`). Тук се прави и trace на CCE срещу Jet | Задължително: `adUseClient` върху таблици и views (Sort, Filter, Find, Save, disconnected recordset). По възможност: `Update`, `UpdateBatch` и `Delete` върху таблици с откриване на конфликти |
-| 6 | По желание: CCE Resync (готово), `IRowsetResynch` (server-side `rs.Resync`, готово), `IRowsetFind` (не е нужен, ADO `Find` работи и без него), `IRowsetIndex` (Seek), `IDBSchemaRowset` (готово), `WITHOUT ROWID` таблици (готово, server-side само за четене), скролиращи курсори за произволни SELECT-и (готово), редакция на views | |
+| 6 | По желание: CCE Resync (готово), `IRowsetResynch` (server-side `rs.Resync`, готово), `IRowsetFind` (не е нужен, ADO `Find` работи и без него), `IRowsetIndex` (Seek, готово), `IDBSchemaRowset` (готово), `WITHOUT ROWID` таблици (готово, server-side само за четене), скролиращи курсори за произволни SELECT-и (готово), редакция на views | |
 
 ---
 
@@ -262,6 +262,21 @@ sequenceDiagram
 - **`IDBSchemaRowset` (`cn.OpenSchema`):** session-ът поддържа `DBSCHEMA_TABLES` (TABLE/VIEW/SYSTEM TABLE), `DBSCHEMA_COLUMNS` (28 колони, типът по същите правила като на rowset-а през `InitColumnType`, `IS_NULLABLE` и `COLUMN_DEFAULT` от `pragma_table_info`), `DBSCHEMA_PRIMARY_KEYS` (`ORDINAL` = позицията в PK, `PK_NAME` е NULL) и `DBSCHEMA_INDEXES` (вж. по-долу). Каталогът е NULL, схемата е името на базата в SQLite (`main` и attach-натите, без `temp`). Всички restrictions се поддържат и се сравняват като текст без значение на малки/главни. Редовете са в статичния rowset на columns rowset-а (`frInitStatic`), а логиката е в `mdOsqSchema.bas`. ADO вика направо `GetRowset`, без `GetSchemas`. `DBSCHEMA_INDEXES` (25 колони, restrictions TABLE_CATALOG, TABLE_SCHEMA, INDEX_NAME, TYPE, TABLE_NAME) идва от `pragma_index_list` + `pragma_index_xinfo` (само ключовите колони, `COLLATION` ASC/DESC, `COLUMN_NAME` NULL за изрази). `INTEGER PRIMARY KEY` е самият rowid и няма собствен индекс, затова се показва като индекс „PRIMARY KEY“ с `CLUSTERED`. PK индексът на `WITHOUT ROWID` таблица също е `CLUSTERED`/`INTEGRATED` (няма aux колона rowid). За неподдържана схема (напр. `adSchemaForeignKeys`) `GetRowset` връща `E_INVALIDARG`, а ADO показва „Object or provider is not capable…“.
 - **Скролиращи курсори за произволни SELECT-и:** ако по свойствата на командата се иска скролиране или bookmark-и (същата проверка като при `IOpenRowset`), последният SELECT от текста се копира в `temp."osq_snapshot_<адрес>"`. Колоните там са позиционни (`c1..cN`) с декларираните типове, за да минават дублирани имена и изрази. Копират се редовете, които са останали в вече стъпнатия statement, през `sqlite3_bind_value(sqlite3_column_value)`. После snapshot-ът се чете с keyset кода от етап 2. Имената, типовете и произходът на колоните идват от оригиналния statement. ADO отчита `adOpenStatic`, само за четене (и при поискан `adOpenKeyset`/`adLockOptimistic`). Параметрите се свързват както при forward-only. CCE не иска скролиране от командите, затова client-side остава същото.
 - **`WITHOUT ROWID` таблици:** нямат rowid, затова при искано скролиране или промени server-side се копират в snapshot като views и са само за четене. Forward-only ги стрийм-ва, а client-side (CCE) ги обновява по PK, който при тях винаги го има. Server-side редакция по PK (keyset с ключове от няколко колони) не е направена.
+- **`rs.Index` и `rs.Seek` (`IRowsetCurrentIndex`/`IRowsetIndex`, integrated index):** keyset rowset-ите върху таблици с rowid ги имат (`DBPROP_IRowsetIndex`, `DBPROP_IRowsetCurrentIndex`). Snapshot-ите нямат. ADO отказва `rs.Index` без `IRowsetCurrentIndex`. Как ги вика ADO:
+  - `rs.Index = "x"` вика `SetIndex` с DBID `DBKIND_NAME`, а `rs.Index = ""` вика `SetIndex` с NULL име.
+  - Понякога след неуспешен `Seek` ADO още държи ред, когато вика `SetIndex`.
+  - `rs.Seek` вика `GetIndexInfo`, после accessor с **всички** ключови колони (ordinal-ите са на колоните в rowset-а) и `Seek(cKeyValues, …)`, като стойности има само първите `cKeyValues`. После `GetNextRows(0, 1)`.
+
+  Как работи `SetIndex`:
+  - Ключовите колони идват от `pragma_index_list`/`pragma_index_xinfo` (с collation и DESC). Индекси върху изрази се отказват с `DB_E_NOINDEX`. „PRIMARY KEY“ са PK колоните, т.е. самият rowid при `INTEGER PRIMARY KEY` (същото име като в `DBSCHEMA_INDEXES`).
+  - После keyset-ът се чете наново с `ORDER BY <ключовете>, rowid`. Държаните HROW-ове минават на новите си позиции по rowid, а ред, който вече го няма, се чете като изтрит.
+  - В реда на индекса блоковете се зареждат ред по ред. Range scan-ът по rowid би чел почти цялата таблица.
+
+  Как работи `Seek`:
+  - Пуска `SELECT rowid … WHERE <условие> ORDER BY <ключовете> [обратно] LIMIT 1`. За FIRSTEQ/LASTEQ условието е `col IS ?`. За AFTER*/BEFORE* е лексикографско сравнение на префикса, а за EQ вариантите равният префикс минава.
+  - Намереният rowid става следващата позиция за fetch. Ако няма такъв ред, връща `DB_E_NOTFOUND` и ADO дава EOF.
+
+  `SetRange` връща `E_NOTIMPL`. `IOpenRowset` с index ID още връща `DB_E_NOINDEX`.
 
 ## Именуване
 - Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteDb`.

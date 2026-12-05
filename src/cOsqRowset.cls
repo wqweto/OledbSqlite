@@ -30,6 +30,7 @@ Private Const LNG_BLOCK_SIZE            As Long = 100
 Private Const LNG_BOOKMARK_SIZE         As Long = 4
 Private Const DBCOL_PROPID_BOOKMARK     As Long = 2
 Private Const DB_INVALIDCOLUMN          As Long = -1
+Private Const STR_PRIMARY_KEY_INDEX     As String = "PRIMARY KEY"
 
 Private Enum UcsOsqRowsetMode
     ucsRsmKeyset
@@ -65,6 +66,12 @@ Private Type UcsOsqPending
     Status                      As Long
     Values()                    As Variant
     Changed()                   As Boolean
+End Type
+
+Private Type UcsOsqIndexColumn
+    Name                        As String
+    Collation                   As String
+    Descending                  As Boolean
 End Type
 
 Private m_pHeader                   As LongPtr
@@ -103,6 +110,10 @@ Private m_aStaticValues()           As Variant
 Private m_lStaticCount              As Long
 Private m_aPending()                As UcsOsqPending
 Private m_lPendingCount             As Long
+Private m_bIndexable                As Boolean
+Private m_sIndexName                As String
+Private m_aIndexColumns()           As UcsOsqIndexColumn
+Private m_lIndexColumnCount         As Long
 
 '=========================================================================
 ' Error management
@@ -166,6 +177,7 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
         m_eMode = ucsRsmKeyset
         bSnapshot = True
     End If
+    m_bIndexable = (m_eMode = ucsRsmKeyset And Not bSnapshot)
     pvFixProps
     hResult = m_oProps.frSetProperties(lSetCount, lSetsPtr, ucsPsmRowset, RequiredFailed:=lFailed)
     If lFailed > 0 Then
@@ -1307,6 +1319,175 @@ EH:
     frResynchRows = ComError(FUNC_NAME)
 End Function
 
+'--- IRowsetCurrentIndex
+
+Friend Function frGetIndexInfo(ByVal lKeyColumnsPtr As LongPtr, ByVal lColumnDescPtr As LongPtr, ByVal lPropSetCountPtr As LongPtr, ByVal lPropSetsPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetIndexInfo"
+    Dim uDesc           As DBINDEXCOLUMNDESC
+    Dim lDescPtr        As LongPtr
+    Dim lIdx            As Long
+
+    On Error GoTo EH
+    If lKeyColumnsPtr = 0 Or lColumnDescPtr = 0 Or lPropSetCountPtr = 0 Or lPropSetsPtr = 0 Then
+        frGetIndexInfo = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lKeyColumnsPtr, 0
+    PokePtr lColumnDescPtr, 0
+    PokeLong lPropSetCountPtr, 0
+    PokePtr lPropSetsPtr, 0
+    If m_lIndexColumnCount = 0 Then
+        frGetIndexInfo = DB_E_NOINDEX
+        Exit Function
+    End If
+    lDescPtr = AllocMem(m_lIndexColumnCount * LenB(uDesc))
+    For lIdx = 0 To m_lIndexColumnCount - 1
+        uDesc.pColumnID = pvAllocNameId(m_aIndexColumns(lIdx).Name)
+        uDesc.eIndexColOrder = IIf(m_aIndexColumns(lIdx).Descending, DBINDEX_COL_ORDER_DESC, DBINDEX_COL_ORDER_ASC)
+        CopyMem lDescPtr + lIdx * LenB(uDesc), VarPtr(uDesc), LenB(uDesc)
+    Next
+    PokePtr lKeyColumnsPtr, m_lIndexColumnCount
+    PokePtr lColumnDescPtr, lDescPtr
+    Exit Function
+EH:
+    frGetIndexInfo = ComError(FUNC_NAME)
+End Function
+
+'--- positions the next fetch on the row the seek lands on in the order of the current index
+Friend Function frSeek(ByVal hAccessor As LongPtr, ByVal lKeyCount As LongPtr, ByVal lDataPtr As LongPtr, ByVal lOptions As Long) As Long
+    Const FUNC_NAME     As String = "frSeek"
+    Dim aKeys()         As Variant
+    Dim aBound()        As Boolean
+    Dim lIdx            As Long
+    Dim uBinding        As DBBINDING
+    Dim lKey            As Long
+    Dim lStatus         As Long
+    Dim lPos            As Long
+
+    On Error GoTo EH
+    If m_lIndexColumnCount = 0 Then
+        frSeek = DB_E_NOINDEX
+        Exit Function
+    End If
+    frSeek = pvCheckAccessor(hAccessor, lDataPtr)
+    If frSeek < 0 Then
+        Exit Function
+    End If
+    If lKeyCount < 1 Or lKeyCount > m_lIndexColumnCount Or lDataPtr = 0 Then
+        frSeek = E_INVALIDARG
+        Exit Function
+    End If
+    Select Case lOptions
+    Case DBSEEK_FIRSTEQ, DBSEEK_LASTEQ, DBSEEK_AFTEREQ, DBSEEK_AFTER, DBSEEK_BEFOREEQ, DBSEEK_BEFORE
+    Case Else
+        frSeek = E_INVALIDARG
+        Exit Function
+    End Select
+    '--- ADO binds all key columns, only the first lKeyCount ones hold values
+    ReDim aKeys(0 To m_lIndexColumnCount - 1) As Variant
+    ReDim aBound(0 To m_lIndexColumnCount - 1) As Boolean
+    For lIdx = 0 To m_oAccessors.frBindingCount(hAccessor) - 1
+        m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
+        lKey = pvGetKeyIndex(uBinding.iOrdinal)
+        If lKey >= 0 And lKey < lKeyCount Then
+            lStatus = GetBindingValue(uBinding, lDataPtr, aKeys(lKey))
+            If lStatus <> DBSTATUS_S_OK Then
+                If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
+                    PokeLong lDataPtr + uBinding.obStatus, lStatus
+                End If
+                frSeek = DB_E_ERRORSOCCURRED
+                Exit Function
+            End If
+            aBound(lKey) = True
+        End If
+    Next
+    For lIdx = 0 To lKeyCount - 1
+        If Not aBound(lIdx) Then
+            frSeek = DB_E_BADBINDINFO
+            Exit Function
+        End If
+    Next
+    lPos = pvSeekPosition(aKeys, lKeyCount, lOptions)
+    If lPos = 0 Then
+        frSeek = DB_E_NOTFOUND
+        Exit Function
+    End If
+    m_lFetchPos = lPos - 1
+    Exit Function
+EH:
+    frSeek = ComError(FUNC_NAME)
+End Function
+
+Friend Function frGetIndex(ByVal lIndexIdPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetIndex"
+
+    On Error GoTo EH
+    If lIndexIdPtr = 0 Then
+        frGetIndex = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lIndexIdPtr, 0
+    If LenB(m_sIndexName) <> 0 Then
+        PokePtr lIndexIdPtr, pvAllocNameId(m_sIndexName)
+    End If
+    Exit Function
+EH:
+    frGetIndex = ComError(FUNC_NAME)
+End Function
+
+'--- orders the keyset by an index of the table (by rowid for a NULL index), held rows move to their new positions
+Friend Function frSetIndex(ByVal lIndexIdPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frSetIndex"
+    Dim uIndexId        As DBID
+    Dim sIndex          As String
+    Dim aRows()         As LongPtr
+    Dim lLive           As Long
+    Dim aRowids()       As Currency
+    Dim lIdx            As Long
+
+    On Error GoTo EH
+    If lIndexIdPtr <> 0 Then
+        CopyMem VarPtr(uIndexId), lIndexIdPtr, LenB(uIndexId)
+        '--- ADO clears rs.Index with a NULL name
+        If uIndexId.eKind <> DBKIND_NAME Then
+            frSetIndex = DB_E_NOINDEX
+            Exit Function
+        End If
+        sIndex = StrFromPtrW(uIndexId.uName)
+    End If
+    TraceLog "    index " & sIndex
+    If m_lPendingCount > 0 Then
+        frSetIndex = DB_E_PENDINGCHANGES
+        Exit Function
+    End If
+    If Not pvLoadIndex(sIndex) Then
+        frSetIndex = DB_E_NOINDEX
+        Exit Function
+    End If
+    lLive = pvGetLiveRows(aRows)
+    ReDim aRowids(0 To lLive) As Currency
+    For lIdx = 0 To lLive - 1
+        With m_aRows(aRows(lIdx) - 1)
+            If .Position > 0 Then
+                aRowids(lIdx) = m_aKeys(.Position - 1)
+            End If
+            .BlockSlot = -1
+        End With
+    Next
+    pvLoadKeys m_oSession.frDbHandle
+    m_lDeletedCount = 0
+    pvInitBlocks
+    m_lNextKey = 0
+    m_lFetchPos = 0
+    '--- a held row gone from the table gets position 0 and reads as deleted
+    For lIdx = 0 To lLive - 1
+        m_aRows(aRows(lIdx) - 1).Position = pvFindKeyPos(aRowids(lIdx))
+    Next
+    Exit Function
+EH:
+    frSetIndex = ComError(FUNC_NAME)
+End Function
+
 '--- IConnectionPointContainer
 
 Friend Function frEnumConnectionPoints(ByVal lEnumPtr As LongPtr) As Long
@@ -1516,8 +1697,10 @@ Private Sub pvFixProps()
         Next
         .frFix ucsPsRowset, DBPROP_IRowsetUpdate, m_bDeferred
         .frFix ucsPsRowset, DBPROP_IColumnsRowset, (m_eMode = ucsRsmForward And Not m_bStatic)
+        .frFix ucsPsRowset, DBPROP_IRowsetIndex, m_bIndexable
+        .frFix ucsPsRowset, DBPROP_IRowsetCurrentIndex, m_bIndexable
         For Each vID In Array(DBPROP_IRowsetRefresh, DBPROP_IRowsetFind, _
-                DBPROP_IRowsetIndex, DBPROP_IRowsetView, DBPROP_IRowsetBookmark, DBPROP_IConnectionPointContainer, _
+                DBPROP_IRowsetView, DBPROP_IRowsetBookmark, DBPROP_IConnectionPointContainer, _
                 DBPROP_ISequentialStream, DBPROP_IStream, DBPROP_IStorage, DBPROP_ILockBytes, DBPROP_IChapteredRowset, DBPROP_IMultipleResults, _
                 DBPROP_OTHERINSERT, DBPROP_LITERALBOOKMARKS, DBPROP_LITERALIDENTITY, DBPROP_MAYWRITECOLUMN)
             .frFix ucsPsRowset, vID, False
@@ -1537,7 +1720,11 @@ End Sub
 Private Sub pvCreateHeader()
     If m_bUpdatable Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
-            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, IIf(m_bDeferred, ucsIfcRowsetUpdate, ucsIfcRowsetChange), ucsIfcRowsetResynch, ucsIfcSupportErrorInfo))
+            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, IIf(m_bDeferred, ucsIfcRowsetUpdate, ucsIfcRowsetChange), ucsIfcRowsetResynch, ucsIfcRowsetIndex, _
+            ucsIfcSupportErrorInfo))
+    ElseIf m_bIndexable Then
+        m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
+            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcRowsetIndex, ucsIfcSupportErrorInfo))
     ElseIf m_eMode = ucsRsmKeyset Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
             ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcSupportErrorInfo))
@@ -1775,7 +1962,7 @@ Private Sub pvLoadKeys(ByVal hDb As LongPtr)
     Dim hStmt           As LongPtr
 
     On Error GoTo EH
-    hStmt = SqlitePrepare(hDb, "SELECT " & m_sRowid & " FROM " & m_sTableSql & " ORDER BY " & m_sRowid)
+    hStmt = SqlitePrepare(hDb, "SELECT " & m_sRowid & " FROM " & m_sTableSql & " ORDER BY " & pvGetKeyOrder(Reverse:=False))
     ReDim m_aKeys(0 To 1023) As Currency
     m_lKeyCount = 0
     Do While SqliteStep(hDb, hStmt)
@@ -1857,7 +2044,8 @@ Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long)
     lBase = m_aBlocks(lSlot).Number * LNG_BLOCK_SIZE
     lFirst = lBase + lIdx
     lLast = lFirst
-    If lFirst = m_lNextKey Then
+    '--- in index order rowids far apart would make the range scan read most of the table
+    If lFirst = m_lNextKey And m_lIndexColumnCount = 0 Then
         lLast = lBase + LNG_BLOCK_SIZE - 1
         If lLast >= m_lKeyCount Then
             lLast = m_lKeyCount - 1
@@ -1911,7 +2099,7 @@ Private Function pvLoadKeysetRow(ByVal hRow As LongPtr) As Boolean
     Dim lIdx            As Long
 
     lPos = m_aRows(hRow - 1).Position
-    If pvIsDeletedPos(lPos) Then
+    If lPos < 1 Or pvIsDeletedPos(lPos) Then
         Exit Function
     End If
     lSlot = m_aRows(hRow - 1).BlockSlot
@@ -2138,6 +2326,158 @@ Private Sub pvInvalidateRow(ByVal lPos As Long)
         End If
     Next
 End Sub
+
+'--- key columns of index sIndex on the table, "PRIMARY KEY" is the rowid or the primary key, an empty name drops the index
+Private Function pvLoadIndex(sIndex As String) As Boolean
+    Const FUNC_NAME     As String = "pvLoadIndex"
+    Dim sTable          As String
+    Dim sSchema         As String
+    Dim sSql            As String
+    Dim hDb             As LongPtr
+    Dim hStmt           As LongPtr
+    Dim aColumns()      As UcsOsqIndexColumn
+    Dim lCount          As Long
+    Dim bExpression     As Boolean
+
+    On Error GoTo EH
+    If LenB(sIndex) = 0 Then
+        m_sIndexName = vbNullString
+        m_lIndexColumnCount = 0
+        pvLoadIndex = True
+        Exit Function
+    End If
+    sTable = QuoteString(m_aColumns(0).BaseTable)
+    sSchema = QuoteString(m_aColumns(0).BaseSchema)
+    If StrComp(sIndex, STR_PRIMARY_KEY_INDEX, vbTextCompare) = 0 Then
+        sSql = "SELECT name, NULL, 0 FROM pragma_table_info(" & sTable & ", " & sSchema & ") WHERE pk > 0 ORDER BY pk"
+    Else
+        sSql = "SELECT x.name, x.coll, x.""desc"" FROM pragma_index_list(" & sTable & ", " & sSchema & ") AS il JOIN pragma_index_xinfo(il.name, " & sSchema & ") AS x " & _
+            "WHERE il.name = " & QuoteString(sIndex) & " COLLATE NOCASE AND x.key = 1 ORDER BY x.seqno"
+    End If
+    hDb = m_oSession.frDbHandle
+    hStmt = SqlitePrepare(hDb, sSql)
+    ReDim aColumns(0 To 3) As UcsOsqIndexColumn
+    Do While SqliteStep(hDb, hStmt)
+        If lCount > UBound(aColumns) Then
+            ReDim Preserve aColumns(0 To 2 * lCount - 1) As UcsOsqIndexColumn
+        End If
+        With aColumns(lCount)
+            .Name = SqliteColumnText(hStmt, 0)
+            .Collation = SqliteColumnText(hStmt, 1)
+            .Descending = (stub_sqlite3_column_int(hStmt, 2) <> 0)
+            bExpression = bExpression Or LenB(.Name) = 0
+        End With
+        lCount = lCount + 1
+    Loop
+    SqliteFinalize hStmt
+    '--- keys of expressions cannot be bound to columns
+    If lCount = 0 Or bExpression Then
+        Exit Function
+    End If
+    m_sIndexName = sIndex
+    m_aIndexColumns = aColumns
+    m_lIndexColumnCount = lCount
+    pvLoadIndex = True
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
+
+'--- ORDER BY list of the keyset: the current index columns, then rowid
+Private Function pvGetKeyOrder(ByVal Reverse As Boolean) As String
+    Dim lIdx            As Long
+
+    For lIdx = 0 To m_lIndexColumnCount - 1
+        pvGetKeyOrder = pvGetKeyOrder & pvGetIndexExpr(lIdx) & IIf(m_aIndexColumns(lIdx).Descending Xor Reverse, " DESC, ", ", ")
+    Next
+    pvGetKeyOrder = pvGetKeyOrder & m_sRowid & IIf(Reverse, " DESC", vbNullString)
+End Function
+
+Private Function pvGetIndexExpr(ByVal lIdx As Long) As String
+    With m_aIndexColumns(lIdx)
+        pvGetIndexExpr = QuoteIdentifier(.Name)
+        If LenB(.Collation) <> 0 Then
+            pvGetIndexExpr = pvGetIndexExpr & " COLLATE " & QuoteIdentifier(.Collation)
+        End If
+    End With
+End Function
+
+'--- position of a key column of the current index bound at rowset column lOrdinal, -1 for other columns
+Private Function pvGetKeyIndex(ByVal lOrdinal As Long) As Long
+    Dim lIdx            As Long
+
+    pvGetKeyIndex = -1
+    If lOrdinal < 1 Or lOrdinal > m_lColumnCount Then
+        Exit Function
+    End If
+    For lIdx = 0 To m_lIndexColumnCount - 1
+        If StrComp(m_aIndexColumns(lIdx).Name, m_aColumns(lOrdinal - 1).Name, vbTextCompare) = 0 Then
+            pvGetKeyIndex = lIdx
+            Exit Function
+        End If
+    Next
+End Function
+
+'--- keyset position of the first row in seek direction past or at the key values, 0 when there is none
+Private Function pvSeekPosition(aKeys() As Variant, ByVal lKeyCount As Long, ByVal lOptions As Long) As Long
+    Const FUNC_NAME     As String = "pvSeekPosition"
+    Dim bReverse        As Boolean
+    Dim lIdx            As Long
+    Dim sWhere          As String
+    Dim hDb             As LongPtr
+    Dim hStmt           As LongPtr
+
+    On Error GoTo EH
+    bReverse = (lOptions = DBSEEK_LASTEQ Or lOptions = DBSEEK_BEFOREEQ Or lOptions = DBSEEK_BEFORE)
+    If lOptions = DBSEEK_FIRSTEQ Or lOptions = DBSEEK_LASTEQ Then
+        For lIdx = 0 To lKeyCount - 1
+            sWhere = sWhere & IIf(lIdx > 0, " AND ", vbNullString) & pvGetIndexExpr(lIdx) & " IS ?" & lIdx + 1
+        Next
+    Else
+        '--- lexicographic on the key prefix, equal prefixes pass only for the EQ variants
+        sWhere = IIf(lOptions = DBSEEK_AFTEREQ Or lOptions = DBSEEK_BEFOREEQ, "1", "0")
+        For lIdx = lKeyCount - 1 To 0 Step -1
+            sWhere = "(" & pvGetIndexExpr(lIdx) & IIf(m_aIndexColumns(lIdx).Descending Xor bReverse, " < ?", " > ?") & lIdx + 1 & _
+                " OR " & pvGetIndexExpr(lIdx) & " IS ?" & lIdx + 1 & " AND " & sWhere & ")"
+        Next
+    End If
+    hDb = m_oSession.frDbHandle
+    hStmt = SqlitePrepare(hDb, "SELECT " & m_sRowid & " FROM " & m_sTableSql & " WHERE " & sWhere & " ORDER BY " & pvGetKeyOrder(bReverse) & " LIMIT 1")
+    For lIdx = 0 To lKeyCount - 1
+        SqliteBindVariant hStmt, lIdx + 1, aKeys(lIdx)
+    Next
+    If SqliteStep(hDb, hStmt) Then
+        pvSeekPosition = pvFindKeyPos(stub_sqlite3_column_int64(hStmt, 0))
+    End If
+    SqliteFinalize hStmt
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
+
+'--- 1-based keyset position of a rowid, 0 when the row is not in the keyset
+Private Function pvFindKeyPos(ByVal cyRowid As Currency) As Long
+    Dim lIdx            As Long
+
+    For lIdx = 0 To m_lKeyCount - 1
+        If m_aKeys(lIdx) = cyRowid Then
+            pvFindKeyPos = lIdx + 1
+            Exit Function
+        End If
+    Next
+End Function
+
+'--- consumer-owned DBID of kind DBKIND_NAME
+Private Function pvAllocNameId(sName As String) As LongPtr
+    Dim uId             As DBID
+
+    uId.eKind = DBKIND_NAME
+    uId.uName = AllocWStr(sName)
+    pvAllocNameId = AllocMem(LenB(uId))
+    CopyMem pvAllocNameId, VarPtr(uId), LenB(uId)
+End Function
 
 Private Function pvCheckAccessor(ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr) As Long
     If Not m_oAccessors.frIsValid(hAccessor) Then
