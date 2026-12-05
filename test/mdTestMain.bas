@@ -34,6 +34,8 @@ Private Enum UcsTestTransOp
     ucsTrnRollback
 End Enum
 
+Private m_oFactory                  As cSqliteFactory
+
 '=========================================================================
 ' Functions
 '=========================================================================
@@ -49,7 +51,7 @@ Public Sub Main()
         If LenB(Dir$(sTraceFile)) <> 0 Then
             Kill sTraceFile
         End If
-        cSqliteDb.StartTrace sTraceFile
+        pvGetFactory().StartTrace sTraceFile
     End If
     TestConnection
     TestExecute
@@ -84,7 +86,7 @@ Private Sub TestConnection()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("connection")
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     AssertEqual adStateOpen, cn.State, "cn.State"
     AssertEqual "SQLite", cn.Properties("DBMS Name").Value, "DBMS Name"
     AssertTrue cn.Properties("DBMS Version").Value Like "3.*", "DBMS Version " & cn.Properties("DBMS Version").Value
@@ -106,7 +108,7 @@ Private Sub TestExecute()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("execute")
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     cn.Execute "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, amount REAL)", vAffected, adExecuteNoRecords
     AssertEqual 0, vAffected, "CREATE TABLE affected"
     cn.Execute "INSERT INTO t (name, amount) VALUES ('one', 1), ('two', 2), ('three', 3)", vAffected
@@ -135,7 +137,7 @@ Private Sub TestParameters()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("params")
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     cn.Execute "CREATE TABLE p (i, s, d, r, c, n, b, w, x)", , adExecuteNoRecords
     sText = "caf" & ChrW$(&HE9) & " " & ChrW$(&H416) & ChrW$(&H43E)
     Set cmd = New ADODB.Command
@@ -207,7 +209,7 @@ Private Sub TestErrors()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("errors")
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     cn.Execute "CREATE TABLE e (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)", , adExecuteNoRecords
     sError = pvExecuteError(cn, "SELEC 1")
     AssertTrue InStr(sError, "syntax error") > 0, "syntax error: " & sError
@@ -237,7 +239,7 @@ Private Sub TestTransactions()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("trans")
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     cn.Execute "CREATE TABLE x (v INTEGER)", , adExecuteNoRecords
     cn.BeginTrans
     cn.Execute "INSERT INTO x VALUES (1)", , adExecuteNoRecords
@@ -278,7 +280,7 @@ Private Sub TestReadOnly()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("readonly", "CREATE TABLE r (v INTEGER); INSERT INTO r VALUES (1)")
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile, ReadOnly:=True)
+    Set cn = pvOpenConnection(sFile, ReadOnly:=True)
     AssertEqual True, cn.Properties("Read-Only Data Source").Value, "Read-Only Data Source"
     sError = pvExecuteError(cn, "UPDATE r SET v = 2")
     AssertTrue InStr(sError, "readonly") > 0, "UPDATE on read-only: " & sError
@@ -296,10 +298,12 @@ Private Sub TestBadPath()
     On Error GoTo EH
     TestBegin FUNC_NAME
     TraceLog "=== " & FUNC_NAME
-    sError = pvOpenError(App.Path & "\missing-folder\x.db", ReadOnly:=False)
+    sError = pvOpenError("Data Source=" & App.Path & "\missing-folder\x.db")
     AssertTrue LenB(sError) <> 0, "missing folder: " & sError
-    sError = pvOpenError(App.Path & "\missing.db", ReadOnly:=True)
+    sError = pvOpenError("Mode=Read; Data Source='" & App.Path & "\missing.db'")
     AssertTrue LenB(sError) <> 0, "missing file read-only: " & sError
+    sError = pvOpenError("Mode=Read;;CacheSizeMB=10")
+    AssertTrue InStr(sError, "Data Source") > 0, "no Data Source: " & sError
     Exit Sub
 EH:
     TestError FUNC_NAME
@@ -319,7 +323,7 @@ Private Sub TestKeyset()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("keyset", STR_KEYSET_TABLE)
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     Set rs = New ADODB.Recordset
     rs.CursorLocation = adUseServer
     rs.Open "k", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
@@ -422,7 +426,7 @@ Private Sub TestForwardOnly()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("forward", STR_KEYSET_TABLE)
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     '--- cn.Execute returning rows
     Set rs = cn.Execute("SELECT count(*) AS cnt, sum(id) FROM k")
     AssertEqual 1040, rs!cnt.Value, "count(*)"
@@ -492,7 +496,7 @@ Private Sub TestUpdate()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("update", STR_UPDATE_TABLE)
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     Set rs = New ADODB.Recordset
     rs.CursorLocation = adUseServer
     rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
@@ -646,7 +650,7 @@ Private Sub TestViews()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("views", STR_KEYSET_TABLE & ";CREATE VIEW vk AS SELECT id, name, amount * 2 AS twice, created FROM k WHERE id <= 500 ORDER BY id DESC")
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     Set rs = New ADODB.Recordset
     rs.CursorLocation = adUseServer
     rs.Open "vk", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
@@ -704,7 +708,7 @@ Private Sub TestViews()
     rs.Close
     cn.Close
     '--- read-only connection
-    Set cn = cSqliteDb.OpenConnection(sFile, ReadOnly:=True)
+    Set cn = pvOpenConnection(sFile, ReadOnly:=True)
     rs.Open "vk", cn, adOpenStatic, adLockReadOnly, adCmdTableDirect
     AssertEqual 495, rs.RecordCount, "RecordCount on read-only connection"
     rs.Close
@@ -727,7 +731,7 @@ Private Sub TestClientSide()
     TestBegin FUNC_NAME
     sFile = pvCreateDb("client", STR_UPDATE_TABLE & ";CREATE VIEW vu AS SELECT id, name, amount FROM u WHERE id > 2")
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     Set rs = New ADODB.Recordset
     rs.CursorLocation = adUseClient
     TraceLog "--- open table"
@@ -849,7 +853,7 @@ Private Sub TestExtras()
         ";CREATE TABLE w (code TEXT PRIMARY KEY, qty INTEGER) WITHOUT ROWID;INSERT INTO w VALUES ('b', 2), ('a', 1), ('c', 3)" & _
         ";CREATE INDEX ix_u_name_amount ON u (name, amount DESC)")
     TraceLog "=== " & FUNC_NAME
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     Set rs = New ADODB.Recordset
     TraceLog "--- server-side static SELECT"
     rs.Open "SELECT * FROM u WHERE id > 2", cn, adOpenStatic, adLockReadOnly, adCmdText
@@ -997,7 +1001,7 @@ Private Sub TestPerformance()
     End If
     TestLog "  private bytes before: " & pvGetPrivateMB() & " MB"
     dblTimer = Timer
-    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set cn = pvOpenConnection(sFile)
     Set rs = New ADODB.Recordset
     rs.CursorLocation = adUseServer
     rs.Open "p", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
@@ -1062,7 +1066,7 @@ Private Sub TestRealData()
         TestLog "  skipped: no " & sFile
         Exit Sub
     End If
-    Set cn = cSqliteDb.OpenConnection(sFile, ReadOnly:=True)
+    Set cn = pvOpenConnection(sFile, ReadOnly:=True)
     For Each vTable In Array("contragents", "documents")
         pvScanRealTable cn, CStr(vTable), adUseServer
         pvScanRealTable cn, CStr(vTable), adUseClient
@@ -1310,11 +1314,22 @@ EH:
     TestLog "  expected error: " & pvTransError
 End Function
 
-Private Function pvOpenError(sFile As String, ByVal ReadOnly As Boolean) As String
+Private Function pvGetFactory() As cSqliteFactory
+    If m_oFactory Is Nothing Then
+        Set m_oFactory = New cSqliteFactory
+    End If
+    Set pvGetFactory = m_oFactory
+End Function
+
+Private Function pvOpenConnection(sFile As String, Optional ByVal ReadOnly As Boolean) As ADODB.Connection
+    Set pvOpenConnection = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """" & IIf(ReadOnly, ";Mode=Read", vbNullString))
+End Function
+
+Private Function pvOpenError(sConnStr As String) As String
     Dim cn              As ADODB.Connection
 
     On Error GoTo EH
-    Set cn = cSqliteDb.OpenConnection(sFile, ReadOnly:=ReadOnly)
+    Set cn = pvGetFactory().SqliteOpenConnection(sConnStr)
     cn.Close
     Exit Function
 EH:

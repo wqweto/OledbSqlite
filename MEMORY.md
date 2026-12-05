@@ -4,7 +4,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 ## Core Goal & Entry Point
 
-- Factory entry point: `Set cn = cSqliteDb.OpenConnection("x.db", CacheSizeMB:=100)` returning a standard `ADODB.Connection` (`Open` is a VB6 keyword and cannot be a method name).
+- Factory entry point: GlobalMultiUse `cSqliteFactory`, `Set cn = SqliteOpenConnection("Data Source=x.db;Mode=Read;CacheSizeMB=100")` (connection string only; keys `Data Source`/`Database`/`Filename`, `Mode=Read`, plus the DSO options parsed from the whole string as provider string) returning a standard `ADODB.Connection` (`Open` is a VB6 keyword and cannot be a method name).
 - **No registered OLE DB provider:** `ADODB.Connection` is constructed via `ADOConnectionConstruction15.WrapDSOandSession(pDSO, pSession)` over lightweight in-process DataSource and Session objects. (`ADORecordsetConstruction` is also available for standalone rowsets.)
 - **Target use case:** `adUseServer` recordsets supporting `RecordCount`, `MoveFirst`/`MovePrevious`/`MoveLast`, `Bookmark`, `AbsolutePosition`, and complex binding to a grid control (e.g. 100 columns × 100k rows) without caching the whole rowset in memory.
 - Users can freely choose `adUseServer` or `adUseClient` on recordsets opened from `cn`.
@@ -22,7 +22,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 - Reuse TC6's `sqlite3win32stubs.bas` (275 stdcall `stub_sqlite3_*` declares targeting `winsqlite3`, no cdecl/variadic), `sqlite3win32helper.bas`, `replace_cobj.bat`, and `cobj\*.cobj` (VBSQLite 3.51.x).
 - **Two distribution modes from the same source:**
-  1. **ActiveX DLL (primary):** built from VB6 IDE with custom linker add-in (`[VBCompiler] LinkBefore=replace_cobj.bat`) → statically links SQLite 3.51.x (no `winsqlite3.dll` dependency, runs on XP too), deployed reg-free via manifest for `cSqliteDb`.
+  1. **ActiveX DLL (primary):** built from VB6 IDE with custom linker add-in (`[VBCompiler] LinkBefore=replace_cobj.bat`) → statically links SQLite 3.51.x (no `winsqlite3.dll` dependency, runs on XP too), deployed reg-free via manifest for `cSqliteFactory`.
   2. **Embedded directly in app EXE:** modules added to the EXE project → calls OS `winsqlite3.dll` (Win10+), no linker add-in, no registration.
 - **Verified capabilities:**
   - OS `winsqlite3.dll` on this machine: **3.53.4** (both System32 and SysWOW64), stdcall, exports `sqlite3_column_table_name`, `sqlite3_column_origin_name`, `sqlite3_table_column_metadata`, `sqlite3_soft_heap_limit64`, `sqlite3_hard_heap_limit64`.
@@ -30,7 +30,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 - **Rules from dual-mode binding:**
   - Only call already-declared `stub_sqlite3_*` functions (no new declares or data symbols like `sqlite3_temp_directory`).
   - Set temp directory via `stub_sqlite3_win32_set_directory16` (`PRAGMA temp_store_directory` is absent under `OMIT_DEPRECATED`).
-  - Lazy init in `cSqliteDb.OpenConnection` (no `Sub Main` / DLL-only hooks); compile-time-only OLE DB typelib; prefixed module/public names so embedding in an EXE (possibly alongside TC6) does not collide.
+  - Lazy init in `SqliteOpenConnection` (no `Sub Main` / DLL-only hooks); compile-time-only OLE DB typelib; prefixed module/public names so embedding in an EXE (possibly alongside TC6) does not collide.
   - Run tests against both source (`winsqlite3.dll`) and release DLL (embedded SQLite).
 
 ## Type Mapping Decisions
@@ -54,7 +54,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 ## Naming, Platform and Test Data
 
-- Project/DLL `OledbSqlite`, public class `cSqliteDb`; internal modules/classes prefixed `mdOsq*`/`cOsq*` (TC6's `sqlite3win32*` modules keep their names).
+- Project/DLL `OledbSqlite`, public class `cSqliteFactory` (GlobalMultiUse; the Std EXE test creates it with `New`); internal modules/classes prefixed `mdOsq*`/`cOsq*` (TC6's `sqlite3win32*` modules keep their names).
 - VB6 x86 first; twinBASIC x64 after stage 5. Write `LongPtr` for every pointer/handle from the start; the typelib stays x86-only until then.
 - Test data: real data from SQL Server database `Dreem20_Meik_2026_11_28` on server UCSDB (Windows login works) copied into SQLite: `usp_nom_Get_Contragents` (27 params, none defaulted, pass NULLs; wide result) and `usp_inv_Get_Documents` for the last 3 months up to 2026-11-28 (large). Test `.db` files contain customer data and stay out of git (`.gitignore`).
 
