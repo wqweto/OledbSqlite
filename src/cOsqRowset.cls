@@ -135,6 +135,7 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
     Dim sType           As String
     Dim oRequested      As cOsqProperties
     Dim bWantChange     As Boolean
+    Dim bSnapshot       As Boolean
     Dim lFailed         As Long
     Dim hResult         As Long
 
@@ -146,22 +147,24 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
         frInitTable = DB_E_NOTABLE
         Exit Function
     End If
-    '--- scrolling and changes need a rowid, views and WITHOUT ROWID tables stream forward-only
+    '--- scrolling and changes need a rowid, views and WITHOUT ROWID tables scroll over a read-only snapshot
     Set oRequested = New cOsqProperties
     InitRowsetProps oRequested
     oRequested.frSetProperties lSetCount, lSetsPtr, ucsPsmRowset
     bWantChange = (oRequested.frValue(ucsPsRowset, DBPROP_IRowsetChange) = True Or oRequested.frValue(ucsPsRowset, DBPROP_UPDATABILITY) <> 0)
     m_eMode = ucsRsmForward
     If sType = "table" And (bWantChange Or pvNeedsScrolling(oRequested)) Then
+        m_eMode = ucsRsmKeyset
         m_sRowid = pvGetRowidName(hDb)
         If LenB(m_sRowid) <> 0 Then
-            m_eMode = ucsRsmKeyset
             m_bUpdatable = bWantChange
             m_bDeferred = bWantChange And oRequested.frValue(ucsPsRowset, DBPROP_IRowsetUpdate) = True
+        Else
+            bSnapshot = True
         End If
     ElseIf sType = "view" And pvNeedsScrolling(oRequested) Then
-        '--- a read-only snapshot of the view is read like a table
         m_eMode = ucsRsmKeyset
+        bSnapshot = True
     End If
     pvFixProps
     hResult = m_oProps.frSetProperties(lSetCount, lSetsPtr, ucsPsmRowset, RequiredFailed:=lFailed)
@@ -169,7 +172,7 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
         frInitTable = DB_E_ERRORSOCCURRED
         Exit Function
     End If
-    If m_eMode = ucsRsmKeyset And sType = "view" Then
+    If bSnapshot Then
         pvCreateSnapshot hDb
         m_sRowid = pvGetRowidName(hDb)
     End If
@@ -1411,7 +1414,7 @@ Private Function pvNeedsScrolling(oRequested As cOsqProperties) As Boolean
     Next
 End Function
 
-'--- copies the view in m_sTableSql to a temp table with the same column names and declared types,
+'--- copies the view or WITHOUT ROWID table in m_sTableSql to a temp table with the same column names and declared types,
 '--- the temp schema stays writable on read-only connections
 Private Sub pvCreateSnapshot(ByVal hDb As LongPtr)
     Const FUNC_NAME     As String = "pvCreateSnapshot"

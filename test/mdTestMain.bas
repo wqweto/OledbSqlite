@@ -844,7 +844,8 @@ Private Sub TestExtras()
 
     On Error GoTo EH
     TestBegin FUNC_NAME
-    sFile = pvCreateDb("extras", STR_UPDATE_TABLE & ";CREATE VIEW vu AS SELECT id, name, amount FROM u WHERE id > 2")
+    sFile = pvCreateDb("extras", STR_UPDATE_TABLE & ";CREATE VIEW vu AS SELECT id, name, amount FROM u WHERE id > 2" & _
+        ";CREATE TABLE w (code TEXT PRIMARY KEY, qty INTEGER) WITHOUT ROWID;INSERT INTO w VALUES ('b', 2), ('a', 1), ('c', 3)")
     TraceLog "=== " & FUNC_NAME
     Set cn = cSqliteDb.OpenConnection(sFile)
     Set rs = New ADODB.Recordset
@@ -877,6 +878,20 @@ Private Sub TestExtras()
     rs.Open "SELECT * FROM u WHERE id < 0", cn, adOpenStatic, adLockReadOnly, adCmdText
     AssertEqual "0|True|6", rs.RecordCount & "|" & rs.EOF & "|" & rs.Fields.Count, "empty snapshot"
     rs.Close
+    TraceLog "--- WITHOUT ROWID"
+    rs.Open "w", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    AssertEqual "3|" & adLockReadOnly & "|True", rs.RecordCount & "|" & rs.LockType & "|" & rs.Supports(adBookmark), "WITHOUT ROWID snapshot"
+    rs.MoveLast
+    AssertEqual "c", rs!code.Value, "WITHOUT ROWID last row"
+    rs.Close
+    rs.CursorLocation = adUseClient
+    rs.Open "w", cn, adOpenStatic, adLockOptimistic, adCmdTableDirect
+    rs.Find "code = 'b'"
+    rs!qty.Value = 20
+    AssertEqual vbNullString, pvUpdateError(rs), "WITHOUT ROWID client-side update"
+    AssertEqual 20, pvQueryValue(cn, "SELECT qty FROM w WHERE code = 'b'"), "WITHOUT ROWID updated value"
+    rs.Close
+    rs.CursorLocation = adUseServer
     TraceLog "--- server-side table find/resync"
     rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
     TestLog "  supports find=" & rs.Supports(adFind) & ", resync=" & rs.Supports(adResync) & ", seek=" & rs.Supports(adSeek) & ", index=" & rs.Supports(adIndex)
@@ -907,7 +922,7 @@ Private Sub TestExtras()
     AssertEqual vbNullString, pvUpdateError(rs), "update after Resync"
     rs.Close
     TraceLog "--- schema"
-    AssertEqual "9|u:TABLE|vu:VIEW", pvSchemaInfo(cn, adSchemaTables, "TABLE_NAME", "TABLE_TYPE"), "schema tables"
+    AssertEqual "9|u:TABLE|vu:VIEW|w:TABLE", pvSchemaInfo(cn, adSchemaTables, "TABLE_NAME", "TABLE_TYPE"), "schema tables"
     AssertEqual "9|vu:VIEW", pvSchemaInfo(cn, adSchemaTables, "TABLE_NAME", "TABLE_TYPE", Restrictions:=Array(Empty, Empty, Empty, "VIEW")), "schema views"
     AssertEqual "28|id:3|name:130|amount:6|created:7|flag:11|note:130", pvSchemaInfo(cn, adSchemaColumns, "COLUMN_NAME", "DATA_TYPE", Restrictions:=Array(Empty, Empty, "u")), "schema columns"
     AssertEqual "28|name:50", pvSchemaInfo(cn, adSchemaColumns, "COLUMN_NAME", "CHARACTER_MAXIMUM_LENGTH", Restrictions:=Array(Empty, "main", "u", "name")), "schema column size"
