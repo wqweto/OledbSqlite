@@ -96,6 +96,7 @@ Private m_bUpdatable                As Boolean
 Private m_aDeleted()                As Long
 Private m_lDeletedCount             As Long
 Private m_bDeferred                 As Boolean
+Private m_sSnapshotSql              As String
 Private m_aPending()                As UcsOsqPending
 Private m_lPendingCount             As Long
 
@@ -154,12 +155,19 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
             m_bUpdatable = bWantChange
             m_bDeferred = bWantChange And oRequested.frValue(ucsPsRowset, DBPROP_IRowsetUpdate) = True
         End If
+    ElseIf sType = "view" And pvNeedsScrolling(oRequested) Then
+        '--- a read-only snapshot of the view is read like a table
+        m_eMode = ucsRsmKeyset
     End If
     pvFixProps
     hResult = m_oProps.frSetProperties(lSetCount, lSetsPtr, ucsPsmRowset, RequiredFailed:=lFailed)
     If lFailed > 0 Then
         frInitTable = DB_E_ERRORSOCCURRED
         Exit Function
+    End If
+    If m_eMode = ucsRsmKeyset And sType = "view" Then
+        pvCreateSnapshot hDb
+        m_sRowid = pvGetRowidName(hDb)
     End If
     If m_eMode = ucsRsmKeyset Then
         m_hBlockStmt = SqlitePrepare(hDb, "SELECT " & m_sRowid & ", * FROM " & m_sTableSql & " WHERE " & m_sRowid & " BETWEEN ?1 AND ?2")
@@ -646,7 +654,7 @@ Friend Function frGetColumnInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As Lo
         Else
             With m_aColumns(lIdx - 1)
                 uInfo.pwszName = lBufferPtr + aOffset(lIdx) * 2
-                uInfo.dwFlags = .Flags
+                uInfo.dwFlags = .Flags Or IIf(m_bUpdatable, DBCOLUMNFLAGS_WRITE, 0)
                 uInfo.ulColumnSize = .Size
                 uInfo.wType = .DbType
                 uInfo.bPrecision = .Precision
@@ -1124,6 +1132,32 @@ Private Function pvNeedsScrolling(oRequested As cOsqProperties) As Boolean
         End If
     Next
 End Function
+
+'--- copies the view in m_sTableSql to a temp table with the same column names and declared types,
+'--- the temp schema stays writable on read-only connections
+Private Sub pvCreateSnapshot(ByVal hDb As LongPtr)
+    Const FUNC_NAME     As String = "pvCreateSnapshot"
+    Dim hStmt           As LongPtr
+    Dim lIdx            As Long
+    Dim sColumns        As String
+    Dim sName           As String
+
+    On Error GoTo EH
+    hStmt = SqlitePrepare(hDb, "SELECT * FROM " & m_sTableSql)
+    For lIdx = 0 To stub_sqlite3_column_count(hStmt) - 1
+        sColumns = sColumns & IIf(lIdx > 0, ", ", vbNullString) & QuoteIdentifier(SqliteColumnName(hStmt, lIdx)) & " " & SqliteColumnDeclType(hStmt, lIdx)
+    Next
+    SqliteFinalize hStmt
+    sName = "temp." & QuoteIdentifier("osq_snapshot_" & Hex$(ObjPtr(Me)))
+    SqliteExec hDb, "DROP TABLE IF EXISTS " & sName & ";CREATE TABLE " & sName & " (" & sColumns & ")"
+    m_sSnapshotSql = sName
+    SqliteExec hDb, "INSERT INTO " & sName & " SELECT * FROM " & m_sTableSql
+    m_sTableSql = sName
+    Exit Sub
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Sub
 
 '--- rowid alias not shadowed by a real column, empty for WITHOUT ROWID tables
 Private Function pvGetRowidName(ByVal hDb As LongPtr) As String
@@ -2096,5 +2130,8 @@ End Sub
 Private Sub Class_Terminate()
     SqliteFinalize m_hStmt
     SqliteFinalize m_hBlockStmt
+    If LenB(m_sSnapshotSql) <> 0 Then
+        SqliteExecQuiet m_oSession.frDbHandle, "DROP TABLE IF EXISTS " & m_sSnapshotSql
+    End If
     ComDestroyObject m_pHeader
 End Sub

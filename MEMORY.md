@@ -14,7 +14,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 - **Memory limit:** `PRAGMA cache_size` (negative value in KiB, e.g. `-102400` ≈ 100 MB) bounds SQLite's page cache per connection (including writes via `cache_spill`). `sqlite3_soft_heap_limit64` is an optional process-wide safety net.
 - **Tables (`adUseServer`):** Keyset cursor — load `SELECT rowid FROM t ORDER BY rowid` into an in-memory array (8 B/row ≈ 800 KB for 100k rows). Fetch rows on demand via `SELECT * FROM t WHERE rowid = ?` + small provider LRU cache (e.g. ~1000 rows). Updatable directly by `rowid`.
-- **Views (`adUseServer`):** Static snapshot materialized via `INSERT INTO scr.v_N SELECT * FROM v` into a private disk-backed scratch DB (`ATTACH '' AS scr`) with bounded `PRAGMA scr.cache_size` and `PRAGMA temp_store = FILE`. Read-only.
+- **Views (`adUseServer`):** Static snapshot materialized via `INSERT INTO temp.osq_snapshot_N SELECT * FROM v` in the disk-backed `temp` schema (`PRAGMA temp.cache_size`, `temp_store = FILE`). Read-only.
 - **Tables & Views (`adUseClient`):** Forward-only rowset + `IColumnsRowset` metadata (`BASETABLENAME`, `BASECOLUMNNAME`, `KEYCOLUMN`, `ISAUTOINCREMENT`) so ADO's Client Cursor Engine (CCE) can cache, edit, and resync.
 - **Lock types:** `adLockReadOnly`, `adLockOptimistic` (by `rowid` on `rs.Update`), `adLockPessimistic` downgraded to optimistic, `adLockBatchOptimistic` via `IRowsetUpdate` on server-side and CCE on client-side.
 
@@ -104,4 +104,10 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 - **ADO needs `IRowsetUpdate`**: without it every field assignment is an immediate `SetData` and `AddNew` an immediate empty `InsertRow` (fails on NOT NULL). With it: `SetData`s buffer, `rs.Update` = `Update(1 row)`, `UpdateBatch` = `Update(0)`, `CancelUpdate`/`CancelBatch` = `Undo`; `GetRowStatus` before every move.
 - Pending changes per keyset position (NEW/CHANGED/DELETED + changed-column mask), written with `INSERT/UPDATE/DELETE … RETURNING rowid`; changed rowid is stored back into the keyset. New rows append to the keyset; own deletes kept in a sorted array and skipped by navigation/RecordCount/AbsolutePosition (rank), bookmarks unchanged.
 - Write errors leave the row pending, return `DB_E_ERRORSOCCURRED` + row status; ADO shows the SQLite message from `IErrorInfo`.
+- Updatable rowsets flag columns `DBCOLUMNFLAGS_WRITE` (`adFldUpdatable`).
 - `LOCKMODE = LM_SINGLEROW` makes ADO report every lock type as pessimistic → keep `LM_NONE`; then `adLockPessimistic` reports as batch (4) but still writes on `rs.Update`. ADO never asks for `IConnectionPointContainer`/`IRowsetNotify`.
+
+## Stage 4 View Snapshot Results (2026-12-05)
+
+- Scrollable view = snapshot in `temp."osq_snapshot_<ObjPtr>"` (same column names + decltypes, `INSERT … SELECT * FROM v`), then read by the stage-2 keyset code; dropped in `Class_Terminate`. Uses the `temp` schema (disk, `TempCacheSizeMB`, writable on read-only connections) instead of `ATTACH ''`; keys array kept for simplicity.
+- `rs.Requery` = release + new `OpenRowset` → new snapshot. Views are read-only (optimistic → `adLockReadOnly`); forward-only streams without snapshot. 100 cols × 100k snapshot opens in 0.49 s.

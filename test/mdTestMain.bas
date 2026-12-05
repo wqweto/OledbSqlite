@@ -61,6 +61,7 @@ Public Sub Main()
     TestKeyset
     TestForwardOnly
     TestUpdate
+    TestViews
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
     End If
@@ -493,6 +494,7 @@ Private Sub TestUpdate()
     TraceLog "--- opened"
     TestLog "  CursorType=" & rs.CursorType & ", LockType=" & rs.LockType
     AssertEqual adLockOptimistic, rs.LockType, "LockType"
+    AssertTrue (rs!Name.Attributes And adFldUpdatable) <> 0, "name is updatable"
     AssertTrue rs.Supports(adUpdate), "Supports(adUpdate)"
     AssertTrue rs.Supports(adAddNew), "Supports(adAddNew)"
     AssertTrue rs.Supports(adDelete), "Supports(adDelete)"
@@ -627,6 +629,86 @@ EH:
     TestError FUNC_NAME
 End Sub
 
+Private Sub TestViews()
+    Const FUNC_NAME     As String = "TestViews"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim vBookmark       As Variant
+    Dim lCount          As Long
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("views", STR_KEYSET_TABLE & ";CREATE VIEW vk AS SELECT id, name, amount * 2 AS twice, created FROM k WHERE id <= 500 ORDER BY id DESC")
+    TraceLog "=== " & FUNC_NAME
+    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseServer
+    rs.Open "vk", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    TestLog "  CursorType=" & rs.CursorType & ", LockType=" & rs.LockType
+    AssertEqual adLockReadOnly, rs.LockType, "view is read-only"
+    AssertTrue rs.Supports(adBookmark), "Supports(adBookmark)"
+    AssertTrue Not rs.Supports(adUpdate), "view cannot update"
+    AssertEqual 495, rs.RecordCount, "RecordCount"
+    pvAssertField rs.Fields("id"), adInteger, 4
+    pvAssertField rs.Fields("name"), adVarWChar, 50
+    pvAssertField rs.Fields("twice"), adDouble, 8
+    pvAssertField rs.Fields("created"), adDate, 8
+    AssertEqual 1, pvQueryValue(cn, "SELECT count(*) FROM temp.sqlite_master WHERE name LIKE 'osq_snapshot_%'"), "snapshot table exists"
+    '--- the snapshot keeps the order of the view
+    rs.MoveFirst
+    AssertEqual 499, rs!id.Value, "first id"
+    AssertEqual 499 * 2.5, rs!twice.Value, "first twice"
+    AssertEqual DateSerial(2026, 1, 1) + 499, rs!created.Value, "first created"
+    rs.MoveLast
+    AssertEqual 1, rs!id.Value, "last id"
+    rs.AbsolutePosition = 100
+    AssertEqual 399, rs!id.Value, "id at AbsolutePosition 100"
+    vBookmark = rs.Bookmark
+    rs.MoveFirst
+    rs.Bookmark = vBookmark
+    AssertEqual 399, rs!id.Value, "id at bookmark"
+    '--- changes after the snapshot are not visible
+    cn.Execute "UPDATE k SET name = 'changed' WHERE id = 399", , adExecuteNoRecords
+    rs.Requery
+    rs.AbsolutePosition = 100
+    AssertEqual "changed", rs!Name.Value, "Requery takes a new snapshot"
+    cn.Execute "UPDATE k SET name = 'changed again' WHERE id = 399", , adExecuteNoRecords
+    rs.MoveFirst
+    rs.AbsolutePosition = 100
+    AssertEqual "changed", rs!Name.Value, "snapshot is static"
+    lCount = 0
+    rs.MoveFirst
+    Do While Not rs.EOF
+        lCount = lCount + 1
+        rs.MoveNext
+    Loop
+    AssertEqual 495, lCount, "rows scanned"
+    rs.Close
+    AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM temp.sqlite_master WHERE name LIKE 'osq_snapshot_%'"), "snapshot dropped on Close"
+    '--- forward-only streams the view
+    rs.Open "vk", cn, adOpenForwardOnly, adLockReadOnly, adCmdTableDirect
+    AssertEqual 499, rs!id.Value, "forward-only first id"
+    lCount = 0
+    Do While Not rs.EOF
+        lCount = lCount + 1
+        rs.MoveNext
+    Loop
+    AssertEqual 495, lCount, "forward-only rows"
+    AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM temp.sqlite_master WHERE name LIKE 'osq_snapshot_%'"), "no snapshot for forward-only"
+    rs.Close
+    cn.Close
+    '--- read-only connection
+    Set cn = cSqliteDb.OpenConnection(sFile, ReadOnly:=True)
+    rs.Open "vk", cn, adOpenStatic, adLockReadOnly, adCmdTableDirect
+    AssertEqual 495, rs.RecordCount, "RecordCount on read-only connection"
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
 '--- 100 columns x 100k rows walked like GridEx: bookmarks in blocks of 100, then random rows by bookmark
 Private Sub TestPerformance()
     Const FUNC_NAME     As String = "TestPerformance"
@@ -689,6 +771,13 @@ Private Sub TestPerformance()
         rs.MoveNext
     Loop
     TestLog "  full scan reading all fields: " & Format$(Timer - dblTimer, "0.00") & " s, private bytes " & pvGetPrivateMB() & " MB"
+    rs.Close
+    '--- view snapshot of the whole table
+    cn.Execute "CREATE TEMP VIEW pv AS SELECT * FROM p", , adExecuteNoRecords
+    dblTimer = Timer
+    rs.Open "pv", cn, adOpenStatic, adLockReadOnly, adCmdTableDirect
+    AssertEqual LNG_ROWS, rs.RecordCount, "view RecordCount"
+    TestLog "  view snapshot open: " & Format$(Timer - dblTimer, "0.00") & " s, private bytes " & pvGetPrivateMB() & " MB"
     rs.Close
     cn.Close
     Exit Sub
@@ -791,6 +880,14 @@ Private Function pvQueryDb(sFile As String, sSql As String) As String
 EH:
     pvQueryDb = "<error &H" & Hex$(Err.Number) & " " & Err.Description & ">"
     SqliteClose hDb
+End Function
+
+Private Function pvQueryValue(cn As ADODB.Connection, sSql As String) As Variant
+    Dim rs              As ADODB.Recordset
+
+    Set rs = cn.Execute(sSql)
+    pvQueryValue = rs.Fields(0).Value
+    rs.Close
 End Function
 
 Private Function pvUpdateError(rs As ADODB.Recordset) As String

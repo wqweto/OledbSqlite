@@ -122,7 +122,7 @@ sequenceDiagram
 
 | | Таблица (с rowid) | View |
 |---|---|---|
-| **`adUseServer`** | **Keyset:** масив с rowid-та в паметта (8 B/ред, т.е. ~800 KB за 100k). Редовете се четат с `SELECT * FROM t WHERE rowid=?` + малък LRU кеш. Може да се редактира | **Static snapshot:** `INSERT INTO scr.v_N SELECT * FROM v` в scratch база на диска (`ATTACH ''`) със собствен `cache_size`, `ord` = 1..N. Само за четене |
+| **`adUseServer`** | **Keyset:** масив с rowid-та в паметта (8 B/ред, т.е. ~800 KB за 100k). Редовете се четат с `SELECT * FROM t WHERE rowid=?` + малък LRU кеш. Може да се редактира | **Static snapshot:** `INSERT INTO temp.osq_snapshot_N SELECT * FROM v` в `temp` схемата на диска със собствен `cache_size`, rowid = 1..N. Само за четене |
 | **`adUseClient`** | Forward-only rowset + метаданни за CCE (базова таблица, ключ = rowid/PK). Може да се редактира през CCE | Forward-only rowset. Само за четене (или чрез CCE, ако колоните водят до една базова таблица, което е по-късно) |
 
 Мапване на ADO `CursorType` при `adUseServer`:
@@ -138,7 +138,7 @@ sequenceDiagram
 | Параметър на `OpenConnection` | Значение |
 |---|---|
 | `CacheSizeMB` | `PRAGMA main.cache_size`, page cache на основната база |
-| `TempCacheSizeMB` | `PRAGMA scr.cache_size` (snapshot-ите на views) и temp |
+| `TempCacheSizeMB` | `PRAGMA temp.cache_size` (snapshot-ите на views и temp таблиците) |
 | `TempDirectory` | `sqlite3_win32_set_directory16` (по подразбиране `%TEMP%`) |
 | `RowCacheRows` | LRU кеш на провайдъра (около 1000 реда) |
 | `ReadOnly`, `BusyTimeoutMs` | флагове при отваряне и `sqlite3_busy_timeout` |
@@ -176,7 +176,7 @@ sequenceDiagram
 | 1 | **Connection:** `cSqliteDb.Open`, pragma-ите, DSO/Session свойствата, транзакциите, Command за SQL без резултат (`cn.Execute "UPDATE …"`) | `cn.Properties`, `BeginTrans`/`CommitTrans`/`RollbackTrans`, `cn.Execute` |
 | 2 | **Server-side таблици, само за четене:** keyset rowset, `IRowsetLocate`/`IRowsetScroll`/`IRowsetIdentity`, LRU, типовете през `IDataConvert`. `adOpenForwardOnly` като поточен rowset върху `sqlite3_step`, който етап 5 ползва наготово | `RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, forward-only четене. Janus GridEx върху 100 колони × 100k реда с памет ≈ бюджета |
 | 3 | **Server-side таблици с редакция:** `IRowsetChange` + `IRowsetUpdate`, `adLockOptimistic` по rowid. Новите редове отиват в края на keyset-а, изтритите се прескачат, а bookmark-ите им остават | Edit, AddNew и Delete от Janus GridEx и от код, в и извън транзакция. `adLockPessimistic` се понижава до optimistic |
-| 4 | **Views (server-side):** static snapshot в scratch базата, само за четене. Snapshot-ът е таблица с rowid 1..N, затова се чете с rowset-а от етап 2 без масив с ключове | `rs.Open "v", cn, , , adCmdTableDirect` с `adUseServer`. GridEx върху голямо view |
+| 4 | **Views (server-side):** static snapshot в `temp` схемата, само за четене. Snapshot-ът е таблица с rowid 1..N, затова се чете с rowset-а от етап 2 без масив с ключове | `rs.Open "v", cn, , , adCmdTableDirect` с `adUseServer`. GridEx върху голямо view |
 | 5 | **Client-side (CCE), колкото е евтино:** forward-only rowset от етап 2 + `IColumnsRowset`. Без отделен client-side rowset и без разпознаване на SQL шаблони. Четенето, Sort, Filter, Find и Save идват от CCE наготово. Редакция през CCE се прави, само ако се свежда до параметризирани команди (`ICommandWithParameters`, rows affected от `sqlite3_changes()`). Тук се прави и trace на CCE срещу Jet | Задължително: `adUseClient` върху таблици и views (Sort, Filter, Find, Save, disconnected recordset). По възможност: `Update`, `UpdateBatch` и `Delete` върху таблици с откриване на конфликти |
 | 6 | По желание: CCE `AddNew` с rowid (`@@IDENTITY`) и Resync, `IRowsetResynch` (server-side `rs.Resync`), `IRowsetFind`, `IRowsetIndex` (Seek), `IDBSchemaRowset`, `WITHOUT ROWID` таблици, скролиращи курсори за произволни SELECT-и, редакция на views | |
 
@@ -236,6 +236,15 @@ sequenceDiagram
 - `DBPROP_LOCKMODE = LM_SINGLEROW` кара ADO да отчита всеки lock type като pessimistic, затова остава `LM_NONE`. Тогава ADO отчита `adLockPessimistic` като `adLockBatchOptimistic`, но пак записва при `rs.Update`.
 - ADO не QI-ва `IConnectionPointContainer` и не иска `IRowsetNotify`. Събитията на Recordset-а (`WillChangeField` и т.н.) ги генерира самият ADO.
 - Immediate режимът (`IRowsetChange` без `IRowsetUpdate`) минава през същите pending записи и ги записва веднага. ADO винаги иска `IRowsetUpdate`, така че режимът е за други консуматори.
+
+## Резултати от етап 4 (views, server-side)
+- View с искано скролиране или bookmark-и (всичко освен `adOpenForwardOnly`) се копира в `temp."osq_snapshot_<адрес>"` със същите имена на колони и декларирани типове (`CREATE TABLE` + `INSERT … SELECT * FROM v`). После се чете с keyset кода от етап 2: типовете идват от декларациите, а колоните без тип се определят по първата не-NULL стойност в snapshot-а. Редът на view-то се запазва (rowid 1..N).
+- Вместо отделна scratch база (`ATTACH ''`) се ползва `temp` схемата. Тя е на диск (`temp_store = FILE`), има свой `cache_size` (`TempCacheSizeMB`) и остава записваема и при read-only връзка. Масивът с ключове остава (8 B/ред), за да няма отделен код за snapshot-а.
+- Snapshot-ът се трие в `Class_Terminate` на rowset-а (`rs.Close`). `rs.Requery` освобождава rowset-а и вика пак `OpenRowset`, т.е. взема нов snapshot. Промени в таблиците след отварянето не се виждат.
+- View-тата са само за четене. При `adLockOptimistic` ADO получава `adLockReadOnly`. `adOpenForwardOnly` чете view-то поточно без snapshot.
+- Snapshot на view върху 100 колони × 100k реда се отваря за 0.49 s под cdb, а паметта остава ≈ 115 MB.
+- Ако snapshot-ът е създаден в транзакция, която после се отмени с `RollbackTrans`, temp таблицата изчезва и четенето на нови редове дава грешка.
+- Колоните на rowset с редакция имат `DBCOLUMNFLAGS_WRITE` (`Field.Attributes` с `adFldUpdatable`).
 
 ## Именуване
 - Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteDb`.
