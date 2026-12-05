@@ -308,3 +308,64 @@ End Function
 Public Function QuoteString(sText As String) As String
     QuoteString = "'" & Replace(sText, "'", "''") & "'"
 End Function
+
+'--- value of a key from an OLE DB init string, sKeys are |-separated lower case aliases, the last pair wins
+'--- values may be quoted with "" or '' and a doubled quote inside is a literal one, empty when missing
+Public Function GetConnStrOption(sConnStr As String, sKeys As String) As String
+    Dim lPos            As Long
+    Dim lEnd            As Long
+    Dim sKey            As String
+    Dim lSemi           As Long
+    Dim sQuote          As String
+    Dim sValue          As String
+
+    lPos = 1
+    Do While lPos <= Len(sConnStr)
+        lEnd = InStr(lPos, sConnStr, "=")
+        If lEnd = 0 Then
+            Exit Do
+        End If
+        '--- pairs without = before the key are skipped
+        sKey = Mid$(sConnStr, lPos, lEnd - lPos)
+        lSemi = InStrRev(sKey, ";")
+        If lSemi > 0 Then
+            sKey = Mid$(sKey, lSemi + 1)
+        End If
+        sKey = LCase$(Trim$(sKey))
+        lPos = lEnd + 1
+        Do While Mid$(sConnStr, lPos, 1) = " "
+            lPos = lPos + 1
+        Loop
+        sQuote = Mid$(sConnStr, lPos, 1)
+        If sQuote = """" Or sQuote = "'" Then
+            sValue = vbNullString
+            Do
+                lEnd = InStr(lPos + 1, sConnStr, sQuote)
+                If lEnd = 0 Then
+                    lEnd = Len(sConnStr) + 1
+                End If
+                sValue = sValue & Mid$(sConnStr, lPos + 1, lEnd - lPos - 1)
+                lPos = lEnd + 1
+                If Mid$(sConnStr, lPos, 1) <> sQuote Then
+                    Exit Do
+                End If
+                sValue = sValue & sQuote
+            Loop
+            lEnd = InStr(lPos, sConnStr, ";")
+        Else
+            lEnd = InStr(lPos, sConnStr, ";")
+            If lEnd = 0 Then
+                sValue = Trim$(Mid$(sConnStr, lPos))
+            Else
+                sValue = Trim$(Mid$(sConnStr, lPos, lEnd - lPos))
+            End If
+        End If
+        If InStr("|" & sKeys & "|", "|" & sKey & "|") > 0 Then
+            GetConnStrOption = sValue
+        End If
+        If lEnd = 0 Then
+            Exit Do
+        End If
+        lPos = lEnd + 1
+    Loop
+End Function

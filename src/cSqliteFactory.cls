@@ -29,8 +29,10 @@ Private Const STR_MODULE_NAME As String = "cSqliteFactory"
 '=========================================================================
 ' SqliteOpenConnection
 '
-' sConnStr is a list of Key=Value pairs separated by ;
-' (keys are case-insensitive, values may be quoted with "" or ''):
+' sConnStr is a list of Key=Value pairs separated by ; as in OLE DB init strings:
+' keys are case-insensitive, the last of repeated keys wins, values may be quoted
+' with "" or '' (needed for ; or leading/trailing spaces) and a doubled quote
+' inside a quoted value is a literal one i.e. Data Source='C:\It''s\x.db'
 '
 '   Data Source     -- database file name, required (aliases Database, DataSource,
 '                      Filename)
@@ -62,12 +64,12 @@ Public Function SqliteOpenConnection(sConnStr As String) As ADODB.Connection
     Dim vErr            As Variant
 
     TraceLog "SqliteOpenConnection " & sConnStr
-    sFileName = pvGetOption(sConnStr, "data source|datasource|database|filename")
+    sFileName = GetConnStrOption(sConnStr, "data source|datasource|database|filename")
     If LenB(sFileName) = 0 Then
         On Error GoTo 0
         Err.Raise E_INVALIDARG, , "Data Source missing in the connection string"
     End If
-    sMode = LCase$(pvGetOption(sConnStr, "mode"))
+    sMode = LCase$(GetConnStrOption(sConnStr, "mode"))
     On Error GoTo EH
     Set oDataSource = New cOsqDataSource
     With oDataSource.frProps
@@ -123,52 +125,3 @@ Private Sub pvCheckResult(ByVal hResult As Long)
     Err.Raise hResult, , sDescription
 End Sub
 
-'--- value of the first key=value pair whose key is one of the |-separated sKeys (lower case), empty when missing
-Private Function pvGetOption(sConnStr As String, sKeys As String) As String
-    Dim lPos            As Long
-    Dim lEnd            As Long
-    Dim sKey            As String
-    Dim sQuote          As String
-    Dim sValue          As String
-
-    lPos = 1
-    Do While lPos <= Len(sConnStr)
-        lEnd = InStr(lPos, sConnStr, "=")
-        If lEnd = 0 Then
-            Exit Do
-        End If
-        sKey = LCase$(Trim$(Mid$(sConnStr, lPos, lEnd - lPos)))
-        lPos = lEnd + 1
-        Do While Mid$(sConnStr, lPos, 1) = " "
-            lPos = lPos + 1
-        Loop
-        sQuote = Mid$(sConnStr, lPos, 1)
-        If sQuote = """" Or sQuote = "'" Then
-            lEnd = InStr(lPos + 1, sConnStr, sQuote)
-            If lEnd = 0 Then
-                lEnd = Len(sConnStr) + 1
-            End If
-            sValue = Mid$(sConnStr, lPos + 1, lEnd - lPos - 1)
-            lEnd = InStr(lEnd, sConnStr, ";")
-        Else
-            lEnd = InStr(lPos, sConnStr, ";")
-            If lEnd = 0 Then
-                sValue = Trim$(Mid$(sConnStr, lPos))
-            Else
-                sValue = Trim$(Mid$(sConnStr, lPos, lEnd - lPos))
-            End If
-        End If
-        If InStr("|" & sKeys & "|", "|" & sKey & "|") > 0 Then
-            pvGetOption = sValue
-            Exit Function
-        End If
-        If lEnd = 0 Then
-            Exit Do
-        End If
-        '--- empty pairs (;;) are skipped
-        lPos = lEnd + 1
-        Do While Mid$(sConnStr, lPos, 1) = ";" Or Mid$(sConnStr, lPos, 1) = " "
-            lPos = lPos + 1
-        Loop
-    Loop
-End Function

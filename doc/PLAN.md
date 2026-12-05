@@ -140,8 +140,10 @@ sequenceDiagram
 | `CacheSizeMB` | `PRAGMA main.cache_size`, page cache на основната база. `PRAGMA temp.cache_size` (snapshot-ите и temp таблиците) е винаги 20% от него |
 | `TempDirectory` | `sqlite3_win32_set_directory16` (по подразбиране `%TEMP%`) |
 | `RowCacheRows` | LRU кеш на провайдъра (около 1000 реда) |
-| `Data Source` (`Database`, `Filename`), `Mode=Read` | файлът и отваряне само за четене. Стойностите могат да са в `""` или `'` |
+| `Data Source` (`Database`, `Filename`), `Mode=Read` | файлът и отваряне само за четене |
 | `BusyTimeoutMs`, `TextColumnSize` | `sqlite3_busy_timeout` и размер на TEXT колоните без дължина |
+
+Connection string-ът се чете по правилата на OLE DB (`GetConnStrOption` в `mdOsqGlobals`): ключовете не различават главни и малки букви, при повторение печели последният, стойностите могат да са в `"` или `'` (нужно е при `;` или интервали в края), а удвоена кавичка вътре е буквална. Така работят и Jet, и SQLOLEDB; само предварителният разбор на ADO за `Provider=` не пази `;` в единични кавички.
 
 При server-side таблици паметта е ≈ `CacheSizeMB` + масивът с ключове + LRU кешът, независимо от размера на таблицата.
 

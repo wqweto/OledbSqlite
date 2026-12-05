@@ -60,6 +60,7 @@ Public Sub Main()
     TestTransactions
     TestReadOnly
     TestBadPath
+    TestConnStr
     TestKeyset
     TestForwardOnly
     TestUpdate
@@ -304,6 +305,43 @@ Private Sub TestBadPath()
     AssertTrue LenB(sError) <> 0, "missing file read-only: " & sError
     sError = pvOpenError("Mode=Read;;CacheSizeMB=10")
     AssertTrue InStr(sError, "Data Source") > 0, "no Data Source: " & sError
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+Private Sub TestConnStr()
+    Const FUNC_NAME     As String = "TestConnStr"
+    Dim sDir            As String
+    Dim sFile           As String
+    Dim sConnStr        As String
+    Dim cn              As ADODB.Connection
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    TraceLog "=== " & FUNC_NAME
+    sDir = App.Path & "\it's;dir"
+    If LenB(Dir$(sDir, vbDirectory)) = 0 Then
+        MkDir sDir
+    End If
+    sFile = sDir & "\test_connstr.db"
+    pvDeleteFile sFile
+    '--- the last Data Source wins, '' and ; inside quotes, "" inside quotes must not end the value
+    sConnStr = "Data Source=" & App.Path & "\missing-folder\x.db; data source = '" & Replace(sFile, "'", "''") & "' ;;" & _
+        "Junk=""a"""";Data Source=bad"";CacheSizeMB='10';BusyTimeoutMs=;Mode=""ReadWrite"""
+    Set cn = pvGetFactory().SqliteOpenConnection(sConnStr)
+    AssertEqual sFile, cn.Properties("Data Source").Value, "Data Source"
+    AssertEqual -10240, cn.Execute("PRAGMA cache_size").Fields(0).Value, "cache_size"
+    AssertEqual -2048, cn.Execute("PRAGMA temp.cache_size").Fields(0).Value, "temp.cache_size"
+    cn.Execute "CREATE TABLE t (s TEXT)"
+    cn.Close
+    '--- double quotes, read-only
+    Set cn = pvGetFactory().SqliteOpenConnection("Mode = 'Read' ; Data Source = """ & sFile & """")
+    AssertEqual 0, cn.Execute("SELECT COUNT(*) FROM t").Fields(0).Value, "read-only count"
+    AssertTrue LenB(pvExecuteError(cn, "INSERT INTO t VALUES ('x')")) <> 0, "read-only insert fails"
+    cn.Close
+    pvDeleteFile sFile
+    RmDir sDir
     Exit Sub
 EH:
     TestError FUNC_NAME

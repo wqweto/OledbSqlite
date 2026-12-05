@@ -332,36 +332,23 @@ Private Function pvGetSetMask() As UcsOsqPropSetMask
 End Function
 
 Private Sub pvParseOptions(sText As String)
-    Dim vElem           As Variant
-    Dim lPos            As Long
-    Dim sKey            As String
+    m_lCacheSizeMB = pvGetLongOption(sText, "cachesizemb", DEF_CACHE_SIZE_MB)
+    m_sTempDirectory = GetConnStrOption(sText, "tempdirectory")
+    m_lRowCacheRows = pvGetLongOption(sText, "rowcacherows", DEF_ROW_CACHE_ROWS)
+    m_lBusyTimeoutMs = pvGetLongOption(sText, "busytimeoutms", DEF_BUSY_TIMEOUT_MS)
+    m_lTextColumnSize = pvGetLongOption(sText, "textcolumnsize", 0)
+End Sub
+
+Private Function pvGetLongOption(sText As String, sKey As String, ByVal lDefault As Long) As Long
     Dim sValue          As String
 
-    m_lCacheSizeMB = DEF_CACHE_SIZE_MB
-    m_sTempDirectory = vbNullString
-    m_lRowCacheRows = DEF_ROW_CACHE_ROWS
-    m_lBusyTimeoutMs = DEF_BUSY_TIMEOUT_MS
-    m_lTextColumnSize = 0
-    For Each vElem In Split(sText, ";")
-        lPos = InStr(vElem, "=")
-        If lPos > 0 Then
-            sKey = LCase$(Trim$(Left$(vElem, lPos - 1)))
-            sValue = Trim$(Mid$(vElem, lPos + 1))
-            Select Case sKey
-            Case "cachesizemb"
-                m_lCacheSizeMB = Val(sValue)
-            Case "tempdirectory"
-                m_sTempDirectory = sValue
-            Case "rowcacherows"
-                m_lRowCacheRows = Val(sValue)
-            Case "busytimeoutms"
-                m_lBusyTimeoutMs = Val(sValue)
-            Case "textcolumnsize"
-                m_lTextColumnSize = Val(sValue)
-            End Select
-        End If
-    Next
-End Sub
+    sValue = GetConnStrOption(sText, sKey)
+    If LenB(sValue) = 0 Then
+        pvGetLongOption = lDefault
+    Else
+        pvGetLongOption = Val(sValue)
+    End If
+End Function
 
 Private Function pvGetStrLen(ByVal lPtr As LongPtr) As Long
     pvGetStrLen = Len(StrFromPtrW(lPtr))
