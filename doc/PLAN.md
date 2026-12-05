@@ -206,13 +206,26 @@ sequenceDiagram
 
 ## Резултати от етап 1 (Connection)
 - `ICommand::Execute` изпълнява текста statement по statement (`prepare16_v2` с tail). Празните statement-и (`;;`, коментари) се прескачат. Rows affected е сумата от `sqlite3_changes()` само за statement-и, които са променили `total_changes()`, иначе DDL след DML ще отчете стария брой.
-- `riid = IID_NULL` (`adExecuteNoRecords`) изпълнява и SELECT-и, като изхвърля редовете. SELECT, от който се иска rowset, засега връща `E_NOTIMPL` (етап 2).
+- `riid = IID_NULL` (`adExecuteNoRecords`) изпълнява и SELECT-и, като изхвърля редовете. Ако от последния statement се иска rowset, той се връща като forward-only rowset от етап 2.
 - Параметри: ADO вика `SetParameterInfo` с имената по реда на `Append` и създава `DBACCESSOR_PARAMETERDATA` accessor с ordinal-и в същия ред. `MapParameterNames` не се вика. Затова при binding ако параметърът има име и то съществува в текста (`@x`, `:x`, `$x`, със или без префикс), се bind-ва по `sqlite3_bind_parameter_index`. Иначе е позиционно, като `?` се номерират през всички statement-и на текста. `Parameters.Refresh` минава през `GetParameterInfo`, което взема броя и имената от `bind_parameter_count`/`bind_parameter_name` с тип `DBTYPE_VARIANT`.
 - **ADO оставя `DBBINDING.pObject` неинициализиран**, когато типът не е `DBTYPE_IUNKNOWN`. Копирането му водеше до случаен crash (хванат с cdb + full page heap). Accessor-ът го нулира за всички други типове.
 - При `adCmdUnknown` и `DB_E_ERRORSINCOMMAND` ADO опитва още `exec <текст>` и `select * from <текст>` (като при SQL Server). При constraint грешки (`DB_E_INTEGRITYVIOLATION`) не опитва. Грешката, която стига до потребителя, е първата.
 - `adCurrency` с дробна част се записва като REAL, а цялата стойност като INTEGER. `adBigInt` пази пълните 64 бита. `adDate` се записва като текст `yyyy-mm-dd hh:nn:ss`. Празен string се записва като празен TEXT, а не NULL.
 - SQLite `READONLY`/`PERM` → `DB_SEC_E_PERMISSIONDENIED`, `CONSTRAINT` → `DB_E_INTEGRITYVIOLATION`, синтактични грешки → `DB_E_ERRORSINCOMMAND`. Съобщението е това на SQLite.
 - Вложен `BeginTrans` → `XACT_E_XTIONEXISTS`. `CommitTrans`/`RollbackTrans` без транзакция → `XACT_E_NOTRANSACTION`. `cn.Close` с отворена транзакция ADO сам отказва. При освобождаване на connection-а Session-ът прави ROLLBACK.
+
+## Резултати от етап 2 (server-side таблици, само за четене)
+- `adCmdTableDirect`, при който ADO иска скролиране или bookmark-и (всичко освен `adOpenForwardOnly`), дава keyset rowset: `SELECT rowid FROM t ORDER BY rowid` в масив от `Currency` (8 B/ред), а редовете се четат с `SELECT rowid, * FROM t WHERE rowid BETWEEN ?1 AND ?2` в блокове по 100 реда с LRU. Блоковете, към които има живи HROW-ове, не се изхвърлят. Ако всички са заети, кешът расте.
+- Bookmark-ът е позицията в keyset-а (I4, от 1). `DBBMK_FIRST`/`DBBMK_LAST` са 1 байт. Колона 0 е bookmark колоната (`DBCOLUMNFLAGS_ISBOOKMARK`).
+- **ADO създава отделен accessor за всяка колона** и вика `GetData` за колоната чак когато се чете `Field.Value`. Затова редът се зарежда от SQLite при първия `GetData` за колона > 0, а не в `GetRowsAt`. При последователно четене (следващият ред е непосредствено след предишния) се зарежда до края на блока, иначе само един ред. Без това `Move*` и обхождането на bookmark-ите бяха 100 пъти по-бавни.
+- **`RecordCount` QI-ва `IRowsetExactScroll`** (`{0C733A7F-…}`). Без него ADO обхожда всички bookmark-и с `GetRowsAt(…, 64)` (5 s за 100k реда). `AbsolutePosition` чете чрез `GetRowsAt(DBBMK_FIRST, n-1, 1)`, а `CacheSize` N става `GetRowsAt(bmk, 1, N)`.
+- При първия `OpenRowset` ADO иска `IRowsetResynch`/`ISequentialStream` като REQUIRED. Връщаме `DB_E_ERRORSOCCURRED` и ADO опитва отново с OPTIONAL. Свойствата на rowset-а са фиксирани според режима (`cOsqProperties.frFix`).
+- Ред, изтрит от друга връзка след построяването на keyset-а, дава `DB_E_DELETEDROW` при четене на поле.
+- `adOpenForwardOnly` и SELECT през Command дават поточен rowset върху `sqlite3_step` (първият ред е вече стъпнат, за да се вземат типовете на колоните без декларация).
+- VB6 вижда `adBigInt` (`DBTYPE_I8`) като Decimal (`VarType` 14). Колони без декларация на тип (изрази) се определят по първата не-NULL стойност в таблицата или по първия ред на SELECT-а, а целите числа стават I8.
+- `SetBindingValue` има бърз път за I4, R8, DATE, CY, BOOL, I2, I8 и WSTR. Останалите типове минават през `IDataConvert`.
+- Производителност под cdb за 100 колони × 100k реда (`test_perf.db`, `run-tests.ps1 -Perf`): отваряне 0.10 s, обхождане на всички bookmark-и 0.05 s, 5000 случайни реда × 100 полета 0.78 s, пълно четене на всички полета 10.4 s (≈ 1 µs/поле). Private bytes ≈ 114 MB при `CacheSizeMB:=100`.
+- Janus GridEx не е автоматизиран. Тестът за производителност повтаря неговия модел на достъп (bookmark-и на блокове, четене по bookmark).
 
 ## Именуване
 - Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteDb`.

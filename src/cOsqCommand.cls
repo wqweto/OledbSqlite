@@ -25,8 +25,6 @@ Private Const STR_MODULE_NAME As String = "cOsqCommand"
 ' Constants and member variables
 '=========================================================================
 
-Private Const ERR_NO_ROWSETS            As String = "Commands returning rows are not supported yet"
-
 Private Type UcsOsqParamInfo
     Name                        As String
     TypeName                    As String
@@ -88,6 +86,7 @@ Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByV
     Dim bWantRows       As Boolean
     Dim lSetIdx         As Long
     Dim dblAffected     As Double
+    Dim oRowset         As cOsqRowset
 
     On Error GoTo EH
     If lRowsetPtr <> 0 Then
@@ -122,12 +121,15 @@ Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByV
     bWantRows = (lRowsetPtr <> 0 And Not IsEqualGuid(uIid, uNullIid))
     '--- every parameter set runs the whole text
     For lSetIdx = 0 To IIf(uParams.cParamSets > 1, uParams.cParamSets - 1, 0)
-        dblAffected = dblAffected + pvExecuteText(uParams, lSetIdx, bWantRows)
+        dblAffected = dblAffected + pvExecuteText(uParams, lSetIdx, bWantRows, oRowset)
     Next
-    If lRowsAffectedPtr <> 0 Then
+    If lRowsAffectedPtr <> 0 And (oRowset Is Nothing Or dblAffected <> 0) Then
         PokePtr lRowsAffectedPtr, dblAffected
     End If
     m_bPrepared = True
+    If Not oRowset Is Nothing Then
+        frExecute = oRowset.frQueryInterface(riid, lRowsetPtr)
+    End If
     Exit Function
 EH:
     frExecute = ComError(FUNC_NAME)
@@ -433,17 +435,21 @@ Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As L
     frMapColumnIDs = E_NOTIMPL
 End Function
 
-Private Function pvExecuteText(uParams As DBPARAMS, ByVal lSetIdx As Long, ByVal bWantRows As Boolean) As Double
+'--- runs all statements of the text, the last one returns its rows as a forward-only rowset in oRowset
+Private Function pvExecuteText(uParams As DBPARAMS, ByVal lSetIdx As Long, ByVal bWantRows As Boolean, oRowset As cOsqRowset) As Double
     Const FUNC_NAME     As String = "pvExecuteText"
     Dim hDb             As LongPtr
     Dim lPos            As Long
     Dim hStmt           As LongPtr
     Dim lStmtParams     As Long
     Dim lParamBase      As Long
+    Dim bHasRow         As Boolean
+    Dim hRowsetStmt     As LongPtr
     Dim lTotalChanges   As Long
 
     On Error GoTo EH
     hDb = m_oSession.frDbHandle
+    Set oRowset = Nothing
     Do While lPos < Len(m_sText)
         '--- NULL statement handle for empty statements (stray semicolons, comments)
         hStmt = SqlitePrepare(hDb, m_sText, lPos)
@@ -454,9 +460,13 @@ Private Function pvExecuteText(uParams As DBPARAMS, ByVal lSetIdx As Long, ByVal
                 pvBindParams hStmt, uParams, lSetIdx, lParamBase, lStmtParams
             End If
             lParamBase = lParamBase + lStmtParams
-            If stub_sqlite3_column_count(hStmt) > 0 And bWantRows Then
-                On Error GoTo 0
-                Err.Raise E_NOTIMPL, , ERR_NO_ROWSETS
+            If stub_sqlite3_column_count(hStmt) > 0 And bWantRows And pvIsTailEmpty(lPos) Then
+                bHasRow = SqliteStep(hDb, hStmt)
+                hRowsetStmt = hStmt
+                hStmt = 0
+                Set oRowset = New cOsqRowset
+                oRowset.frInitStatement m_oSession, Me, hRowsetStmt, bHasRow
+                Exit Do
             End If
             lTotalChanges = SqliteGetTotalChanges(hDb)
             Do While SqliteStep(hDb, hStmt)
@@ -511,6 +521,33 @@ Private Sub pvBindParams(ByVal hStmt As LongPtr, uParams As DBPARAMS, ByVal lSet
         End If
     Next
 End Sub
+
+'--- True when only whitespace, semicolons and comments follow position lPos
+Private Function pvIsTailEmpty(ByVal lPos As Long) As Boolean
+    Dim lIdx            As Long
+    Dim sChar           As String
+
+    lIdx = lPos + 1
+    Do While lIdx <= Len(m_sText)
+        sChar = Mid$(m_sText, lIdx, 1)
+        If Mid$(m_sText, lIdx, 2) = "--" Then
+            lIdx = InStr(lIdx, m_sText, vbLf)
+            If lIdx = 0 Then
+                Exit Do
+            End If
+        ElseIf Mid$(m_sText, lIdx, 2) = "/*" Then
+            lIdx = InStr(lIdx + 2, m_sText, "*/")
+            If lIdx = 0 Then
+                Exit Do
+            End If
+            lIdx = lIdx + 1
+        ElseIf InStr(" ;" & vbTab & vbCr & vbLf, sChar) = 0 Then
+            Exit Function
+        End If
+        lIdx = lIdx + 1
+    Loop
+    pvIsTailEmpty = True
+End Function
 
 Private Function pvGetNamedIndex(ByVal hStmt As LongPtr, sName As String) As Long
     Dim baName()        As Byte

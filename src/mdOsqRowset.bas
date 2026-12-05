@@ -19,11 +19,18 @@ Private Const STR_MODULE_NAME As String = "mdOsqRowset"
 Private Declare Function vbaObjSetAddref Lib "msvbvm60" Alias "__vbaObjSetAddref" (oDest As Any, ByVal lSrc As LongPtr) As Long
 
 '=========================================================================
+' Constants and member variables
+'=========================================================================
+
+Private Const STR_IID_IRowsetExactScroll    As String = "{0C733A7F-2A1C-11CE-ADE5-00AA0044773D}"
+
+'=========================================================================
 ' Functions
 '=========================================================================
 
 Public Sub RegisterRowsetVtables()
-    ComRegisterInterface ucsIfcRowsetScroll, STR_IID_IRowsetScroll & "|" & STR_IID_IRowsetLocate & "|" & STR_IID_IRowset, "IRowsetScroll", _
+    '--- ADO computes RecordCount through IRowsetExactScroll, else it walks all bookmarks
+    ComRegisterInterface ucsIfcRowsetScroll, STR_IID_IRowsetExactScroll & "|" & STR_IID_IRowsetScroll & "|" & STR_IID_IRowsetLocate & "|" & STR_IID_IRowset, "IRowsetScroll", _
         pvAddr(AddressOf pvAddRefRows), _
         pvAddr(AddressOf pvGetData), _
         pvAddr(AddressOf pvGetNextRows), _
@@ -34,7 +41,8 @@ Public Sub RegisterRowsetVtables()
         pvAddr(AddressOf pvGetRowsByBookmark), _
         pvAddr(AddressOf pvHash), _
         pvAddr(AddressOf pvGetApproximatePosition), _
-        pvAddr(AddressOf pvGetRowsAtRatio)
+        pvAddr(AddressOf pvGetRowsAtRatio), _
+        pvAddr(AddressOf pvGetExactPosition)
     ComRegisterAlias ucsIfcRowset, ucsIfcRowsetScroll, STR_IID_IRowset, "IRowset"
     ComRegisterInterface ucsIfcRowsetAccessor, STR_IID_IAccessor, "IAccessor", _
         pvAddr(AddressOf pvAddRefAccessor), _
@@ -195,6 +203,21 @@ Private Function pvGetRowsAtRatio(ByVal This As LongPtr, ByVal hReserved1 As Lon
     Exit Function
 EH:
     pvGetRowsAtRatio = ComThunkError(STR_MODULE_NAME, "pvGetRowsAtRatio")
+End Function
+
+'=========================================================================
+' Interface IRowsetExactScroll
+'=========================================================================
+
+Private Function pvGetExactPosition(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal cbBookmark As LongPtr, ByVal pBookmark As LongPtr, ByVal pulPosition As LongPtr, ByVal pcRows As LongPtr) As Long
+    On Error GoTo EH
+    pvGetExactPosition = pvGetOwner(This).frGetApproximatePosition(hReserved, cbBookmark, pBookmark, pulPosition, pcRows)
+    If TraceEnabled() Then
+        ComTrace "IRowsetExactScroll.GetExactPosition(" & ComTraceBookmark(cbBookmark, pBookmark) & ")", pvGetExactPosition
+    End If
+    Exit Function
+EH:
+    pvGetExactPosition = ComThunkError(STR_MODULE_NAME, "pvGetExactPosition")
 End Function
 
 '=========================================================================

@@ -113,6 +113,19 @@ Friend Function frIsSupported(ByVal eSet As UcsOsqPropSet, ByVal lID As Long) As
     frIsSupported = (pvFind(eSet, lID) >= 0)
 End Function
 
+'--- pins a property to the value the object really has, consumer requests for another value fail
+Friend Sub frFix(ByVal eSet As UcsOsqPropSet, ByVal lID As Long, vValue As Variant)
+    Dim lIdx            As Long
+
+    lIdx = pvFind(eSet, lID)
+    If lIdx >= 0 Then
+        With m_aProps(lIdx)
+            .Value = vValue
+            .Flags = .Flags And Not DBPROPFLAGS_WRITE
+        End With
+    End If
+End Sub
+
 Friend Function frGetProperties( _
             ByVal lIdSetCount As Long, _
             ByVal lIdSetsPtr As LongPtr, _
@@ -181,7 +194,8 @@ Friend Function frSetProperties( _
             ByVal lSetCount As Long, _
             ByVal lSetsPtr As LongPtr, _
             ByVal SetMask As Long, _
-            Optional ByVal ReadOnlyMask As Long) As Long
+            Optional ByVal ReadOnlyMask As Long, _
+            Optional RequiredFailed As Long) As Long
     Const FUNC_NAME     As String = "frSetProperties"
     Dim lIdx            As Long
     Dim uSet            As DBPROPSET
@@ -229,6 +243,9 @@ Friend Function frSetProperties( _
                 lGood = lGood + 1
             Else
                 lBad = lBad + 1
+                If uProp.dwOptions <> DBPROPOPTIONS_OPTIONAL Then
+                    RequiredFailed = RequiredFailed + 1
+                End If
             End If
         Next
     Next
@@ -478,6 +495,9 @@ Private Function pvSetProp(ByVal eSet As UcsOsqPropSet, uProp As DBPROP, ByVal l
                 pvSetProp = DBPROPSTATUS_NOTSETTABLE
             ElseIf vValue <> .Value Then
                 pvSetProp = DBPROPSTATUS_NOTSETTABLE
+            End If
+            If pvSetProp <> DBPROPSTATUS_OK And uProp.dwOptions = DBPROPOPTIONS_OPTIONAL Then
+                pvSetProp = DBPROPSTATUS_NOTSET
             End If
             Exit Function
         End If

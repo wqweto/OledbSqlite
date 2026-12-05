@@ -10,8 +10,20 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdTestMain"
 
 '=========================================================================
+' API
+'=========================================================================
+
+Private Declare Function GetProcessMemoryInfo Lib "kernel32" Alias "K32GetProcessMemoryInfo" (ByVal hProcess As LongPtr, ppsmemCounters As Any, ByVal cb As Long) As Long
+Private Declare Function GetCurrentProcess Lib "kernel32" () As LongPtr
+
+'=========================================================================
 ' Constants and member variables
 '=========================================================================
+
+Private Const STR_KEYSET_TABLE As String = "CREATE TABLE k (id INTEGER PRIMARY KEY, name VARCHAR(50), amount MONEY, created DATE, flag BIT, big BIGINT, note TEXT, data BLOB, r REAL);" & _
+    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1050) " & _
+    "INSERT INTO k SELECT i, 'name ' || i, i * 1.25, date('2026-01-01', '+' || i || ' days'), i % 2, i * 4294967296, 'note ' || i, CAST(printf('%04d', i) AS BLOB), i / 4.0 FROM n;" & _
+    "DELETE FROM k WHERE id % 100 = 0"
 
 Private Enum UcsTestTransOp
     ucsTrnBegin
@@ -43,6 +55,11 @@ Public Sub Main()
     TestTransactions
     TestReadOnly
     TestBadPath
+    TestKeyset
+    TestForwardOnly
+    If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
+        TestPerformance
+    End If
     TestFinish
     Exit Sub
 EH:
@@ -278,6 +295,318 @@ Private Sub TestBadPath()
     Exit Sub
 EH:
     TestError FUNC_NAME
+End Sub
+
+Private Sub TestKeyset()
+    Const FUNC_NAME     As String = "TestKeyset"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim vBookmark       As Variant
+    Dim lCount          As Long
+    Dim dblSum          As Double
+    Dim vBig            As Variant
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("keyset", STR_KEYSET_TABLE)
+    TraceLog "=== " & FUNC_NAME
+    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseServer
+    rs.Open "k", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+    TraceLog "--- opened"
+    TestLog "  CursorType=" & rs.CursorType & ", LockType=" & rs.LockType
+    AssertTrue rs.Supports(adBookmark), "Supports(adBookmark)"
+    AssertTrue rs.Supports(adMovePrevious), "Supports(adMovePrevious)"
+    AssertTrue rs.Supports(adApproxPosition), "Supports(adApproxPosition)"
+    TraceLog "--- RecordCount"
+    AssertEqual 1040, rs.RecordCount, "RecordCount"
+    TraceLog "--- RecordCount done"
+    AssertEqual 9, rs.Fields.Count, "Fields.Count"
+    pvAssertField rs.Fields("id"), adInteger, 4
+    pvAssertField rs.Fields("name"), adVarWChar, 50
+    pvAssertField rs.Fields("amount"), adCurrency, 8
+    pvAssertField rs.Fields("created"), adDate, 8
+    pvAssertField rs.Fields("flag"), adBoolean, 2
+    pvAssertField rs.Fields("big"), adBigInt, 8
+    pvAssertField rs.Fields("note"), adLongVarWChar, -1
+    pvAssertField rs.Fields("data"), adLongVarBinary, -1
+    pvAssertField rs.Fields("r"), adDouble, 8
+    '--- first row values
+    rs.MoveFirst
+    AssertEqual 1, rs!id.Value, "first id"
+    AssertEqual "name 1", rs!Name.Value, "first name"
+    AssertEqual CCur(1.25), rs!amount.Value, "first amount"
+    AssertEqual DateSerial(2026, 1, 2), rs!created.Value, "first created"
+    AssertEqual True, rs!flag.Value, "first flag"
+    AssertEqual "note 1", rs!note.Value, "first note"
+    AssertEqual "0001", StrConv(rs!Data.Value, vbUnicode), "first data"
+    AssertEqual 0.25, rs!r.Value, "first r"
+    vBig = rs!big.Value
+    TestLog "  big VarType=" & VarType(vBig) & " Value=" & vBig
+    AssertEqual "4294967296", CStr(vBig), "first big"
+    '--- navigation
+    rs.MoveLast
+    AssertEqual 1050, rs!id.Value, "last id"
+    rs.MovePrevious
+    AssertEqual 1049, rs!id.Value, "previous id"
+    AssertEqual 1039, rs.AbsolutePosition, "AbsolutePosition"
+    TraceLog "--- AbsolutePosition"
+    rs.AbsolutePosition = 500
+    TraceLog "--- AbsolutePosition done"
+    AssertEqual 505, rs!id.Value, "id at AbsolutePosition 500"
+    rs.Move 10
+    AssertEqual 515, rs!id.Value, "id after Move 10"
+    '--- bookmarks round trip like GridEx
+    vBookmark = rs.Bookmark
+    rs.MoveFirst
+    rs.Bookmark = vBookmark
+    AssertEqual 515, rs!id.Value, "id at bookmark"
+    AssertTrue rs.Bookmark = vBookmark, "bookmark reads back equal"
+    AssertEqual adCompareLessThan, rs.CompareBookmarks(vBookmark, pvBookmarkOf(rs, 601)), "CompareBookmarks"
+    '--- full scan in blocks of 100 like GridEx
+    rs.CacheSize = 100
+    rs.MoveFirst
+    Do While Not rs.EOF
+        lCount = lCount + 1
+        dblSum = dblSum + rs!id.Value
+        rs.MoveNext
+    Loop
+    rs.CacheSize = 1
+    AssertEqual 1040, lCount, "rows scanned"
+    AssertEqual 546275#, dblSum, "sum of ids"
+    '--- backwards scan
+    lCount = 0
+    rs.MoveLast
+    Do While Not rs.BOF
+        lCount = lCount + 1
+        rs.MovePrevious
+    Loop
+    AssertEqual 1040, lCount, "rows scanned backwards"
+    rs.Close
+    '--- row deleted by another connection after the keyset was built
+    rs.Open "k", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+    pvExecuteRaw sFile, "DELETE FROM k WHERE id = 555"
+    rs.AbsolutePosition = 549
+    AssertEqual 554, pvTryFieldValue(rs, "id") + 0, "row before the deleted one"
+    rs.MoveNext
+    TestLog "  deleted row: " & pvTryFieldValue(rs, "id")
+    AssertTrue pvTryFieldValue(rs, "id") Like "<error*", "deleted row reports an error"
+    rs.MoveNext
+    AssertEqual 556, pvTryFieldValue(rs, "id") + 0, "row after the deleted one"
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+Private Sub TestForwardOnly()
+    Const FUNC_NAME     As String = "TestForwardOnly"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim lCount          As Long
+    Dim cmd             As ADODB.Command
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("forward", STR_KEYSET_TABLE)
+    TraceLog "=== " & FUNC_NAME
+    Set cn = cSqliteDb.OpenConnection(sFile)
+    '--- cn.Execute returning rows
+    Set rs = cn.Execute("SELECT count(*) AS cnt, sum(id) FROM k")
+    AssertEqual 1040, rs!cnt.Value, "count(*)"
+    AssertEqual 546275, rs.Fields(1).Value, "sum(id)"
+    rs.Close
+    '--- untyped expression columns
+    Set rs = cn.Execute("SELECT 1 + 1 AS two, 'x' || 'y' AS s, 2.5 AS d, NULL AS n")
+    pvAssertField rs!two, adBigInt, 8
+    pvAssertField rs!d, adDouble, 8
+    AssertEqual 2, rs!two.Value, "two"
+    AssertEqual "xy", rs!s.Value, "s"
+    AssertEqual 2.5, rs!d.Value, "d"
+    AssertTrue IsNull(rs!n.Value), "n is Null"
+    rs.Close
+    '--- empty result
+    Set rs = cn.Execute("SELECT * FROM k WHERE id < 0")
+    AssertTrue rs.EOF, "empty result EOF"
+    AssertEqual 9, rs.Fields.Count, "empty result Fields.Count"
+    rs.Close
+    '--- rs.Open with SQL, keyset asked for but forward-only returned
+    Set rs = New ADODB.Recordset
+    rs.Open "SELECT id, name FROM k WHERE id <= 20 ORDER BY id DESC", cn, adOpenKeyset, adLockReadOnly, adCmdText
+    TestLog "  SQL CursorType=" & rs.CursorType
+    lCount = 0
+    Do While Not rs.EOF
+        lCount = lCount + 1
+        rs.MoveNext
+    Loop
+    AssertEqual 20, lCount, "rows of SQL recordset"
+    rs.Close
+    '--- parameterized query
+    Set cmd = New ADODB.Command
+    Set cmd.ActiveConnection = cn
+    cmd.CommandText = "SELECT name FROM k WHERE id = ?"
+    cmd.Parameters.Append cmd.CreateParameter("id", adInteger, adParamInput, , 77)
+    Set rs = cmd.Execute
+    AssertEqual "name 77", rs!Name.Value, "parameterized SELECT"
+    rs.Close
+    '--- table direct forward-only streams the table
+    Set rs = New ADODB.Recordset
+    rs.Open "k", cn, adOpenForwardOnly, adLockReadOnly, adCmdTableDirect
+    lCount = 0
+    Do While Not rs.EOF
+        lCount = lCount + 1
+        rs.MoveNext
+    Loop
+    AssertEqual 1040, lCount, "rows of forward-only table"
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- 100 columns x 100k rows walked like GridEx: bookmarks in blocks of 100, then random rows by bookmark
+Private Sub TestPerformance()
+    Const FUNC_NAME     As String = "TestPerformance"
+    Const LNG_ROWS      As Long = 100000
+    Const LNG_COLUMNS   As Long = 100
+    Dim sFile           As String
+    Dim dblTimer        As Double
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim aBookmarks()    As Variant
+    Dim lCount          As Long
+    Dim lIdx            As Long
+    Dim oField          As ADODB.Field
+    Dim vValue          As Variant
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = App.Path & "\test_perf.db"
+    If LenB(Dir$(sFile)) = 0 Then
+        dblTimer = Timer
+        pvCreatePerfDb sFile, LNG_ROWS, LNG_COLUMNS
+        TestLog "  create: " & Format$(Timer - dblTimer, "0.00") & " s"
+    End If
+    TestLog "  private bytes before: " & pvGetPrivateMB() & " MB"
+    dblTimer = Timer
+    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseServer
+    rs.Open "p", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+    AssertEqual LNG_ROWS, rs.RecordCount, "RecordCount"
+    TestLog "  open: " & Format$(Timer - dblTimer, "0.00") & " s"
+    dblTimer = Timer
+    ReDim aBookmarks(0 To LNG_ROWS - 1) As Variant
+    rs.CacheSize = 100
+    rs.MoveFirst
+    Do While Not rs.EOF
+        aBookmarks(lCount) = rs.Bookmark
+        lCount = lCount + 1
+        rs.MoveNext
+    Loop
+    rs.CacheSize = 1
+    AssertEqual LNG_ROWS, lCount, "bookmarks collected"
+    TestLog "  bookmark walk: " & Format$(Timer - dblTimer, "0.00") & " s, private bytes " & pvGetPrivateMB() & " MB"
+    dblTimer = Timer
+    Rnd -1
+    Randomize 42
+    For lIdx = 1 To 5000
+        rs.Bookmark = aBookmarks(Int(Rnd * LNG_ROWS))
+        For Each oField In rs.Fields
+            vValue = oField.Value
+        Next
+    Next
+    TestLog "  5000 random rows x " & LNG_COLUMNS & " fields: " & Format$(Timer - dblTimer, "0.00") & " s, private bytes " & pvGetPrivateMB() & " MB"
+    dblTimer = Timer
+    rs.MoveFirst
+    Do While Not rs.EOF
+        For Each oField In rs.Fields
+            vValue = oField.Value
+        Next
+        rs.MoveNext
+    Loop
+    TestLog "  full scan reading all fields: " & Format$(Timer - dblTimer, "0.00") & " s, private bytes " & pvGetPrivateMB() & " MB"
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+Private Sub pvCreatePerfDb(sFile As String, ByVal lRows As Long, ByVal lColumns As Long)
+    Dim sCols           As String
+    Dim sValues         As String
+    Dim lIdx            As Long
+    Dim hDb             As LongPtr
+
+    For lIdx = 1 To lColumns
+        Select Case lIdx Mod 4
+        Case 0
+            sCols = sCols & ", c" & lIdx & " INTEGER"
+            sValues = sValues & ", i * " & lIdx
+        Case 1
+            sCols = sCols & ", c" & lIdx & " VARCHAR(20)"
+            sValues = sValues & ", 'text ' || i || '/" & lIdx & "'"
+        Case 2
+            sCols = sCols & ", c" & lIdx & " REAL"
+            sValues = sValues & ", i / " & lIdx & ".0"
+        Case 3
+            sCols = sCols & ", c" & lIdx & " DATE"
+            sValues = sValues & ", date('2020-01-01', '+' || (i % 3000) || ' days')"
+        End Select
+    Next
+    hDb = SqliteOpen(sFile, False)
+    SqliteExec hDb, "CREATE TABLE p (id INTEGER PRIMARY KEY" & sCols & ");" & _
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < " & lRows & ") " & _
+        "INSERT INTO p SELECT i" & sValues & " FROM n"
+    SqliteClose hDb
+End Sub
+
+Private Function pvGetPrivateMB() As Long
+    Dim aCounters(0 To 10) As Long
+
+    aCounters(0) = 44
+    If GetProcessMemoryInfo(GetCurrentProcess(), aCounters(0), 44) <> 0 Then
+        pvGetPrivateMB = aCounters(10) \ 1048576
+    End If
+End Function
+
+Private Sub pvAssertField(oField As ADODB.Field, ByVal eType As DataTypeEnum, ByVal lSize As Long)
+    AssertEqual eType, oField.Type, oField.Name & ".Type"
+    If lSize >= 0 Then
+        AssertEqual lSize, oField.DefinedSize, oField.Name & ".DefinedSize"
+    End If
+End Sub
+
+Private Function pvBookmarkOf(rs As ADODB.Recordset, ByVal lId As Long) As Variant
+    Dim vSaved          As Variant
+
+    vSaved = rs.Bookmark
+    rs.MoveFirst
+    rs.Find "id = " & lId
+    pvBookmarkOf = rs.Bookmark
+    rs.Bookmark = vSaved
+End Function
+
+Private Function pvTryFieldValue(rs As ADODB.Recordset, sName As String) As Variant
+    On Error GoTo EH
+    pvTryFieldValue = rs.Fields(sName).Value
+    Exit Function
+EH:
+    pvTryFieldValue = "<error &H" & Hex$(Err.Number) & " " & Err.Description & ">"
+End Function
+
+Private Sub pvExecuteRaw(sFile As String, sSql As String)
+    Dim hDb             As LongPtr
+
+    hDb = SqliteOpen(sFile, False)
+    SqliteExec hDb, sSql
+    SqliteClose hDb
 End Sub
 
 Private Function pvCreateDb(sName As String, Optional Sql As String) As String

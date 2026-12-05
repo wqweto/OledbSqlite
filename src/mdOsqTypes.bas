@@ -11,11 +11,26 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdOsqTypes"
 
 '=========================================================================
+' Public enums
+'=========================================================================
+
+Public Type UcsOsqColumn
+    Name                        As String
+    DeclType                    As String
+    DbType                      As Long
+    Size                        As LongPtr
+    Flags                       As Long
+    Precision                   As Byte
+    Scale                       As Byte
+End Type
+
+'=========================================================================
 ' API
 '=========================================================================
 
 Private Declare Function CoCreateInstance Lib "ole32" (rclsid As Any, ByVal pUnkOuter As LongPtr, ByVal dwClsContext As Long, riid As Any, ppv As Any) As Long
 Private Declare Function VariantCopyFromPtr Lib "oleaut32" Alias "VariantCopy" (pvargDest As Variant, ByVal pvargSrc As LongPtr) As Long
+Private Declare Function VariantCopyToPtr Lib "oleaut32" Alias "VariantCopy" (ByVal pvargDest As LongPtr, pvargSrc As Variant) As Long
 Private Declare Function lstrlenW Lib "kernel32" (ByVal lpString As LongPtr) As Long
 Private Declare Function lstrlenA Lib "kernel32" (ByVal lpString As LongPtr) As Long
 
@@ -24,6 +39,9 @@ Private Declare Function lstrlenA Lib "kernel32" (ByVal lpString As LongPtr) As 
 '=========================================================================
 
 Private Const DBCONVERTFLAGS_ALL        As Long = DBCONVERTFLAGS_PARAMETER Or DBCONVERTFLAGS_ISLONG Or DBCONVERTFLAGS_ISFIXEDLENGTH Or DBCONVERTFLAGS_FROMVARIANT
+Private Const VT_I8                     As Long = 20
+Private Const LNG_LONG_TEXT_SIZE        As Long = &H3FFFFFFF
+Private Const LNG_LONG_BLOB_SIZE        As Long = &H7FFFFFFF
 
 Private m_pDataConvert              As IDataConvert
 
@@ -172,4 +190,299 @@ Public Function GetTypeFromName(sName As String) As Long
     Case Else
         GetTypeFromName = DBTYPE_WSTR
     End Select
+End Function
+
+'--- sets DbType/Size/Flags/Precision/Scale from the declared type, untyped columns use the type of a sample value
+Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal lTextSize As Long)
+    Dim sDecl           As String
+    Dim lSize           As Long
+
+    sDecl = UCase$(uCol.DeclType)
+    If LenB(sDecl) = 0 Then
+        Select Case lValueType
+        Case SQLITE_INTEGER
+            sDecl = "BIGINT"
+        Case SQLITE_FLOAT
+            sDecl = "REAL"
+        Case SQLITE_BLOB
+            sDecl = "BLOB"
+        Case Else
+            sDecl = "TEXT"
+        End Select
+    End If
+    lSize = pvGetDeclSize(sDecl)
+    If pvHasAny(sDecl, "BIGINT|INT64|INT8|UNSIGNED BIG INT") Then
+        pvSetColumn uCol, DBTYPE_I8, 8, 19
+    ElseIf pvHasAny(sDecl, "DATE|TIME") Then
+        pvSetColumn uCol, DBTYPE_DATE, 8, 0
+    ElseIf pvHasAny(sDecl, "BOOL|BIT") Then
+        pvSetColumn uCol, DBTYPE_BOOL, 2, 0
+    ElseIf pvHasAny(sDecl, "TINYINT") Then
+        pvSetColumn uCol, DBTYPE_UI1, 1, 3
+    ElseIf pvHasAny(sDecl, "SMALLINT|INT2") Then
+        pvSetColumn uCol, DBTYPE_I2, 2, 5
+    ElseIf pvHasAny(sDecl, "INT") Then
+        pvSetColumn uCol, DBTYPE_I4, 4, 10
+    ElseIf pvHasAny(sDecl, "MONEY|CURRENCY") Then
+        pvSetColumn uCol, DBTYPE_CY, 8, 19, DecimalScale:=4
+    ElseIf pvHasAny(sDecl, "REAL|FLOA|DOUB|DECIMAL|NUMERIC") Then
+        pvSetColumn uCol, DBTYPE_R8, 8, 15
+    ElseIf pvHasAny(sDecl, "BLOB|BINARY") Then
+        If lSize > 0 Then
+            pvSetColumn uCol, DBTYPE_BYTES, lSize, 0
+        Else
+            pvSetColumn uCol, DBTYPE_BYTES, LNG_LONG_BLOB_SIZE, 0
+            uCol.Flags = uCol.Flags Or DBCOLUMNFLAGS_ISLONG
+        End If
+    ElseIf pvHasAny(sDecl, "CHAR") And lSize > 0 Then
+        pvSetColumn uCol, DBTYPE_WSTR, lSize, 0
+    ElseIf lTextSize > 0 Then
+        pvSetColumn uCol, DBTYPE_WSTR, lTextSize, 0
+    Else
+        pvSetColumn uCol, DBTYPE_WSTR, LNG_LONG_TEXT_SIZE, 0
+        uCol.Flags = uCol.Flags Or DBCOLUMNFLAGS_ISLONG
+    End If
+End Sub
+
+'--- writes a Variant into consumer memory through one accessor binding, returns the DBSTATUS
+Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr, vValue As Variant) As Long
+    Dim lType           As Long
+    Dim lLen            As LongPtr
+    Dim lStatus         As Long
+    Dim lValuePtr       As LongPtr
+    Dim lSize           As LongPtr
+    Dim lBufferPtr      As LongPtr
+
+    lType = uBinding.wType And &HFFFF&
+    lValuePtr = lDataPtr + uBinding.obValue
+    If IsNull(vValue) Or IsEmpty(vValue) Then
+        lStatus = DBSTATUS_S_ISNULL
+        If (uBinding.dwPart And DBPART_VALUE) <> 0 And lType = DBTYPE_VARIANT Then
+            ZeroMem lValuePtr, 16
+            PokeInt lValuePtr, vbNull
+        End If
+    ElseIf lType = DBTYPE_VARIANT Then
+        If (uBinding.dwPart And DBPART_VALUE) <> 0 Then
+            ZeroMem lValuePtr, 16
+            Call VariantCopyToPtr(lValuePtr, vValue)
+        End If
+        lLen = 16
+    ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 And pvIsFastType(lType, DerefInt(VarPtr(vValue))) Then
+        lStatus = pvSetFastValue(lType, lValuePtr, uBinding.cbMaxLen, VarPtr(vValue), lLen)
+    ElseIf (lType And DBTYPE_BYREF) <> 0 Then
+        '--- client owned memory: the consumer frees the buffer with IMalloc
+        lType = lType And Not DBTYPE_BYREF
+        If GetDataConvert().GetConversionSize(DBTYPE_VARIANT, lType, 0, VarPtr(lSize), VarPtr(vValue)) < 0 Then
+            lStatus = DBSTATUS_E_CANTCONVERTVALUE
+        Else
+            lBufferPtr = AllocMem(lSize + 2)
+            If GetDataConvert().DataConvert(DBTYPE_VARIANT, lType, 16, VarPtr(lLen), VarPtr(vValue), lBufferPtr, lSize + 2, DBSTATUS_S_OK, VarPtr(lStatus), uBinding.bPrecision, uBinding.bScale, DBDATACONVERT_DEFAULT) < 0 Then
+                FreeMem lBufferPtr
+                lBufferPtr = 0
+                If lStatus = DBSTATUS_S_OK Then
+                    lStatus = DBSTATUS_E_CANTCONVERTVALUE
+                End If
+            End If
+            If (uBinding.dwPart And DBPART_VALUE) <> 0 Then
+                PokePtr lValuePtr, lBufferPtr
+            Else
+                FreeMem lBufferPtr
+            End If
+        End If
+    ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 Then
+        If GetDataConvert().DataConvert(DBTYPE_VARIANT, lType, 16, VarPtr(lLen), VarPtr(vValue), lValuePtr, uBinding.cbMaxLen, DBSTATUS_S_OK, VarPtr(lStatus), uBinding.bPrecision, uBinding.bScale, DBDATACONVERT_DEFAULT) < 0 Then
+            If lStatus = DBSTATUS_S_OK Then
+                lStatus = DBSTATUS_E_CANTCONVERTVALUE
+            End If
+        End If
+    Else
+        If GetDataConvert().GetConversionSize(DBTYPE_VARIANT, lType, 0, VarPtr(lLen), VarPtr(vValue)) < 0 Then
+            lStatus = DBSTATUS_E_CANTCONVERTVALUE
+        End If
+    End If
+    If (uBinding.dwPart And DBPART_LENGTH) <> 0 Then
+        PokePtr lDataPtr + uBinding.obLength, lLen
+    End If
+    If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
+        PokeLong lDataPtr + uBinding.obStatus, lStatus
+    End If
+    SetBindingValue = lStatus
+End Function
+
+'--- ISO 8601 text (yyyy-mm-dd[ hh:nn[:ss[.fff]]], T separator, Z suffix or hh:nn[:ss]) to Date, Null when invalid
+Public Function ParseIsoDate(sText As String) As Variant
+    Dim sValue          As String
+    Dim lYear           As Long
+    Dim lMonth          As Long
+    Dim lDay            As Long
+    Dim sTime           As String
+    Dim lHour           As Long
+    Dim lMinute         As Long
+    Dim lSecond         As Long
+
+    ParseIsoDate = Null
+    sValue = Trim$(sText)
+    If Right$(sValue, 1) = "Z" Or Right$(sValue, 1) = "z" Then
+        sValue = Left$(sValue, Len(sValue) - 1)
+    End If
+    If Mid$(sValue, 3, 1) = ":" Then
+        sTime = sValue
+    Else
+        If Not (Mid$(sValue, 5, 1) = "-" And Mid$(sValue, 8, 1) = "-") Then
+            Exit Function
+        End If
+        If Not (pvIsDigits(Left$(sValue, 4)) And pvIsDigits(Mid$(sValue, 6, 2)) And pvIsDigits(Mid$(sValue, 9, 2))) Then
+            Exit Function
+        End If
+        lYear = Left$(sValue, 4)
+        lMonth = Mid$(sValue, 6, 2)
+        lDay = Mid$(sValue, 9, 2)
+        If lYear < 100 Or lMonth < 1 Or lMonth > 12 Or lDay < 1 Or lDay > Day(DateSerial(lYear, lMonth + 1, 0)) Then
+            Exit Function
+        End If
+        If Len(sValue) > 10 Then
+            If Mid$(sValue, 11, 1) <> " " And Mid$(sValue, 11, 1) <> "T" And Mid$(sValue, 11, 1) <> "t" Then
+                Exit Function
+            End If
+            sTime = Mid$(sValue, 12)
+        End If
+    End If
+    If LenB(sTime) <> 0 Then
+        If Not (Mid$(sTime, 3, 1) = ":" And pvIsDigits(Left$(sTime, 2)) And pvIsDigits(Mid$(sTime, 4, 2))) Then
+            Exit Function
+        End If
+        lHour = Left$(sTime, 2)
+        lMinute = Mid$(sTime, 4, 2)
+        If Len(sTime) > 5 Then
+            If Not (Mid$(sTime, 6, 1) = ":" And pvIsDigits(Mid$(sTime, 7, 2))) Then
+                Exit Function
+            End If
+            lSecond = Mid$(sTime, 7, 2)
+            If Len(sTime) > 8 Then
+                If Mid$(sTime, 9, 1) <> "." Or Not pvIsDigits(Mid$(sTime, 10)) Then
+                    Exit Function
+                End If
+            End If
+        End If
+        If lHour > 23 Or lMinute > 59 Or lSecond > 59 Then
+            Exit Function
+        End If
+    End If
+    If lYear = 0 Then
+        ParseIsoDate = TimeSerial(lHour, lMinute, lSecond)
+    Else
+        ParseIsoDate = DateSerial(lYear, lMonth, lDay) + TimeSerial(lHour, lMinute, lSecond)
+    End If
+End Function
+
+'--- Currency holding the raw bits of an int64 (sqlite3_column_int64 on x86) to a VT_I8 Variant
+Public Function MakeI8Variant(ByVal cyRaw As Currency) As Variant
+    Dim nVt             As Integer
+
+    MakeI8Variant = cyRaw
+    nVt = VT_I8
+    CopyMem VarPtr(MakeI8Variant), VarPtr(nVt), 2
+End Function
+
+'--- destination types written directly when the Variant already holds the matching VARTYPE
+Private Function pvIsFastType(ByVal lType As Long, ByVal lVt As Long) As Boolean
+    Select Case lType
+    Case DBTYPE_I4
+        pvIsFastType = (lVt = vbLong)
+    Case DBTYPE_R8
+        pvIsFastType = (lVt = vbDouble)
+    Case DBTYPE_DATE
+        pvIsFastType = (lVt = vbDate)
+    Case DBTYPE_CY
+        pvIsFastType = (lVt = vbCurrency)
+    Case DBTYPE_BOOL
+        pvIsFastType = (lVt = vbBoolean)
+    Case DBTYPE_I2
+        pvIsFastType = (lVt = vbInteger)
+    Case DBTYPE_I8
+        pvIsFastType = (lVt = VT_I8)
+    Case DBTYPE_WSTR
+        pvIsFastType = (lVt = vbString)
+    End Select
+End Function
+
+Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr, ByVal lMaxLen As LongPtr, ByVal lVariantPtr As LongPtr, lLen As LongPtr) As Long
+    Dim lStrPtr         As LongPtr
+    Dim lCopy           As LongPtr
+
+    Select Case lType
+    Case DBTYPE_I4
+        CopyMem lValuePtr, lVariantPtr + 8, 4
+        lLen = 4
+    Case DBTYPE_BOOL, DBTYPE_I2
+        CopyMem lValuePtr, lVariantPtr + 8, 2
+        lLen = 2
+    Case DBTYPE_WSTR
+        lStrPtr = DerefPtr(lVariantPtr + 8)
+        If lStrPtr <> 0 Then
+            lLen = DerefLong(lStrPtr - 4)
+        End If
+        lCopy = lLen
+        If lCopy + 2 > lMaxLen Then
+            lCopy = (lMaxLen - 2) And Not 1
+            pvSetFastValue = DBSTATUS_S_TRUNCATED
+        End If
+        If lCopy >= 0 Then
+            CopyMem lValuePtr, lStrPtr, lCopy
+            PokeInt lValuePtr + lCopy, 0
+        End If
+    Case Else
+        CopyMem lValuePtr, lVariantPtr + 8, 8
+        lLen = 8
+    End Select
+End Function
+
+Private Sub pvSetColumn(uCol As UcsOsqColumn, ByVal lDbType As Long, ByVal lSize As Long, ByVal lPrecision As Long, Optional ByVal DecimalScale As Long)
+    With uCol
+        .DbType = lDbType
+        .Size = lSize
+        .Precision = lPrecision
+        .Scale = DecimalScale
+        .Flags = DBCOLUMNFLAGS_ISNULLABLE Or DBCOLUMNFLAGS_MAYBENULL
+        If lDbType <> DBTYPE_WSTR And lDbType <> DBTYPE_BYTES Then
+            .Flags = .Flags Or DBCOLUMNFLAGS_ISFIXEDLENGTH
+        End If
+    End With
+End Sub
+
+Private Function pvHasAny(sText As String, sList As String) As Boolean
+    Dim vItem           As Variant
+
+    For Each vItem In Split(sList, "|")
+        If InStr(sText, vItem) > 0 Then
+            pvHasAny = True
+            Exit Function
+        End If
+    Next
+End Function
+
+'--- first number in parentheses, e.g. 50 for VARCHAR(50) or 10 for NUMERIC(10,2)
+Private Function pvGetDeclSize(sDecl As String) As Long
+    Dim lPos            As Long
+    Dim lEnd            As Long
+    Dim sSize           As String
+
+    lPos = InStr(sDecl, "(")
+    If lPos = 0 Then
+        Exit Function
+    End If
+    lEnd = lPos + 1
+    Do While Mid$(sDecl, lEnd, 1) Like "#"
+        lEnd = lEnd + 1
+    Loop
+    sSize = Trim$(Mid$(sDecl, lPos + 1, lEnd - lPos - 1))
+    If LenB(sSize) <> 0 And Len(sSize) < 10 Then
+        pvGetDeclSize = sSize
+    End If
+End Function
+
+Private Function pvIsDigits(sText As String) As Boolean
+    If LenB(sText) <> 0 Then
+        pvIsDigits = Not (sText Like "*[!0-9]*")
+    End If
 End Function

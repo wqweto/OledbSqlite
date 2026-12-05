@@ -75,7 +75,7 @@ Private Const HDR_SLOTS                 As Long = 3 * PTR_SIZE
 Private Const SLOT_HEADER               As Long = PTR_SIZE
 Private Const SLOT_KIND                 As Long = 2 * PTR_SIZE
 Private Const SLOT_SIZE                 As Long = 3 * PTR_SIZE
-Private Const MAX_IIDS                  As Long = 3
+Private Const MAX_IIDS                  As Long = 4
 Private Const VTBL_CAPACITY             As Long = 1024
 
 Private m_bInit                     As Boolean

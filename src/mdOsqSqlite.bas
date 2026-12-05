@@ -86,6 +86,16 @@ Public Function SqlitePrepare(ByVal hDb As LongPtr, sSql As String, Optional Tai
     SqlitePrepare = hStmt
 End Function
 
+'--- returns 0 instead of raising when the statement does not compile (probing for rowid, views, etc.)
+Public Function SqliteTryPrepare(ByVal hDb As LongPtr, sSql As String) As LongPtr
+    Dim hStmt           As LongPtr
+
+    If stub_sqlite3_prepare16_v2(hDb, StrPtr(sSql), LenB(sSql), VarPtr(hStmt), 0) <> SQLITE_OK Then
+        SqliteFinalize hStmt
+    End If
+    SqliteTryPrepare = hStmt
+End Function
+
 Public Sub SqliteFinalize(hStmt As LongPtr)
     If hStmt <> 0 Then
         Call stub_sqlite3_finalize(hStmt)
@@ -196,6 +206,54 @@ Public Function SqliteColumnValue(ByVal hStmt As LongPtr, ByVal lCol As Long) As
     End Select
 End Function
 
+'--- reads a column value already shaped for the column DBTYPE (dates parsed, booleans, int64)
+Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByVal lDbType As Long) As Variant
+    Dim lType           As Long
+    Dim dblValue        As Double
+
+    lType = stub_sqlite3_column_type(hStmt, lCol)
+    If lType = SQLITE_NULL Then
+        SqliteReadColumn = Null
+        Exit Function
+    End If
+    Select Case lDbType
+    Case DBTYPE_DATE
+        If lType = SQLITE_TEXT Then
+            SqliteReadColumn = ParseIsoDate(SqliteColumnText(hStmt, lCol))
+        ElseIf lType = SQLITE_INTEGER Or lType = SQLITE_FLOAT Then
+            dblValue = stub_sqlite3_column_double(hStmt, lCol)
+            If dblValue > -657435 And dblValue < 2958466 Then
+                SqliteReadColumn = CDate(dblValue)
+            Else
+                SqliteReadColumn = Null
+            End If
+        Else
+            SqliteReadColumn = Null
+        End If
+    Case DBTYPE_BOOL
+        If lType = SQLITE_INTEGER Or lType = SQLITE_FLOAT Then
+            SqliteReadColumn = (stub_sqlite3_column_double(hStmt, lCol) >= 1)
+        Else
+            SqliteReadColumn = SqliteColumnValue(hStmt, lCol)
+        End If
+    Case DBTYPE_I8
+        If lType = SQLITE_INTEGER Then
+            SqliteReadColumn = MakeI8Variant(stub_sqlite3_column_int64(hStmt, lCol))
+        Else
+            SqliteReadColumn = SqliteColumnValue(hStmt, lCol)
+        End If
+    Case DBTYPE_CY
+        dblValue = stub_sqlite3_column_double(hStmt, lCol)
+        If (lType = SQLITE_INTEGER Or lType = SQLITE_FLOAT) And Abs(dblValue) < 900000000000000# Then
+            SqliteReadColumn = CCur(dblValue)
+        Else
+            SqliteReadColumn = SqliteColumnValue(hStmt, lCol)
+        End If
+    Case Else
+        SqliteReadColumn = SqliteColumnValue(hStmt, lCol)
+    End Select
+End Function
+
 Public Function SqliteColumnText(ByVal hStmt As LongPtr, ByVal lCol As Long) As String
     Dim lPtr            As LongPtr
 
@@ -224,6 +282,16 @@ End Function
 Public Function SqliteColumnName(ByVal hStmt As LongPtr, ByVal lCol As Long) As String
     SqliteColumnName = StrFromPtrW(stub_sqlite3_column_name16(hStmt, lCol))
 End Function
+
+Public Function SqliteColumnDeclType(ByVal hStmt As LongPtr, ByVal lCol As Long) As String
+    SqliteColumnDeclType = StrFromPtrW(stub_sqlite3_column_decltype16(hStmt, lCol))
+End Function
+
+Public Sub SqliteReset(ByVal hStmt As LongPtr)
+    If hStmt <> 0 Then
+        Call stub_sqlite3_reset(hStmt)
+    End If
+End Sub
 
 Public Function SqliteGetChanges(ByVal hDb As LongPtr) As Double
     SqliteGetChanges = stub_sqlite3_changes(hDb)

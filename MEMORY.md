@@ -85,8 +85,16 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 - Remaining open question for stage 2: `DBTYPE_I8` (`adBigInt`) in VB6 `Field.Value` and GridEx.
 ## Stage 1 Connection Results (2026-12-05)
 
-- `ICommand::Execute` runs multi-statement text via `prepare16_v2` tails; rows affected = sum of `changes()` only for statements that moved `total_changes()` (DDL keeps the stale count). `IID_NULL` (`adExecuteNoRecords`) discards rows; SELECT wanting a rowset is `E_NOTIMPL` until stage 2.
+- `ICommand::Execute` runs multi-statement text via `prepare16_v2` tails; rows affected = sum of `changes()` only for statements that moved `total_changes()` (DDL keeps the stale count). `IID_NULL` (`adExecuteNoRecords`) discards rows; a final SELECT wanting a rowset returns the stage-2 forward-only rowset.
 - ADO parameters: `SetParameterInfo` carries the names in `Append` order and the PARAMETERDATA accessor uses those ordinals; `MapParameterNames` is never called. Named binding goes through `sqlite3_bind_parameter_index` (`@x`/`:x`/`$x`, prefix optional), else positional across all statements.
 - **ADO leaves `DBBINDING.pObject` uninitialized** for non-`DBTYPE_IUNKNOWN` bindings; the accessor zeroes it (dereferencing it was a random crash found with cdb + full page heap).
 - With `adCmdUnknown`, after `DB_E_ERRORSINCOMMAND` ADO retries the text as `exec X` and `select * from X`; not after constraint errors.
 - Error mapping: READONLY/PERM → `DB_SEC_E_PERMISSIONDENIED`, CONSTRAINT → `DB_E_INTEGRITYVIOLATION`, otherwise `DB_E_ERRORSINCOMMAND`, with the SQLite message.
+
+## Stage 2 Read-only Tables Results (2026-12-05)
+
+- Keyset rowset (`cOsqRowset`, `ucsRsmKeyset`): rowids in a `Currency` array, rows read by `rowid BETWEEN` into 100-row LRU blocks pinned by live HROWs; bookmark = 1-based I4 position.
+- ADO uses **one accessor per column** and calls `GetData` lazily per field, so rows load on the first non-bookmark `GetData` (sequential access reads ahead to block end). `RecordCount` QIs **`IRowsetExactScroll`** (else walks all bookmarks); `AbsolutePosition` = `GetRowsAt(FIRST, n-1, 1)`.
+- First `OpenRowset` asks `IRowsetResynch`/`ISequentialStream` REQUIRED; we fail with `DB_E_ERRORSOCCURRED`, ADO retries OPTIONAL. Rows deleted by another connection report `DB_E_DELETEDROW`.
+- Forward-only (`ucsRsmForward`) streams `sqlite3_step`; also used for Command SELECTs. VB6 shows `DBTYPE_I8` as Decimal.
+- Perf 100 cols × 100k rows under cdb: open 0.10 s, bookmark walk 0.05 s, 5000 random rows 0.78 s, full scan 10.4 s, ~114 MB private bytes.

@@ -169,6 +169,10 @@ Public Function DerefLong(ByVal lPtr As LongPtr) As Long
     Call CopyMemory(DerefLong, ByVal lPtr, 4)
 End Function
 
+Public Function DerefByte(ByVal lPtr As LongPtr) As Byte
+    Call CopyMemory(DerefByte, ByVal lPtr, 1)
+End Function
+
 Public Function DerefInt(ByVal lPtr As LongPtr) As Integer
     Call CopyMemory(DerefInt, ByVal lPtr, 2)
 End Function
