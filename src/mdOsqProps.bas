@@ -40,7 +40,6 @@ End Enum
 Public Const STR_PROVIDER_NAME              As String = "OledbSqlite.dll"
 Public Const STR_PROVIDER_FRIENDLY_NAME     As String = "OLE DB Provider for SQLite (OledbSqlite)"
 Public Const STR_PROVIDER_VERSION           As String = "01.00.0000"
-Public Const STR_PROVIDER_CLSID             As String = "{E3C8A0C0-3BED-499E-9CDF-96D2DBC3F149}"
 
 Private m_bInit                     As Boolean
 Private m_aSetGuid(0 To 4)          As VBGUID

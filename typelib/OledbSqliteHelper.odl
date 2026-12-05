@@ -2491,6 +2491,13 @@ library OledbSqliteHelper
     module OledbGuids
     {
         const LPSTR STR_IID_IUnknown                    = "{00000000-0000-0000-C000-000000000046}";
+        const LPSTR STR_IID_IMarshal                    = "{00000003-0000-0000-C000-000000000046}";
+        const LPSTR STR_IID_IStdMarshalInfo             = "{00000018-0000-0000-C000-000000000046}";
+        const LPSTR STR_IID_IExternalConnection         = "{00000019-0000-0000-C000-000000000046}";
+        const LPSTR STR_IID_IIdentityUnmarshal          = "{0000001B-0000-0000-C000-000000000046}";
+        const LPSTR STR_IID_IDispatch                   = "{00020400-0000-0000-C000-000000000046}";
+        const LPSTR STR_IID_IProvideClassInfo           = "{B196B283-BAB4-101A-B69C-00AA00341D07}";
+        const LPSTR STR_IID_IAgileObject                = "{94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90}";
         const LPSTR STR_IID_ISupportErrorInfo           = "{DF0B3D60-548F-101B-8E65-08002B2BD119}";
         const LPSTR STR_IID_IErrorInfo                  = "{1CF2B120-547D-101B-8E65-08002B2BD119}";
         const LPSTR STR_IID_ICreateErrorInfo            = "{22F03340-547D-101B-8E65-08002B2BD119}";
@@ -2554,6 +2561,7 @@ library OledbSqliteHelper
         const LPSTR STR_IID_ADOConnectionConstruction   = "{00000551-0000-0010-8000-00AA006D2EA4}";
         const LPSTR STR_IID_ADORecordsetConstruction    = "{00000283-0000-0010-8000-00AA006D2EA4}";
         const LPSTR STR_IID_ADOCommandConstruction      = "{00000517-0000-0010-8000-00AA006D2EA4}";
+        const LPSTR STR_CLSID_OLEDBSQLITE               = "{E3C8A0C0-3BED-499E-9CDF-96D2DBC3F149}";
         const LPSTR STR_CLSID_OLEDB_ENUMERATOR          = "{C8B522D0-5CF3-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_CLSID_EXTENDEDERRORINFO         = "{C8B522CF-5CF3-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_CLSID_MSDAVTM                   = "{0C733A8E-2A1C-11CE-ADE5-00AA0044773D}";

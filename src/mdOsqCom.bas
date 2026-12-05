@@ -465,10 +465,9 @@ Private Sub pvInitKnownIids()
             STR_IID_IRowsetIndex, "IRowsetIndex", STR_IID_IRowPosition, "IRowPosition", STR_IID_IRowPositionChange, "IRowPositionChange", _
             STR_IID_IRowsetView, "IRowsetView", STR_IID_IViewChapter, "IViewChapter", STR_IID_IViewFilter, "IViewFilter", _
             STR_IID_IViewRowset, "IViewRowset", STR_IID_IViewSort, "IViewSort", _
-            "{00000003-0000-0000-C000-000000000046}", "IMarshal", "{00000018-0000-0000-C000-000000000046}", "IStdMarshalInfo", _
-            "{0000001B-0000-0000-C000-000000000046}", "IIdentityUnmarshal", "{00020400-0000-0000-C000-000000000046}", "IDispatch", _
-            "{B196B283-BAB4-101A-B69C-00AA00341D07}", "IProvideClassInfo", "{94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90}", "IAgileObject", _
-            "{00000019-0000-0000-C000-000000000046}", "IExternalConnection", STR_IID_IRowsetCurrentIndex, "IRowsetCurrentIndex", _
+            STR_IID_IMarshal, "IMarshal", STR_IID_IStdMarshalInfo, "IStdMarshalInfo", STR_IID_IIdentityUnmarshal, "IIdentityUnmarshal", _
+            STR_IID_IDispatch, "IDispatch", STR_IID_IProvideClassInfo, "IProvideClassInfo", STR_IID_IAgileObject, "IAgileObject", _
+            STR_IID_IExternalConnection, "IExternalConnection", STR_IID_IRowsetCurrentIndex, "IRowsetCurrentIndex", _
             STR_IID_IRowsetExactScroll, "IRowsetExactScroll")
 End Sub
 
