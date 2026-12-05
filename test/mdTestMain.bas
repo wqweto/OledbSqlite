@@ -43,6 +43,7 @@ Private m_oFactory                  As cSqliteFactory
 Public Sub Main()
     Const FUNC_NAME     As String = "Main"
     Dim sTraceFile      As String
+    Dim lPos            As Long
 
     On Error GoTo EH
     TestInit App.Path & "\testrun.log"
@@ -53,8 +54,9 @@ Public Sub Main()
         End If
         pvGetFactory().StartTrace sTraceFile
     End If
-    If InStr(1, Command$, "/chapscan", vbTextCompare) > 0 Then
-        TestChapterScan
+    lPos = InStr(1, Command$, "/chapscan", vbTextCompare)
+    If lPos > 0 Then
+        TestChapterScan OnlyCase:=Val(Mid$(Command$, lPos + Len("/chapscan:")))
         TestFinish
         Exit Sub
     End If
@@ -74,6 +76,7 @@ Public Sub Main()
     TestExtras
     TestServerFilter
     TestFtsFilter
+    TestChapterValues
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
         TestRealData
@@ -1348,9 +1351,117 @@ Private Function pvGetExpectedSignature(cn As ADODB.Connection, sWhere As String
     pvGetExpectedSignature = rs.Fields(0).Value & " rows, sum " & CDbl(rs.Fields(1).Value) & ", RecordCount " & rs.Fields(0).Value
 End Function
 
+'--- every value of a filtered and sorted server recordset against a client one, also after edits through it,
+'--- RowCacheRows=200 keeps two cache blocks so the scattered rows of the sort reuse them all the time
+Private Sub TestChapterValues()
+    Const FUNC_NAME     As String = "TestChapterValues"
+    Dim sSql            As String
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim rsServer        As ADODB.Recordset
+    Dim rsClient        As ADODB.Recordset
+    Dim lCount          As Long
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sSql = "CREATE TABLE f (id INTEGER PRIMARY KEY, Code VARCHAR(20), Name VARCHAR(100), Note TEXT, Amount REAL, Created DATETIME, Flag BIT);" & _
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) " & _
+        "INSERT INTO f SELECT i, 'c' || i, 'name ' || (i * 7919 % 3000), CASE WHEN i % 7 = 0 THEN NULL " & _
+        "ELSE 'note ' || i || ' ' || substr('абвгдежзийклмнопрстуфхцчшщъьюя', 1, i % 30) END, i * 1.5, " & _
+        "date('2020-01-01', '+' || (i % 400) || ' days'), i % 2 FROM n"
+    sFile = pvCreateDb("chapter", sSql)
+    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;RowCacheRows=200")
+    TraceLog "=== " & FUNC_NAME
+    Set rs = pvOpenFilterTable(cn, adUseServer, adLockOptimistic)
+    Set rsServer = rs.Clone()
+    rsServer.Filter = "Name LIKE '*1*'"
+    rsServer.Sort = "Name"
+    rsServer.CacheSize = 1
+    Set rsClient = pvOpenFilterTable(cn, adUseClient, adLockReadOnly)
+    rsClient.Filter = "Name LIKE '*1*'"
+    rsClient.Sort = "Name"
+    AssertEqual vbNullString, pvCompareRows(rsClient, rsServer), "filtered and sorted rows"
+    TraceLog "=== " & FUNC_NAME & " edits"
+    rsServer.MoveFirst
+    Do While Not rsServer.EOF
+        lCount = lCount + 1
+        If lCount Mod 10 = 0 Then
+            rsServer!Note.Value = "edited " & rsServer!id.Value
+            rsServer!Amount.Value = -rsServer!Amount.Value
+            rsServer.Update
+        End If
+        rsServer.MoveNext
+    Loop
+    rsClient.Close
+    Set rsClient = pvOpenFilterTable(cn, adUseClient, adLockReadOnly)
+    rsClient.Filter = "Name LIKE '*1*'"
+    rsClient.Sort = "Name"
+    AssertEqual vbNullString, pvCompareRows(rsClient, rsServer), "rows after edits"
+    TraceLog "=== " & FUNC_NAME & " backwards"
+    AssertEqual vbNullString, pvCompareRows(rsClient, rsServer, Backwards:=True), "rows read backwards"
+    rsClient.Close
+    rsServer.Close
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- first row whose field values differ between two recordsets, empty when all rows match
+Private Function pvCompareRows(rsExpected As ADODB.Recordset, rsActual As ADODB.Recordset, Optional ByVal Backwards As Boolean) As String
+    Dim lRow            As Long
+    Dim sExpected       As String
+    Dim sActual         As String
+
+    If Backwards Then
+        rsExpected.MoveLast
+        rsActual.MoveLast
+    Else
+        rsExpected.MoveFirst
+        rsActual.MoveFirst
+    End If
+    Do While Not (rsExpected.EOF Or rsExpected.BOF)
+        lRow = lRow + 1
+        If rsActual.EOF Or rsActual.BOF Then
+            pvCompareRows = "row " & lRow & " missing"
+            Exit Function
+        End If
+        sExpected = pvGetRowText(rsExpected)
+        sActual = pvGetRowText(rsActual)
+        If sExpected <> sActual Then
+            pvCompareRows = "row " & lRow & ": " & sExpected & " <> " & sActual
+            Exit Function
+        End If
+        If Backwards Then
+            rsExpected.MovePrevious
+            rsActual.MovePrevious
+        Else
+            rsExpected.MoveNext
+            rsActual.MoveNext
+        End If
+    Loop
+    If Not (rsActual.EOF Or rsActual.BOF) Then
+        pvCompareRows = "extra row " & lRow + 1
+    End If
+End Function
+
+Private Function pvGetRowText(rs As ADODB.Recordset) As String
+    Dim oField          As ADODB.Field
+
+    For Each oField In rs.Fields
+        If IsNull(oField.Value) Then
+            pvGetRowText = pvGetRowText & "|<null>"
+        Else
+            pvGetRowText = pvGetRowText & "|" & oField.Value
+        End If
+    Next
+End Function
+
 '--- filtered and sorted server recordset of bin\test_meik.db contragents read as GridEX loads it: CacheSize 1,
-'--- MoveFirst/MoveNext to EOF reading every field
-Private Sub TestChapterScan()
+'--- MoveFirst/MoveNext to EOF reading every field, /chapscan:N runs case N only
+Private Sub TestChapterScan(Optional ByVal OnlyCase As Long)
     Const FUNC_NAME     As String = "TestChapterScan"
     Dim sFile           As String
     Dim cn              As ADODB.Connection
@@ -1362,6 +1473,7 @@ Private Sub TestChapterScan()
     Dim lCount          As Long
     Dim dblMove         As Double
     Dim dblRead         As Double
+    Dim lCase           As Long
 
     On Error GoTo EH
     TestBegin FUNC_NAME
@@ -1376,6 +1488,10 @@ Private Sub TestChapterScan()
     rs.Open "contragents", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
     For Each vCase In Array(Array(vbNullString, vbNullString), Array(vbNullString, "Name"), Array("Name LIKE '*а*'", vbNullString), _
             Array("Name LIKE '*а*'", "Name"), Array("Name LIKE '*иван*'", "Name"), Array("Name LIKE 'MATCH(ет*)' OR Code LIKE 'MATCH(ет*)'", "CgTypeName DESC, Name"))
+        lCase = lCase + 1
+        If OnlyCase <> 0 And OnlyCase <> lCase Then
+            GoTo NextCase
+        End If
         TraceLog "=== " & FUNC_NAME & " filter " & vCase(0) & " sort " & vCase(1)
         dblTimer = Timer
         Set rsClone = rs.Clone(adLockReadOnly)
@@ -1394,6 +1510,7 @@ Private Sub TestChapterScan()
             Format$(dblMove * 1000000# / IIf(lCount > 0, lCount, 1), "0.0") & " us/row, read " & Format$(dblRead, "0.000") & " s (" & _
             Format$(dblRead * 1000000# / IIf(lCount > 0, lCount, 1), "0.0") & " us/row)"
         rsClone.Close
+NextCase:
     Next
     rs.Close
     '--- the same rows from a client cursor, what ADO alone costs per row

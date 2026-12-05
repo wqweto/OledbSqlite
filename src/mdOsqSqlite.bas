@@ -210,25 +210,7 @@ EH:
 End Function
 
 Public Function SqliteColumnValue(ByVal hStmt As LongPtr, ByVal lCol As Long) As Variant
-    Dim cyValue         As Currency
-
-    Select Case stub_sqlite3_column_type(hStmt, lCol)
-    Case SQLITE_INTEGER
-        cyValue = stub_sqlite3_column_int64(hStmt, lCol)
-        If cyValue >= -214748.3648@ And cyValue <= 214748.3647@ Then
-            SqliteColumnValue = stub_sqlite3_column_int(hStmt, lCol)
-        Else
-            SqliteColumnValue = CDec(cyValue) * 10000
-        End If
-    Case SQLITE_FLOAT
-        SqliteColumnValue = stub_sqlite3_column_double(hStmt, lCol)
-    Case SQLITE_TEXT
-        SqliteColumnValue = SqliteColumnText(hStmt, lCol)
-    Case SQLITE_BLOB
-        SqliteColumnValue = SqliteColumnBlob(hStmt, lCol)
-    Case Else
-        SqliteColumnValue = Null
-    End Select
+    SqliteColumnValue = pvColumnTypeValue(hStmt, lCol, stub_sqlite3_column_type(hStmt, lCol))
 End Function
 
 '--- reads a column value already shaped for the column DBTYPE (dates parsed, booleans, int64)
@@ -259,32 +241,33 @@ Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByV
         If lType = SQLITE_INTEGER Or lType = SQLITE_FLOAT Then
             SqliteReadColumn = (stub_sqlite3_column_double(hStmt, lCol) >= 1)
         Else
-            SqliteReadColumn = SqliteColumnValue(hStmt, lCol)
+            SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
         End If
     Case DBTYPE_I8
         If lType = SQLITE_INTEGER Then
             SqliteReadColumn = MakeI8Variant(stub_sqlite3_column_int64(hStmt, lCol))
         Else
-            SqliteReadColumn = SqliteColumnValue(hStmt, lCol)
+            SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
         End If
     Case DBTYPE_CY
         dblValue = stub_sqlite3_column_double(hStmt, lCol)
         If (lType = SQLITE_INTEGER Or lType = SQLITE_FLOAT) And Abs(dblValue) < 900000000000000# Then
             SqliteReadColumn = CCur(dblValue)
         Else
-            SqliteReadColumn = SqliteColumnValue(hStmt, lCol)
+            SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
         End If
     Case Else
-        SqliteReadColumn = SqliteColumnValue(hStmt, lCol)
+        SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
     End Select
 End Function
 
 Public Function SqliteColumnText(ByVal hStmt As LongPtr, ByVal lCol As Long) As String
     Dim lPtr            As LongPtr
 
-    lPtr = stub_sqlite3_column_text16(hStmt, lCol)
+    '--- UTF-8 is the value as stepped, column_text16 would allocate a converted copy for each call
+    lPtr = stub_sqlite3_column_text(hStmt, lCol)
     If lPtr <> 0 Then
-        SqliteColumnText = StrFromPtrWLen(lPtr, stub_sqlite3_column_bytes16(hStmt, lCol))
+        SqliteColumnText = StrFromPtrUtf8Len(lPtr, stub_sqlite3_column_bytes(hStmt, lCol))
     End If
 End Function
 
@@ -388,6 +371,28 @@ Public Function SqliteBindVariant(ByVal hStmt As LongPtr, ByVal lIndex As Long, 
     End Select
 End Function
 
+'--- the value of a column whose SQLite type lType was already read
+Private Function pvColumnTypeValue(ByVal hStmt As LongPtr, ByVal lCol As Long, ByVal lType As Long) As Variant
+    Dim cyValue         As Currency
+
+    Select Case lType
+    Case SQLITE_INTEGER
+        cyValue = stub_sqlite3_column_int64(hStmt, lCol)
+        If cyValue >= -214748.3648@ And cyValue <= 214748.3647@ Then
+            pvColumnTypeValue = CLng(cyValue * 10000)
+        Else
+            pvColumnTypeValue = CDec(cyValue) * 10000
+        End If
+    Case SQLITE_FLOAT
+        pvColumnTypeValue = stub_sqlite3_column_double(hStmt, lCol)
+    Case SQLITE_TEXT
+        pvColumnTypeValue = SqliteColumnText(hStmt, lCol)
+    Case SQLITE_BLOB
+        pvColumnTypeValue = SqliteColumnBlob(hStmt, lCol)
+    Case Else
+        pvColumnTypeValue = Null
+    End Select
+End Function
 Private Function pvBindInt64(ByVal hStmt As LongPtr, ByVal lIndex As Long, vValue As Variant) As Long
 #If Win64 Then
     pvBindInt64 = stub_sqlite3_bind_int64(hStmt, lIndex, CLngLng(vValue))

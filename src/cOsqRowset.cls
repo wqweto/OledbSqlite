@@ -51,6 +51,8 @@ Private Type UcsOsqRow
     BlockSlot                   As Long
     BlockIndex                  As Long
     NextFree                    As Long
+    Chapter                     As Long
+    Rank                        As Long
 End Type
 
 Private Type UcsOsqBlock
@@ -2350,7 +2352,8 @@ Private Sub pvInitBlocks()
     Next
 End Sub
 
-'--- cache slot for keyset block lBlock, reuses the least recently used unpinned slot (values not loaded yet)
+'--- cache slot for keyset block lBlock, reuses the least recently used unpinned slot (values not loaded yet),
+'--- a reused slot keeps its values array as only rows loaded again are read
 Private Function pvGetBlock(ByVal lBlock As Long) As Long
     Dim lIdx            As Long
     Dim lOldest         As Long
@@ -2376,18 +2379,21 @@ Private Function pvGetBlock(ByVal lBlock As Long) As Long
         lOldest = m_lBlockCount
         m_lBlockCount = m_lBlockCount + 1
         ReDim Preserve m_aBlocks(0 To m_lBlockCount - 1) As UcsOsqBlock
+        m_aBlocks(lOldest).Number = -1
     End If
     With m_aBlocks(lOldest)
+        If .Number < 0 Then
+            ReDim .Values(0 To m_lColumnCount, 0 To LNG_BLOCK_SIZE - 1) As Variant
+        End If
+        ReDim .State(0 To LNG_BLOCK_SIZE - 1) As Byte
         .Number = lBlock
         .Stamp = m_lStamp
-        ReDim .Values(0 To m_lColumnCount, 0 To LNG_BLOCK_SIZE - 1) As Variant
-        ReDim .State(0 To LNG_BLOCK_SIZE - 1) As Byte
     End With
     pvGetBlock = lOldest
 End Function
 
-'--- loads row lIdx of a cache block, sequential access reads ahead to the end of the block
-Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long)
+'--- loads row lIdx of a cache block and the rows after it up to keyset position lLastPos in the same block
+Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long, ByVal lLastPos As Long)
     Const FUNC_NAME     As String = "pvLoadRows"
     Dim hDb             As LongPtr
     Dim lBase           As Long
@@ -2401,21 +2407,14 @@ Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long)
     hDb = m_oSession.frDbHandle
     lBase = m_aBlocks(lSlot).Number * LNG_BLOCK_SIZE
     lFirst = lBase + lIdx
-    lLast = lFirst
-    '--- in index order rowids far apart would make the range scan read most of the table
-    If lFirst = m_lNextKey And m_lIndexColumnCount = 0 Then
-        lLast = lBase + LNG_BLOCK_SIZE - 1
-        If lLast >= m_lKeyCount Then
-            lLast = m_lKeyCount - 1
+    lLast = lLastPos - 1
+    '--- a changed rowid can break the key order, the range scan needs it ascending
+    For lKey = lFirst + 1 To lLast
+        If m_aBlocks(lSlot).State(lKey - lBase) <> ucsRwsNotLoaded Or m_aKeys(lKey) <= m_aKeys(lKey - 1) Or pvIsPendingNew(lKey + 1) Then
+            lLast = lKey - 1
+            Exit For
         End If
-        '--- a changed rowid can break the key order, the range scan needs it ascending
-        For lKey = lFirst + 1 To lLast
-            If m_aBlocks(lSlot).State(lKey - lBase) <> ucsRwsNotLoaded Or m_aKeys(lKey) <= m_aKeys(lKey - 1) Or pvIsPendingNew(lKey + 1) Then
-                lLast = lKey - 1
-                Exit For
-            End If
-        Next
-    End If
+    Next
     For lKey = lFirst To lLast
         m_aBlocks(lSlot).State(lKey - lBase) = ucsRwsDeleted
     Next
@@ -2440,6 +2439,10 @@ Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long)
             Next
             m_aBlocks(lSlot).State(lKey - lBase) = ucsRwsPresent
             lKey = lKey + 1
+            '--- one more step would move the cursor past the range, to the next cell or page
+            If lKey > lLast Then
+                Exit Do
+            End If
         End If
     Loop
     SqliteReset m_hBlockStmt
@@ -2469,14 +2472,73 @@ Private Function pvLoadKeysetRow(ByVal hRow As LongPtr) As Boolean
         m_aRows(hRow - 1).BlockIndex = lIdx
     End If
     If m_aBlocks(lSlot).State(lIdx) = ucsRwsNotLoaded Then
-        pvLoadRows lSlot, lIdx
+        pvLoadRows lSlot, lIdx, pvGetReadAheadPos(hRow)
     End If
     pvLoadKeysetRow = (m_aBlocks(lSlot).State(lIdx) = ucsRwsPresent)
 End Function
 
-'--- new row handle for keyset position lPos (1-based), values are loaded on the first GetData
-Private Function pvGetKeysetRow(ByVal lPos As Long) As LongPtr
+'--- last keyset position to load with a row: the rest of its block when the keyset is read in order, in a
+'--- chapter the positions of the next ranks while they ascend in the block and at least half of the range is used
+Private Function pvGetReadAheadPos(ByVal hRow As LongPtr) As Long
+    Dim lPos            As Long
+    Dim lChap           As Long
+    Dim lRank           As Long
+    Dim lEnd            As Long
+    Dim lCount          As Long
+    Dim lNext           As Long
+
+    With m_aRows(hRow - 1)
+        lPos = .Position
+        lChap = .Chapter
+        lRank = .Rank
+    End With
+    pvGetReadAheadPos = lPos
+    '--- in index order rowids far apart would make the range scan read most of the table
+    If m_lIndexColumnCount <> 0 Then
+        Exit Function
+    End If
+    lEnd = ((lPos - 1) \ LNG_BLOCK_SIZE + 1) * LNG_BLOCK_SIZE
+    If lEnd > m_lKeyCount Then
+        lEnd = m_lKeyCount
+    End If
+    If lChap < 0 Or lChap >= m_lChapterSlots Then
+        If lPos - 1 = m_lNextKey Then
+            pvGetReadAheadPos = lEnd
+        End If
+        Exit Function
+    End If
+    With m_aChapters(lChap)
+        '--- the rank is from the fetch, a chapter changed or reused since does not match the position
+        If .RefCount <= 0 Or lRank < 1 Or lRank > .Count Then
+            Exit Function
+        End If
+        If .Positions(lRank) <> lPos Then
+            Exit Function
+        End If
+        lCount = 1
+        Do While lRank + lCount <= .Count
+            lNext = .Positions(lRank + lCount)
+            If lNext <= pvGetReadAheadPos Or lNext > lEnd Then
+                Exit Do
+            End If
+            '--- a row of the range outside the chapter costs a step like one in it
+            If lNext - lPos + 1 > 2 * (lCount + 1) Then
+                Exit Do
+            End If
+            pvGetReadAheadPos = lNext
+            lCount = lCount + 1
+        Loop
+    End With
+End Function
+
+'--- new row handle for keyset position lPos (1-based), values are loaded on the first GetData, the chapter
+'--- rank the row was fetched at drives the read-ahead
+Private Function pvGetKeysetRow(ByVal lPos As Long, Optional ByVal Chapter As Long = -1, Optional ByVal Rank As Long) As LongPtr
     pvGetKeysetRow = pvAllocRow(lPos, DBROWSTATUS_S_OK)
+    With m_aRows(pvGetKeysetRow - 1)
+        .Chapter = Chapter
+        .Rank = Rank
+    End With
 End Function
 
 '--- fetches lCount rows starting at rank lStart of chapter lChap (-1 for all rows), backwards when lCount < 0
@@ -2518,7 +2580,7 @@ Private Function pvFetchKeyset(ByVal lChap As Long, ByVal lStart As Long, ByVal 
                 Loop
             End If
         End If
-        Call ApiPokePtr(lArrayPtr + lIdx * PTR_SIZE, pvGetKeysetRow(lPos))
+        Call ApiPokePtr(lArrayPtr + lIdx * PTR_SIZE, pvGetKeysetRow(lPos, Chapter:=lChap, Rank:=lStart + lIdx * lStep))
         Call ApiPokePtr(lObtainedPtr, lIdx + 1)
     Next
     If lObtained < lWanted Then
@@ -3587,6 +3649,8 @@ Private Function pvAllocRow(ByVal lPos As Long, ByVal lStatus As Long) As LongPt
         .Status = lStatus
         .BlockSlot = -1
         .NextFree = 0
+        .Chapter = -1
+        .Rank = 0
     End With
     pvAllocRow = lIdx + 1
 End Function

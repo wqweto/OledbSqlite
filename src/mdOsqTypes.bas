@@ -443,7 +443,7 @@ Private Function pvIsFastType(ByVal lType As Long, ByVal lVt As Long) As Boolean
         pvIsFastType = (lVt = vbInteger)
     Case DBTYPE_I8
         pvIsFastType = (lVt = VT_I8)
-    Case DBTYPE_WSTR
+    Case DBTYPE_WSTR, DBTYPE_BSTR
         pvIsFastType = (lVt = vbString)
     End Select
 End Function
@@ -473,6 +473,14 @@ Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr,
             Call ApiCopyMemory(lValuePtr, lStrPtr, lCopy)
             Call ApiPokeInt(lValuePtr + lCopy, 0)
         End If
+    Case DBTYPE_BSTR
+        '--- the consumer frees the copy, the length part of a BSTR is the size of the pointer
+        lStrPtr = ApiDerefPtr(lVariantPtr + 8)
+        If lStrPtr <> 0 Then
+            lLen = ApiDerefLong(lStrPtr - 4)
+        End If
+        Call ApiPokePtr(lValuePtr, ApiSysAllocStringLen(lStrPtr, lLen \ 2))
+        lLen = PTR_SIZE
     Case Else
         Call ApiCopyMemory(lValuePtr, lVariantPtr + 8, 8)
         lLen = 8
