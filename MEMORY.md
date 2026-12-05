@@ -52,7 +52,8 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 ## VB6 & OLE DB Implementation Notes
 
-- `doc/oledbinterfaces.idl` currently covers consumer/rowset interfaces (`IRowset*`, `IView*`, `IRowPosition`, `IADORecordsetConstructionUnrestricted`); ~20 provider-side interfaces (`IDBInitialize`, `IDBProperties`, `IDBInfo`, `IDBCreateSession`, `IOpenRowset`, `IDBCreateCommand`, `ICommand*`, `IColumnsRowset`, `ITransactionLocal`, `IDBSchemaRowset`, `IRowsetChange`, etc.) need to be added to a compile-time typelib with raw `LONG`/pointer params.
+- Compile-time typelib: `typelib/OledbSqliteHelper.odl` → `.tlb` via `typelib/make.cmd` (MKTYPLIB `/align 2`, LIBID `{DC7E7665-1EC7-4AB1-B0E4-D7D5FB0886FF}`). 61 interfaces (all OLE DB provider/consumer ones in the plan plus `IUnknownUnrestricted`, ADO construction, error, connection-point, `IDataConvert`), every method returns `long` with `[in]` by-value/`LONG_PTR` params; SDK structs, enums, HRESULTs and `STR_IID_*`/`STR_DBPROPSET_*`/`STR_CLSID_*` GUID strings. Supersedes `doc/oledbinterfaces.idl` (2018 reference only).
+- Verified with a VB6 probe: VB6 honors the typelib's 2-byte packing incl. array stride (`DBPROPINFO` 30 B, `DBPARAMBINDINFO` 18 B, `DBPROP.vValue` @36); `VB6 /make` works with the `.tlb` referenced by path, unregistered; `IDataConvert` (msdadc) and `ADOConnectionConstruction15` QI on `ADODB.Connection` are callable.
 - Use **lightweight COM objects** (`.bas` vtables) for OLE DB objects because VB6 `Implements` cannot return success HRESULTs (`S_FALSE`, `DB_S_ENDOFROWSET`, `DB_S_BOOKMARKSKIPPED`, `DB_S_ERRORSOCCURRED`) or populate out-params when returning `DB_E_ERRORSOCCURRED`.
 - Reuse Windows built-in `IDataConvert` (`msdadc.dll`) for type conversions and `CLSID_EXTENDEDERRORINFO` (`msdaer.dll`) for `cn.Errors`.
 - Key pitfalls to guard against: HROW refcounting vs LRU eviction, `CoTaskMemAlloc` memory ownership, `IRowsetNotify` reentrancy.

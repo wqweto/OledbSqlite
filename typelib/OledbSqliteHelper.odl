@@ -1,0 +1,2608 @@
+//=========================================================================
+// OledbSqliteHelper.odl - compile-time typelib for the OLE DB provider
+//
+// OLE DB provider and consumer interfaces, enums, structs and GUID strings
+// for lightweight (.bas vtable) COM objects. Every method returns long
+// (the raw HRESULT) and takes [in] by-value params with pointers passed as
+// LONG_PTR, so success codes (S_FALSE, DB_S_*) and out-params on failure
+// stay visible to VB. Structs mirror the x86 SDK layout (oledb.h packs to
+// 2 bytes): DBPROPINFO is 30 bytes and DBPARAMBINDINFO 18. VARIANTs inside
+// structs are RAWVARIANT so VB never frees memory it does not own.
+// Win32 (x86) only. Not distributed and not registered at runtime.
+//
+// Generated from Windows SDK 10.0.26100.0 headers (oledb.h, oledberr.h,
+// Transact.h, msdadc.h, msdaguid.h, ocidl.h, oaidl.h, objidl.h, msado15.idl)
+// Build with make.cmd (MKTYPLIB from Visual C++ 6.0).
+//=========================================================================
+
+[
+    uuid(DC7E7665-1EC7-4AB1-B0E4-D7D5FB0886FF),
+    version(1.0),
+    helpstring("OledbSqlite Helper Typelib")
+]
+library OledbSqliteHelper
+{
+    importlib("stdole2.tlb");
+
+    //--- Forward declarations
+
+    interface IUnknownUnrestricted;
+    interface IADOConnectionConstruction15;
+    interface IADORecordsetConstruction;
+    interface IADOCommandConstruction;
+    interface ISupportErrorInfo;
+    interface IErrorInfo;
+    interface ICreateErrorInfo;
+    interface IErrorRecords;
+    interface IErrorLookup;
+    interface ISQLErrorInfo;
+    interface IPersist;
+    interface ISequentialStream;
+    interface IConnectionPointContainer;
+    interface IConnectionPoint;
+    interface IEnumConnectionPoints;
+    interface IEnumConnections;
+    interface IDataConvert;
+    interface IDCInfo;
+    interface IDBInitialize;
+    interface IDBProperties;
+    interface IDBInfo;
+    interface IDBCreateSession;
+    interface IGetDataSource;
+    interface IOpenRowset;
+    interface ISessionProperties;
+    interface IDBCreateCommand;
+    interface IDBSchemaRowset;
+    interface ITransaction;
+    interface ITransactionOptions;
+    interface ITransactionLocal;
+    interface ICommand;
+    interface ICommandText;
+    interface ICommandProperties;
+    interface ICommandWithParameters;
+    interface ICommandPrepare;
+    interface IMultipleResults;
+    interface IAccessor;
+    interface IColumnsInfo;
+    interface IColumnsRowset;
+    interface IConvertType;
+    interface IRowset;
+    interface IRowsetInfo;
+    interface IRowsetLocate;
+    interface IRowsetScroll;
+    interface IRowsetIdentity;
+    interface IRowsetBookmark;
+    interface IChapteredRowset;
+    interface IRowsetNotify;
+    interface IRowsetChange;
+    interface IRowsetUpdate;
+    interface IRowsetResynch;
+    interface IRowsetRefresh;
+    interface IRowsetFind;
+    interface IRowsetIndex;
+    interface IRowPosition;
+    interface IRowPositionChange;
+    interface IRowsetView;
+    interface IViewChapter;
+    interface IViewFilter;
+    interface IViewRowset;
+    interface IViewSort;
+
+    //--- Pointer-sized and handle types (x86)
+
+    typedef long LONG_PTR;
+    typedef long HROW;
+    typedef long HACCESSOR;
+    typedef long HCHAPTER;
+    typedef long HWATCHREGION;
+    typedef long DBLENGTH;
+    typedef long DBROWOFFSET;
+    typedef long DBROWCOUNT;
+    typedef long DBCOUNTITEM;
+    typedef long DBORDINAL;
+    typedef long DBBKMARK;
+    typedef long DBBYTEOFFSET;
+    typedef long DB_UPARAMS;
+    typedef long DB_LPARAMS;
+    typedef long DBRESULTFLAG;
+    typedef unsigned char BYTE;
+    //--- Structs
+
+    typedef struct VBGUID {
+        long            Data1;
+        short           Data2;
+        short           Data3;
+        BYTE            Data4[8];
+    } VBGUID;
+
+    typedef struct RAWVARIANT {
+        short           vt;
+        short           wReserved1;
+        short           wReserved2;
+        short           wReserved3;
+        long            Data1;
+        long            Data2;
+    } RAWVARIANT;
+
+    typedef struct DBID {
+        VBGUID          uGuid;
+        long            eKind;
+        LONG_PTR        uName;
+    } DBID;
+
+    typedef struct DBBINDEXT {
+        LONG_PTR        pExtension;
+        DBCOUNTITEM     ulExtension;
+    } DBBINDEXT;
+
+    typedef struct DBOBJECT {
+        long            dwFlags;
+        VBGUID          iid;
+    } DBOBJECT;
+
+    typedef struct DBBINDING {
+        DBORDINAL       iOrdinal;
+        DBBYTEOFFSET    obValue;
+        DBBYTEOFFSET    obLength;
+        DBBYTEOFFSET    obStatus;
+        LONG_PTR        pTypeInfo;
+        LONG_PTR        pObject;
+        LONG_PTR        pBindExt;
+        long            dwPart;
+        long            dwMemOwner;
+        long            eParamIO;
+        DBLENGTH        cbMaxLen;
+        long            dwFlags;
+        short           wType;
+        BYTE            bPrecision;
+        BYTE            bScale;
+    } DBBINDING;
+
+    typedef struct DBFAILUREINFO {
+        HROW            hRow;
+        DBORDINAL       iColumn;
+        long            failure;
+    } DBFAILUREINFO;
+
+    typedef struct DBCOLUMNINFO {
+        LONG_PTR        pwszName;
+        LONG_PTR        pTypeInfo;
+        DBORDINAL       iOrdinal;
+        long            dwFlags;
+        DBLENGTH        ulColumnSize;
+        short           wType;
+        BYTE            bPrecision;
+        BYTE            bScale;
+        DBID            columnid;
+    } DBCOLUMNINFO;
+
+    typedef struct DBPARAMS {
+        LONG_PTR        pData;
+        DB_UPARAMS      cParamSets;
+        HACCESSOR       hAccessor;
+    } DBPARAMS;
+
+    typedef struct DBPARAMINFO {
+        long            dwFlags;
+        DBORDINAL       iOrdinal;
+        LONG_PTR        pwszName;
+        LONG_PTR        pTypeInfo;
+        DBLENGTH        ulParamSize;
+        short           wType;
+        BYTE            bPrecision;
+        BYTE            bScale;
+    } DBPARAMINFO;
+
+    typedef struct DBPARAMBINDINFO {
+        LONG_PTR        pwszDataSourceType;
+        LONG_PTR        pwszName;
+        DBLENGTH        ulParamSize;
+        long            dwFlags;
+        BYTE            bPrecision;
+        BYTE            bScale;
+    } DBPARAMBINDINFO;
+
+    typedef struct DBPROPIDSET {
+        LONG_PTR        rgPropertyIDs;
+        long            cPropertyIDs;
+        VBGUID          guidPropertySet;
+    } DBPROPIDSET;
+
+    typedef struct DBPROPINFO {
+        LONG_PTR        pwszDescription;
+        long            dwPropertyID;
+        long            dwFlags;
+        short           vtType;
+        RAWVARIANT      vValues;
+    } DBPROPINFO;
+
+    typedef struct DBPROPINFOSET {
+        LONG_PTR        rgPropertyInfos;
+        long            cPropertyInfos;
+        VBGUID          guidPropertySet;
+    } DBPROPINFOSET;
+
+    typedef struct DBPROP {
+        long            dwPropertyID;
+        long            dwOptions;
+        long            dwStatus;
+        DBID            colid;
+        RAWVARIANT      vValue;
+    } DBPROP;
+
+    typedef struct DBPROPSET {
+        LONG_PTR        rgProperties;
+        long            cProperties;
+        VBGUID          guidPropertySet;
+    } DBPROPSET;
+
+    typedef struct DBINDEXCOLUMNDESC {
+        LONG_PTR        pColumnID;
+        long            eIndexColOrder;
+    } DBINDEXCOLUMNDESC;
+
+    typedef struct DBLITERALINFO {
+        LONG_PTR        pwszLiteralValue;
+        LONG_PTR        pwszInvalidChars;
+        LONG_PTR        pwszInvalidStartingChars;
+        long            lt;
+        long            fSupported;
+        long            cchMaxLen;
+    } DBLITERALINFO;
+
+    typedef struct ERRORINFO {
+        long            hrError;
+        long            dwMinor;
+        VBGUID          clsid;
+        VBGUID          iid;
+        long            dispid;
+    } ERRORINFO;
+
+    typedef struct DB_NUMERIC {
+        BYTE            precision;
+        BYTE            scale;
+        BYTE            sign;
+        BYTE            val[16];
+    } DB_NUMERIC;
+
+    typedef struct DBDATE {
+        short           year;
+        short           month;
+        short           day;
+    } DBDATE;
+
+    typedef struct DBTIME {
+        short           hour;
+        short           minute;
+        short           second;
+    } DBTIME;
+
+    typedef struct DBTIMESTAMP {
+        short           year;
+        short           month;
+        short           day;
+        short           hour;
+        short           minute;
+        short           second;
+        long            fraction;
+    } DBTIMESTAMP;
+
+    typedef struct BOID {
+        BYTE            rgb[16];
+    } BOID;
+
+    typedef struct XACTTRANSINFO {
+        BOID            uow;
+        long            isoLevel;
+        long            isoFlags;
+        long            grfTCSupported;
+        long            grfRMSupported;
+        long            grfTCSupportedRetaining;
+        long            grfRMSupportedRetaining;
+    } XACTTRANSINFO;
+
+    typedef struct XACTOPT {
+        long            ulTimeout;
+        unsigned char   szDescription[40];
+    } XACTOPT;
+
+    typedef struct CONNECTDATA {
+        LONG_PTR        pUnk;
+        long            dwCookie;
+    } CONNECTDATA;
+    //--- Enums
+
+    typedef enum {
+        DBKIND_GUID_NAME    = 0,
+        DBKIND_GUID_PROPID  = 1,
+        DBKIND_NAME         = 2,
+        DBKIND_PGUID_NAME   = 3,
+        DBKIND_PGUID_PROPID = 4,
+        DBKIND_PROPID       = 5,
+        DBKIND_GUID         = 6
+    } DBKINDENUM;
+
+    typedef enum {
+        DBTYPE_EMPTY       = 0,
+        DBTYPE_NULL        = 1,
+        DBTYPE_I2          = 2,
+        DBTYPE_I4          = 3,
+        DBTYPE_R4          = 4,
+        DBTYPE_R8          = 5,
+        DBTYPE_CY          = 6,
+        DBTYPE_DATE        = 7,
+        DBTYPE_BSTR        = 8,
+        DBTYPE_IDISPATCH   = 9,
+        DBTYPE_ERROR       = 10,
+        DBTYPE_BOOL        = 11,
+        DBTYPE_VARIANT     = 12,
+        DBTYPE_IUNKNOWN    = 13,
+        DBTYPE_DECIMAL     = 14,
+        DBTYPE_UI1         = 0x11,
+        DBTYPE_ARRAY       = 0x2000,
+        DBTYPE_BYREF       = 0x4000,
+        DBTYPE_I1          = 0x10,
+        DBTYPE_UI2         = 0x12,
+        DBTYPE_UI4         = 0x13,
+        DBTYPE_I8          = 0x14,
+        DBTYPE_UI8         = 0x15,
+        DBTYPE_GUID        = 0x48,
+        DBTYPE_VECTOR      = 0x1000,
+        DBTYPE_RESERVED    = 0x8000,
+        DBTYPE_BYTES       = 0x80,
+        DBTYPE_STR         = 0x81,
+        DBTYPE_WSTR        = 0x82,
+        DBTYPE_NUMERIC     = 0x83,
+        DBTYPE_UDT         = 0x84,
+        DBTYPE_DBDATE      = 0x85,
+        DBTYPE_DBTIME      = 0x86,
+        DBTYPE_DBTIMESTAMP = 0x87,
+        DBTYPE_HCHAPTER    = 0x88,
+        DBTYPE_FILETIME    = 0x40,
+        DBTYPE_PROPVARIANT = 0x8A,
+        DBTYPE_VARNUMERIC  = 0x8B
+    } DBTYPEENUM;
+
+    typedef enum {
+        DBPART_INVALID = 0,
+        DBPART_VALUE   = 1,
+        DBPART_LENGTH  = 2,
+        DBPART_STATUS  = 4
+    } DBPARTENUM;
+
+    typedef enum {
+        DBPARAMIO_NOTPARAM = 0,
+        DBPARAMIO_INPUT    = 1,
+        DBPARAMIO_OUTPUT   = 2
+    } DBPARAMIOENUM;
+
+    typedef enum {
+        DBBINDFLAG_HTML = 1
+    } DBBINDFLAGENUM;
+
+    typedef enum {
+        DBMEMOWNER_CLIENTOWNED   = 0,
+        DBMEMOWNER_PROVIDEROWNED = 1
+    } DBMEMOWNERENUM;
+
+    typedef enum {
+        DBSTATUS_S_OK                 = 0,
+        DBSTATUS_E_BADACCESSOR        = 1,
+        DBSTATUS_E_CANTCONVERTVALUE   = 2,
+        DBSTATUS_S_ISNULL             = 3,
+        DBSTATUS_S_TRUNCATED          = 4,
+        DBSTATUS_E_SIGNMISMATCH       = 5,
+        DBSTATUS_E_DATAOVERFLOW       = 6,
+        DBSTATUS_E_CANTCREATE         = 7,
+        DBSTATUS_E_UNAVAILABLE        = 8,
+        DBSTATUS_E_PERMISSIONDENIED   = 9,
+        DBSTATUS_E_INTEGRITYVIOLATION = 10,
+        DBSTATUS_E_SCHEMAVIOLATION    = 11,
+        DBSTATUS_E_BADSTATUS          = 12,
+        DBSTATUS_S_DEFAULT            = 13,
+        MDSTATUS_S_CELLEMPTY          = 14,
+        DBSTATUS_S_IGNORE             = 15,
+        DBSTATUS_E_DOESNOTEXIST       = 0x10,
+        DBSTATUS_E_INVALIDURL         = 0x11,
+        DBSTATUS_E_RESOURCELOCKED     = 0x12,
+        DBSTATUS_E_RESOURCEEXISTS     = 0x13,
+        DBSTATUS_E_CANNOTCOMPLETE     = 0x14,
+        DBSTATUS_E_VOLUMENOTFOUND     = 0x15,
+        DBSTATUS_E_OUTOFSPACE         = 0x16,
+        DBSTATUS_S_CANNOTDELETESOURCE = 0x17,
+        DBSTATUS_E_READONLY           = 0x18,
+        DBSTATUS_E_RESOURCEOUTOFSCOPE = 0x19,
+        DBSTATUS_S_ALREADYEXISTS      = 0x1A,
+        DBSTATUS_E_CANCELED           = 0x1B,
+        DBSTATUS_E_NOTCOLLECTION      = 0x1C,
+        DBSTATUS_S_ROWSETCOLUMN       = 0x1D
+    } DBSTATUSENUM;
+
+    typedef enum {
+        DBROWSTATUS_S_OK                     = 0,
+        DBROWSTATUS_S_MULTIPLECHANGES        = 2,
+        DBROWSTATUS_S_PENDINGCHANGES         = 3,
+        DBROWSTATUS_E_CANCELED               = 4,
+        DBROWSTATUS_E_CANTRELEASE            = 6,
+        DBROWSTATUS_E_CONCURRENCYVIOLATION   = 7,
+        DBROWSTATUS_E_DELETED                = 8,
+        DBROWSTATUS_E_PENDINGINSERT          = 9,
+        DBROWSTATUS_E_NEWLYINSERTED          = 10,
+        DBROWSTATUS_E_INTEGRITYVIOLATION     = 11,
+        DBROWSTATUS_E_INVALID                = 12,
+        DBROWSTATUS_E_MAXPENDCHANGESEXCEEDED = 13,
+        DBROWSTATUS_E_OBJECTOPEN             = 14,
+        DBROWSTATUS_E_OUTOFMEMORY            = 15,
+        DBROWSTATUS_E_PERMISSIONDENIED       = 0x10,
+        DBROWSTATUS_E_LIMITREACHED           = 0x11,
+        DBROWSTATUS_E_SCHEMAVIOLATION        = 0x12,
+        DBROWSTATUS_E_FAIL                   = 0x13,
+        DBROWSTATUS_S_NOCHANGE               = 0x14
+    } DBROWSTATUSENUM;
+
+    typedef enum {
+        DBCOLUMNFLAGS_ISBOOKMARK        = 1,
+        DBCOLUMNFLAGS_MAYDEFER          = 2,
+        DBCOLUMNFLAGS_WRITE             = 4,
+        DBCOLUMNFLAGS_WRITEUNKNOWN      = 8,
+        DBCOLUMNFLAGS_ISFIXEDLENGTH     = 0x10,
+        DBCOLUMNFLAGS_ISNULLABLE        = 0x20,
+        DBCOLUMNFLAGS_MAYBENULL         = 0x40,
+        DBCOLUMNFLAGS_ISLONG            = 0x80,
+        DBCOLUMNFLAGS_ISROWID           = 0x100,
+        DBCOLUMNFLAGS_ISROWVER          = 0x200,
+        DBCOLUMNFLAGS_CACHEDEFERRED     = 0x1000,
+        DBCOLUMNFLAGS_SCALEISNEGATIVE   = 0x4000,
+        DBCOLUMNFLAGS_RESERVED          = 0x8000,
+        DBCOLUMNFLAGS_KEYCOLUMN         = 0x8000,
+        DBCOLUMNFLAGS_ISCHAPTER         = 0x2000,
+        DBCOLUMNFLAGS_ISROWURL          = 0x10000,
+        DBCOLUMNFLAGS_ISDEFAULTSTREAM   = 0x20000,
+        DBCOLUMNFLAGS_ISCOLLECTION      = 0x40000,
+        DBCOLUMNFLAGS_ISSTREAM          = 0x80000,
+        DBCOLUMNFLAGS_ISROWSET          = 0x100000,
+        DBCOLUMNFLAGS_ISROW             = 0x200000,
+        DBCOLUMNFLAGS_ROWSPECIFICCOLUMN = 0x400000
+    } DBCOLUMNFLAGSENUM;
+
+    typedef enum {
+        DBBMK_INVALID = 0,
+        DBBMK_FIRST   = 1,
+        DBBMK_LAST    = 2
+    } DBBOOKMARK;
+
+    typedef enum {
+        DBPROP_ABORTPRESERVE                   = 2,
+        DBPROP_ACTIVESESSIONS                  = 3,
+        DBPROP_APPENDONLY                      = 0xBB,
+        DBPROP_ASYNCTXNABORT                   = 0xA8,
+        DBPROP_ASYNCTXNCOMMIT                  = 4,
+        DBPROP_AUTH_CACHE_AUTHINFO             = 5,
+        DBPROP_AUTH_ENCRYPT_PASSWORD           = 6,
+        DBPROP_AUTH_INTEGRATED                 = 7,
+        DBPROP_AUTH_MASK_PASSWORD              = 8,
+        DBPROP_AUTH_PASSWORD                   = 9,
+        DBPROP_AUTH_PERSIST_ENCRYPTED          = 10,
+        DBPROP_AUTH_PERSIST_SENSITIVE_AUTHINFO = 11,
+        DBPROP_AUTH_USERID                     = 12,
+        DBPROP_BLOCKINGSTORAGEOBJECTS          = 13,
+        DBPROP_BOOKMARKS                       = 14,
+        DBPROP_BOOKMARKSKIPPED                 = 15,
+        DBPROP_BOOKMARKTYPE                    = 0x10,
+        DBPROP_BYREFACCESSORS                  = 0x78,
+        DBPROP_CACHEDEFERRED                   = 0x11,
+        DBPROP_CANFETCHBACKWARDS               = 0x12,
+        DBPROP_CANHOLDROWS                     = 0x13,
+        DBPROP_CANSCROLLBACKWARDS              = 0x15,
+        DBPROP_CATALOGLOCATION                 = 0x16,
+        DBPROP_CATALOGTERM                     = 0x17,
+        DBPROP_CATALOGUSAGE                    = 0x18,
+        DBPROP_CHANGEINSERTEDROWS              = 0xBC,
+        DBPROP_COL_AUTOINCREMENT               = 0x1A,
+        DBPROP_COL_DEFAULT                     = 0x1B,
+        DBPROP_COL_DESCRIPTION                 = 0x1C,
+        DBPROP_COL_FIXEDLENGTH                 = 0xA7,
+        DBPROP_COL_NULLABLE                    = 0x1D,
+        DBPROP_COL_PRIMARYKEY                  = 0x1E,
+        DBPROP_COL_UNIQUE                      = 0x1F,
+        DBPROP_COLUMNDEFINITION                = 0x20,
+        DBPROP_COLUMNRESTRICT                  = 0x21,
+        DBPROP_COMMANDTIMEOUT                  = 0x22,
+        DBPROP_COMMITPRESERVE                  = 0x23,
+        DBPROP_CONCATNULLBEHAVIOR              = 0x24,
+        DBPROP_CURRENTCATALOG                  = 0x25,
+        DBPROP_DATASOURCENAME                  = 0x26,
+        DBPROP_DATASOURCEREADONLY              = 0x27,
+        DBPROP_DBMSNAME                        = 0x28,
+        DBPROP_DBMSVER                         = 0x29,
+        DBPROP_DEFERRED                        = 0x2A,
+        DBPROP_DELAYSTORAGEOBJECTS             = 0x2B,
+        DBPROP_DSOTHREADMODEL                  = 0xA9,
+        DBPROP_GROUPBY                         = 0x2C,
+        DBPROP_HETEROGENEOUSTABLES             = 0x2D,
+        DBPROP_IAccessor                       = 0x79,
+        DBPROP_IColumnsInfo                    = 0x7A,
+        DBPROP_IColumnsRowset                  = 0x7B,
+        DBPROP_IConnectionPointContainer       = 0x7C,
+        DBPROP_IConvertType                    = 0xC2,
+        DBPROP_IRowset                         = 0x7E,
+        DBPROP_IRowsetChange                   = 0x7F,
+        DBPROP_IRowsetIdentity                 = 0x80,
+        DBPROP_IRowsetIndex                    = 0x9F,
+        DBPROP_IRowsetInfo                     = 0x81,
+        DBPROP_IRowsetLocate                   = 0x82,
+        DBPROP_IRowsetResynch                  = 0x84,
+        DBPROP_IRowsetScroll                   = 0x85,
+        DBPROP_IRowsetUpdate                   = 0x86,
+        DBPROP_ISupportErrorInfo               = 0x87,
+        DBPROP_ILockBytes                      = 0x88,
+        DBPROP_ISequentialStream               = 0x89,
+        DBPROP_IStorage                        = 0x8A,
+        DBPROP_IStream                         = 0x8B,
+        DBPROP_IDENTIFIERCASE                  = 0x2E,
+        DBPROP_IMMOBILEROWS                    = 0x2F,
+        DBPROP_INDEX_AUTOUPDATE                = 0x30,
+        DBPROP_INDEX_CLUSTERED                 = 0x31,
+        DBPROP_INDEX_FILLFACTOR                = 0x32,
+        DBPROP_INDEX_INITIALSIZE               = 0x33,
+        DBPROP_INDEX_NULLCOLLATION             = 0x34,
+        DBPROP_INDEX_NULLS                     = 0x35,
+        DBPROP_INDEX_PRIMARYKEY                = 0x36,
+        DBPROP_INDEX_SORTBOOKMARKS             = 0x37,
+        DBPROP_INDEX_TEMPINDEX                 = 0xA3,
+        DBPROP_INDEX_TYPE                      = 0x38,
+        DBPROP_INDEX_UNIQUE                    = 0x39,
+        DBPROP_INIT_DATASOURCE                 = 0x3B,
+        DBPROP_INIT_HWND                       = 0x3C,
+        DBPROP_INIT_IMPERSONATION_LEVEL        = 0x3D,
+        DBPROP_INIT_LCID                       = 0xBA,
+        DBPROP_INIT_LOCATION                   = 0x3E,
+        DBPROP_INIT_MODE                       = 0x3F,
+        DBPROP_INIT_PROMPT                     = 0x40,
+        DBPROP_INIT_PROTECTION_LEVEL           = 0x41,
+        DBPROP_INIT_PROVIDERSTRING             = 0xA0,
+        DBPROP_INIT_TIMEOUT                    = 0x42,
+        DBPROP_LITERALBOOKMARKS                = 0x43,
+        DBPROP_LITERALIDENTITY                 = 0x44,
+        DBPROP_MAXINDEXSIZE                    = 0x46,
+        DBPROP_MAXOPENROWS                     = 0x47,
+        DBPROP_MAXPENDINGROWS                  = 0x48,
+        DBPROP_MAXROWS                         = 0x49,
+        DBPROP_MAXROWSIZE                      = 0x4A,
+        DBPROP_MAXROWSIZEINCLUDESBLOB          = 0x4B,
+        DBPROP_MAXTABLESINSELECT               = 0x4C,
+        DBPROP_MAYWRITECOLUMN                  = 0x4D,
+        DBPROP_MEMORYUSAGE                     = 0x4E,
+        DBPROP_MULTIPLEPARAMSETS               = 0xBF,
+        DBPROP_MULTIPLERESULTS                 = 0xC4,
+        DBPROP_MULTIPLESTORAGEOBJECTS          = 0x50,
+        DBPROP_MULTITABLEUPDATE                = 0x51,
+        DBPROP_NOTIFICATIONGRANULARITY         = 0xC6,
+        DBPROP_NOTIFICATIONPHASES              = 0x52,
+        DBPROP_NOTIFYCOLUMNSET                 = 0xAB,
+        DBPROP_NOTIFYROWDELETE                 = 0xAD,
+        DBPROP_NOTIFYROWFIRSTCHANGE            = 0xAE,
+        DBPROP_NOTIFYROWINSERT                 = 0xAF,
+        DBPROP_NOTIFYROWRESYNCH                = 0xB1,
+        DBPROP_NOTIFYROWSETCHANGED             = 0xD3,
+        DBPROP_NOTIFYROWSETRELEASE             = 0xB2,
+        DBPROP_NOTIFYROWSETFETCHPOSITIONCHANGE = 0xB3,
+        DBPROP_NOTIFYROWUNDOCHANGE             = 0xB4,
+        DBPROP_NOTIFYROWUNDODELETE             = 0xB5,
+        DBPROP_NOTIFYROWUNDOINSERT             = 0xB6,
+        DBPROP_NOTIFYROWUPDATE                 = 0xB7,
+        DBPROP_NULLCOLLATION                   = 0x53,
+        DBPROP_OLEOBJECTS                      = 0x54,
+        DBPROP_ORDERBYCOLUMNSINSELECT          = 0x55,
+        DBPROP_ORDEREDBOOKMARKS                = 0x56,
+        DBPROP_OTHERINSERT                     = 0x57,
+        DBPROP_OTHERUPDATEDELETE               = 0x58,
+        DBPROP_OUTPUTPARAMETERAVAILABILITY     = 0xB8,
+        DBPROP_OWNINSERT                       = 0x59,
+        DBPROP_OWNUPDATEDELETE                 = 0x5A,
+        DBPROP_PERSISTENTIDTYPE                = 0xB9,
+        DBPROP_PREPAREABORTBEHAVIOR            = 0x5B,
+        DBPROP_PREPARECOMMITBEHAVIOR           = 0x5C,
+        DBPROP_PROCEDURETERM                   = 0x5D,
+        DBPROP_PROVIDERNAME                    = 0x60,
+        DBPROP_PROVIDEROLEDBVER                = 0x61,
+        DBPROP_PROVIDERVER                     = 0x62,
+        DBPROP_QUICKRESTART                    = 0x63,
+        DBPROP_QUOTEDIDENTIFIERCASE            = 0x64,
+        DBPROP_REENTRANTEVENTS                 = 0x65,
+        DBPROP_REMOVEDELETED                   = 0x66,
+        DBPROP_REPORTMULTIPLECHANGES           = 0x67,
+        DBPROP_RETURNPENDINGINSERTS            = 0xBD,
+        DBPROP_ROWRESTRICT                     = 0x68,
+        DBPROP_ROWSETCONVERSIONSONCOMMAND      = 0xC0,
+        DBPROP_ROWTHREADMODEL                  = 0x69,
+        DBPROP_SCHEMATERM                      = 0x6A,
+        DBPROP_SCHEMAUSAGE                     = 0x6B,
+        DBPROP_SERVERCURSOR                    = 0x6C,
+        DBPROP_SESS_AUTOCOMMITISOLEVELS        = 0xBE,
+        DBPROP_SQLSUPPORT                      = 0x6D,
+        DBPROP_STRONGIDENTITY                  = 0x77,
+        DBPROP_STRUCTUREDSTORAGE               = 0x6F,
+        DBPROP_SUBQUERIES                      = 0x70,
+        DBPROP_SUPPORTEDTXNDDL                 = 0xA1,
+        DBPROP_SUPPORTEDTXNISOLEVELS           = 0x71,
+        DBPROP_SUPPORTEDTXNISORETAIN           = 0x72,
+        DBPROP_TABLETERM                       = 0x73,
+        DBPROP_TBL_TEMPTABLE                   = 0x8C,
+        DBPROP_TRANSACTEDOBJECT                = 0x74,
+        DBPROP_UPDATABILITY                    = 0x75,
+        DBPROP_USERNAME                        = 0x76,
+        DBPROP_FILTERCOMPAREOPS                = 0xD1,
+        DBPROP_FINDCOMPAREOPS                  = 0xD2,
+        DBPROP_IChapteredRowset                = 0xCA,
+        DBPROP_IDBAsynchStatus                 = 0xCB,
+        DBPROP_IRowsetFind                     = 0xCC,
+        DBPROP_IRowsetView                     = 0xD4,
+        DBPROP_IViewChapter                    = 0xD5,
+        DBPROP_IViewFilter                     = 0xD6,
+        DBPROP_IViewRowset                     = 0xD7,
+        DBPROP_IViewSort                       = 0xD8,
+        DBPROP_INIT_ASYNCH                     = 0xC8,
+        DBPROP_MAXOPENCHAPTERS                 = 0xC7,
+        DBPROP_MAXORSINFILTER                  = 0xCD,
+        DBPROP_MAXSORTCOLUMNS                  = 0xCE,
+        DBPROP_ROWSET_ASYNCH                   = 0xC9,
+        DBPROP_SORTONINDEX                     = 0xCF,
+        DBPROP_IMultipleResults                = 0xD9,
+        DBPROP_DATASOURCE_TYPE                 = 0xFB,
+        DBPROP_ACCESSORDER                     = 0xE7,
+        DBPROP_BOOKMARKINFO                    = 0xE8,
+        DBPROP_INIT_CATALOG                    = 0xE9,
+        DBPROP_ROW_BULKOPS                     = 0xEA,
+        DBPROP_PROVIDERFRIENDLYNAME            = 0xEB,
+        DBPROP_LOCKMODE                        = 0xEC,
+        DBPROP_MULTIPLECONNECTIONS             = 0xED,
+        DBPROP_UNIQUEROWS                      = 0xEE,
+        DBPROP_SERVERDATAONINSERT              = 0xEF,
+        DBPROP_STORAGEFLAGS                    = 0xF0,
+        DBPROP_CONNECTIONSTATUS                = 0xF4,
+        DBPROP_ALTERCOLUMN                     = 0xF5,
+        DBPROP_COLUMNLCID                      = 0xF6,
+        DBPROP_RESETDATASOURCE                 = 0xF7,
+        DBPROP_INIT_OLEDBSERVICES              = 0xF8,
+        DBPROP_IRowsetRefresh                  = 0xF9,
+        DBPROP_SERVERNAME                      = 0xFA,
+        DBPROP_IParentRowset                   = 0x101,
+        DBPROP_HIDDENCOLUMNS                   = 0x102,
+        DBPROP_PROVIDERMEMORY                  = 0x103,
+        DBPROP_CLIENTCURSOR                    = 0x104,
+        DBPROP_TRUSTEE_USERNAME                = 0xF1,
+        DBPROP_TRUSTEE_AUTHENTICATION          = 0xF2,
+        DBPROP_TRUSTEE_NEWAUTHENTICATION       = 0xF3,
+        DBPROP_IRow                            = 0x107,
+        DBPROP_IRowChange                      = 0x108,
+        DBPROP_IRowSchemaChange                = 0x109,
+        DBPROP_IGetRow                         = 0x10A,
+        DBPROP_IScopedOperations               = 0x10B,
+        DBPROP_IBindResource                   = 0x10C,
+        DBPROP_ICreateRow                      = 0x10D,
+        DBPROP_INIT_BINDFLAGS                  = 0x10E,
+        DBPROP_INIT_LOCKOWNER                  = 0x10F,
+        DBPROP_GENERATEURL                     = 0x111,
+        DBPROP_IDBBinderProperties             = 0x112,
+        DBPROP_IColumnsInfo2                   = 0x113,
+        DBPROP_IRegisterProvider               = 0x114,
+        DBPROP_IGetSession                     = 0x115,
+        DBPROP_IGetSourceRow                   = 0x116,
+        DBPROP_IRowsetCurrentIndex             = 0x117,
+        DBPROP_OPENROWSETSUPPORT               = 0x118,
+        DBPROP_COL_ISLONG                      = 0x119,
+        DBPROP_COL_SEED                        = 0x11A,
+        DBPROP_COL_INCREMENT                   = 0x11B,
+        DBPROP_INIT_GENERALTIMEOUT             = 0x11C,
+        DBPROP_COMSERVICES                     = 0x11D,
+        DBPROP_OUTPUTSTREAM                    = 0x11E,
+        DBPROP_OUTPUTENCODING                  = 0x11F,
+        DBPROP_TABLESTATISTICS                 = 0x120,
+        DBPROP_SKIPROWCOUNTRESULTS             = 0x123,
+        DBPROP_IRowsetBookmark                 = 0x124,
+        DBPROP_IRowsetExactScroll              = 0x9A,
+        DBPROP_MARSHALLABLE                    = 0xC5,
+        DBPROP_FILTEROPS                       = 0xD0
+    } DBPROPENUM;
+
+    typedef enum {
+        DBPARAMFLAGS_ISINPUT         = 1,
+        DBPARAMFLAGS_ISOUTPUT        = 2,
+        DBPARAMFLAGS_ISSIGNED        = 0x10,
+        DBPARAMFLAGS_ISNULLABLE      = 0x40,
+        DBPARAMFLAGS_ISLONG          = 0x80,
+        DBPARAMFLAGS_SCALEISNEGATIVE = 0x100
+    } DBPARAMFLAGSENUM;
+
+    typedef enum {
+        DBPROPFLAGS_NOTSUPPORTED     = 0,
+        DBPROPFLAGS_COLUMN           = 1,
+        DBPROPFLAGS_DATASOURCE       = 2,
+        DBPROPFLAGS_DATASOURCECREATE = 4,
+        DBPROPFLAGS_DATASOURCEINFO   = 8,
+        DBPROPFLAGS_DBINIT           = 0x10,
+        DBPROPFLAGS_INDEX            = 0x20,
+        DBPROPFLAGS_ROWSET           = 0x40,
+        DBPROPFLAGS_TABLE            = 0x80,
+        DBPROPFLAGS_COLUMNOK         = 0x100,
+        DBPROPFLAGS_READ             = 0x200,
+        DBPROPFLAGS_WRITE            = 0x400,
+        DBPROPFLAGS_REQUIRED         = 0x800,
+        DBPROPFLAGS_SESSION          = 0x1000,
+        DBPROPFLAGS_TRUSTEE          = 0x2000,
+        DBPROPFLAGS_VIEW             = 0x4000,
+        DBPROPFLAGS_STREAM           = 0x8000
+    } DBPROPFLAGSENUM;
+
+    typedef enum {
+        DBPROPOPTIONS_REQUIRED   = 0,
+        DBPROPOPTIONS_SETIFCHEAP = 1,
+        DBPROPOPTIONS_OPTIONAL   = 1
+    } DBPROPOPTIONSENUM;
+
+    typedef enum {
+        DBPROPSTATUS_OK             = 0,
+        DBPROPSTATUS_NOTSUPPORTED   = 1,
+        DBPROPSTATUS_BADVALUE       = 2,
+        DBPROPSTATUS_BADOPTION      = 3,
+        DBPROPSTATUS_BADCOLUMN      = 4,
+        DBPROPSTATUS_NOTALLSETTABLE = 5,
+        DBPROPSTATUS_NOTSETTABLE    = 6,
+        DBPROPSTATUS_NOTSET         = 7,
+        DBPROPSTATUS_CONFLICTING    = 8,
+        DBPROPSTATUS_NOTAVAILABLE   = 9
+    } DBPROPSTATUSENUM;
+
+    typedef enum {
+        DBINDEX_COL_ORDER_ASC  = 0,
+        DBINDEX_COL_ORDER_DESC = 1
+    } DBINDEX_COL_ORDERENUM;
+
+    typedef enum {
+        DBEVENTPHASE_OKTODO     = 0,
+        DBEVENTPHASE_ABOUTTODO  = 1,
+        DBEVENTPHASE_SYNCHAFTER = 2,
+        DBEVENTPHASE_FAILEDTODO = 3,
+        DBEVENTPHASE_DIDEVENT   = 4
+    } DBEVENTPHASEENUM;
+
+    typedef enum {
+        DBREASON_ROWSET_FETCHPOSITIONCHANGE = 0,
+        DBREASON_ROWSET_RELEASE             = 1,
+        DBREASON_COLUMN_SET                 = 2,
+        DBREASON_COLUMN_RECALCULATED        = 3,
+        DBREASON_ROW_ACTIVATE               = 4,
+        DBREASON_ROW_RELEASE                = 5,
+        DBREASON_ROW_DELETE                 = 6,
+        DBREASON_ROW_FIRSTCHANGE            = 7,
+        DBREASON_ROW_INSERT                 = 8,
+        DBREASON_ROW_RESYNCH                = 9,
+        DBREASON_ROW_UNDOCHANGE             = 10,
+        DBREASON_ROW_UNDOINSERT             = 11,
+        DBREASON_ROW_UNDODELETE             = 12,
+        DBREASON_ROW_UPDATE                 = 13,
+        DBREASON_ROWSET_CHANGED             = 14,
+        DBREASON_ROWPOSITION_CHANGED        = 15,
+        DBREASON_ROWPOSITION_CHAPTERCHANGED = 0x10,
+        DBREASON_ROWPOSITION_CLEARED        = 0x11,
+        DBREASON_ROW_ASYNCHINSERT           = 0x12
+    } DBREASONENUM;
+
+    typedef enum {
+        DBCOMPAREOPS_LT              = 0,
+        DBCOMPAREOPS_LE              = 1,
+        DBCOMPAREOPS_EQ              = 2,
+        DBCOMPAREOPS_GE              = 3,
+        DBCOMPAREOPS_GT              = 4,
+        DBCOMPAREOPS_BEGINSWITH      = 5,
+        DBCOMPAREOPS_CONTAINS        = 6,
+        DBCOMPAREOPS_NE              = 7,
+        DBCOMPAREOPS_IGNORE          = 8,
+        DBCOMPAREOPS_CASESENSITIVE   = 0x1000,
+        DBCOMPAREOPS_CASEINSENSITIVE = 0x2000,
+        DBCOMPAREOPS_NOTBEGINSWITH   = 9,
+        DBCOMPAREOPS_NOTCONTAINS     = 10
+    } DBCOMPAREOPSENUM;
+
+    typedef enum {
+        DBSORT_ASCENDING  = 0,
+        DBSORT_DESCENDING = 1
+    } DBSORTENUM;
+
+    typedef enum {
+        DBACCESSOR_INVALID       = 0,
+        DBACCESSOR_PASSBYREF     = 1,
+        DBACCESSOR_ROWDATA       = 2,
+        DBACCESSOR_PARAMETERDATA = 4,
+        DBACCESSOR_OPTIMIZED     = 8,
+        DBACCESSOR_INHERITED     = 0x10
+    } DBACCESSORFLAGSENUM;
+
+    typedef enum {
+        DBBINDSTATUS_OK                    = 0,
+        DBBINDSTATUS_BADORDINAL            = 1,
+        DBBINDSTATUS_UNSUPPORTEDCONVERSION = 2,
+        DBBINDSTATUS_BADBINDINFO           = 3,
+        DBBINDSTATUS_BADSTORAGEFLAGS       = 4,
+        DBBINDSTATUS_NOINTERFACE           = 5,
+        DBBINDSTATUS_MULTIPLESTORAGE       = 6
+    } DBBINDSTATUSENUM;
+
+    typedef enum {
+        DBCOMPARE_LT            = 0,
+        DBCOMPARE_EQ            = 1,
+        DBCOMPARE_GT            = 2,
+        DBCOMPARE_NE            = 3,
+        DBCOMPARE_NOTCOMPARABLE = 4
+    } DBCOMPAREENUM;
+
+    typedef enum {
+        DBPOSITION_OK    = 0,
+        DBPOSITION_NOROW = 1,
+        DBPOSITION_BOF   = 2,
+        DBPOSITION_EOF   = 3
+    } DBPOSITIONFLAGSENUM;
+
+    typedef enum {
+        DBPENDINGSTATUS_NEW        = 1,
+        DBPENDINGSTATUS_CHANGED    = 2,
+        DBPENDINGSTATUS_DELETED    = 4,
+        DBPENDINGSTATUS_UNCHANGED  = 8,
+        DBPENDINGSTATUS_INVALIDROW = 0x10
+    } DBPENDINGSTATUSENUM;
+
+    typedef enum {
+        DBSEEK_INVALID  = 0,
+        DBSEEK_FIRSTEQ  = 1,
+        DBSEEK_LASTEQ   = 2,
+        DBSEEK_AFTEREQ  = 4,
+        DBSEEK_AFTER    = 8,
+        DBSEEK_BEFOREEQ = 0x10,
+        DBSEEK_BEFORE   = 0x20
+    } DBSEEKENUM;
+
+    typedef enum {
+        DBRANGE_INCLUSIVESTART = 0,
+        DBRANGE_INCLUSIVEEND   = 0,
+        DBRANGE_EXCLUSIVESTART = 1,
+        DBRANGE_EXCLUSIVEEND   = 2,
+        DBRANGE_EXCLUDENULLS   = 4,
+        DBRANGE_PREFIX         = 8,
+        DBRANGE_MATCH          = 0x10,
+        DBRANGE_MATCH_N_SHIFT  = 0x18,
+        DBRANGE_MATCH_N_MASK   = 0xFF
+    } DBRANGEENUM;
+
+    typedef enum {
+        DBRESULTFLAG_DEFAULT = 0,
+        DBRESULTFLAG_ROWSET  = 1,
+        DBRESULTFLAG_ROW     = 2
+    } DBRESULTFLAGENUM;
+
+    typedef enum {
+        DBCONVERTFLAGS_COLUMN        = 0,
+        DBCONVERTFLAGS_PARAMETER     = 1,
+        DBCONVERTFLAGS_ISLONG        = 2,
+        DBCONVERTFLAGS_ISFIXEDLENGTH = 4,
+        DBCONVERTFLAGS_FROMVARIANT   = 8
+    } DBCONVERTFLAGSENUM;
+
+    typedef enum {
+        DBLITERAL_INVALID                  = 0,
+        DBLITERAL_BINARY_LITERAL           = 1,
+        DBLITERAL_CATALOG_NAME             = 2,
+        DBLITERAL_CATALOG_SEPARATOR        = 3,
+        DBLITERAL_CHAR_LITERAL             = 4,
+        DBLITERAL_COLUMN_ALIAS             = 5,
+        DBLITERAL_COLUMN_NAME              = 6,
+        DBLITERAL_CORRELATION_NAME         = 7,
+        DBLITERAL_CURSOR_NAME              = 8,
+        DBLITERAL_ESCAPE_PERCENT           = 9,
+        DBLITERAL_ESCAPE_UNDERSCORE        = 10,
+        DBLITERAL_INDEX_NAME               = 11,
+        DBLITERAL_LIKE_PERCENT             = 12,
+        DBLITERAL_LIKE_UNDERSCORE          = 13,
+        DBLITERAL_PROCEDURE_NAME           = 14,
+        DBLITERAL_QUOTE                    = 15,
+        DBLITERAL_SCHEMA_NAME              = 0x10,
+        DBLITERAL_TABLE_NAME               = 0x11,
+        DBLITERAL_TEXT_COMMAND             = 0x12,
+        DBLITERAL_USER_NAME                = 0x13,
+        DBLITERAL_VIEW_NAME                = 0x14,
+        DBLITERAL_CUBE_NAME                = 0x15,
+        DBLITERAL_DIMENSION_NAME           = 0x16,
+        DBLITERAL_HIERARCHY_NAME           = 0x17,
+        DBLITERAL_LEVEL_NAME               = 0x18,
+        DBLITERAL_MEMBER_NAME              = 0x19,
+        DBLITERAL_PROPERTY_NAME            = 0x1A,
+        DBLITERAL_SCHEMA_SEPARATOR         = 0x1B,
+        DBLITERAL_QUOTE_SUFFIX             = 0x1C,
+        DBLITERAL_ESCAPE_PERCENT_SUFFIX    = 0x1D,
+        DBLITERAL_ESCAPE_UNDERSCORE_SUFFIX = 0x1E
+    } DBLITERALENUM;
+
+    typedef enum {
+        DBDATACONVERT_DEFAULT          = 0,
+        DBDATACONVERT_SETDATABEHAVIOR  = 1,
+        DBDATACONVERT_LENGTHFROMNTS    = 2,
+        DBDATACONVERT_DSTISFIXEDLENGTH = 4,
+        DBDATACONVERT_DECIMALSCALE     = 8
+    } DBDATACONVERTENUM;
+
+    typedef enum {
+        DCINFOTYPE_VERSION = 1
+    } DCINFOTYPEENUM;
+
+    typedef enum {
+        ISOLATIONLEVEL_UNSPECIFIED     = 0xFFFFFFFF,
+        ISOLATIONLEVEL_CHAOS           = 0x10,
+        ISOLATIONLEVEL_READUNCOMMITTED = 0x100,
+        ISOLATIONLEVEL_BROWSE          = 0x100,
+        ISOLATIONLEVEL_CURSORSTABILITY = 0x1000,
+        ISOLATIONLEVEL_READCOMMITTED   = 0x1000,
+        ISOLATIONLEVEL_REPEATABLEREAD  = 0x10000,
+        ISOLATIONLEVEL_SERIALIZABLE    = 0x100000,
+        ISOLATIONLEVEL_ISOLATED        = 0x100000
+    } ISOLATIONLEVEL;
+
+    typedef enum {
+        ISOFLAG_RETAIN_COMMIT_DC = 1,
+        ISOFLAG_RETAIN_COMMIT    = 2,
+        ISOFLAG_RETAIN_COMMIT_NO = 3,
+        ISOFLAG_RETAIN_ABORT_DC  = 4,
+        ISOFLAG_RETAIN_ABORT     = 8,
+        ISOFLAG_RETAIN_ABORT_NO  = 12,
+        ISOFLAG_RETAIN_DONTCARE  = 5,
+        ISOFLAG_RETAIN_BOTH      = 10,
+        ISOFLAG_RETAIN_NONE      = 15,
+        ISOFLAG_OPTIMISTIC       = 0x10,
+        ISOFLAG_READONLY         = 0x20
+    } ISOFLAG;
+
+    typedef enum {
+        XACTTC_NONE           = 0,
+        XACTTC_SYNC_PHASEONE  = 1,
+        XACTTC_SYNC_PHASETWO  = 2,
+        XACTTC_SYNC           = 2,
+        XACTTC_ASYNC_PHASEONE = 4,
+        XACTTC_ASYNC          = 4
+    } XACTTC;
+
+    typedef enum {
+        DBPROPVAL_BMK_NUMERIC                 = 1,
+        DBPROPVAL_BMK_KEY                     = 2,
+        DBPROPVAL_CL_START                    = 1,
+        DBPROPVAL_CL_END                      = 2,
+        DBPROPVAL_CU_DML_STATEMENTS           = 1,
+        DBPROPVAL_CU_TABLE_DEFINITION         = 2,
+        DBPROPVAL_CU_INDEX_DEFINITION         = 4,
+        DBPROPVAL_CU_PRIVILEGE_DEFINITION     = 8,
+        DBPROPVAL_CD_NOTNULL                  = 1,
+        DBPROPVAL_CB_NULL                     = 1,
+        DBPROPVAL_CB_NON_NULL                 = 2,
+        DBPROPVAL_FU_NOT_SUPPORTED            = 1,
+        DBPROPVAL_FU_COLUMN                   = 2,
+        DBPROPVAL_FU_TABLE                    = 4,
+        DBPROPVAL_FU_CATALOG                  = 8,
+        DBPROPVAL_GB_NOT_SUPPORTED            = 1,
+        DBPROPVAL_GB_EQUALS_SELECT            = 2,
+        DBPROPVAL_GB_CONTAINS_SELECT          = 4,
+        DBPROPVAL_GB_NO_RELATION              = 8,
+        DBPROPVAL_HT_DIFFERENT_CATALOGS       = 1,
+        DBPROPVAL_HT_DIFFERENT_PROVIDERS      = 2,
+        DBPROPVAL_IC_UPPER                    = 1,
+        DBPROPVAL_IC_LOWER                    = 2,
+        DBPROPVAL_IC_SENSITIVE                = 4,
+        DBPROPVAL_IC_MIXED                    = 8,
+        DBPROPVAL_LM_NONE                     = 1,
+        DBPROPVAL_LM_READ                     = 2,
+        DBPROPVAL_LM_INTENT                   = 4,
+        DBPROPVAL_LM_RITE                     = 8,
+        DBPROPVAL_NP_OKTODO                   = 1,
+        DBPROPVAL_NP_ABOUTTODO                = 2,
+        DBPROPVAL_NP_SYNCHAFTER               = 4,
+        DBPROPVAL_NP_FAILEDTODO               = 8,
+        DBPROPVAL_NP_DIDEVENT                 = 0x10,
+        DBPROPVAL_NC_END                      = 1,
+        DBPROPVAL_NC_HIGH                     = 2,
+        DBPROPVAL_NC_LOW                      = 4,
+        DBPROPVAL_NC_START                    = 8,
+        DBPROPVAL_OO_BLOB                     = 1,
+        DBPROPVAL_OO_IPERSIST                 = 2,
+        DBPROPVAL_CB_DELETE                   = 1,
+        DBPROPVAL_CB_PRESERVE                 = 2,
+        DBPROPVAL_SU_DML_STATEMENTS           = 1,
+        DBPROPVAL_SU_TABLE_DEFINITION         = 2,
+        DBPROPVAL_SU_INDEX_DEFINITION         = 4,
+        DBPROPVAL_SU_PRIVILEGE_DEFINITION     = 8,
+        DBPROPVAL_SQ_CORRELATEDSUBQUERIES     = 1,
+        DBPROPVAL_SQ_COMPARISON               = 2,
+        DBPROPVAL_SQ_EXISTS                   = 4,
+        DBPROPVAL_SQ_IN                       = 8,
+        DBPROPVAL_SQ_QUANTIFIED               = 0x10,
+        DBPROPVAL_SQ_TABLE                    = 0x20,
+        DBPROPVAL_SS_ISEQUENTIALSTREAM        = 1,
+        DBPROPVAL_SS_ISTREAM                  = 2,
+        DBPROPVAL_SS_ISTORAGE                 = 4,
+        DBPROPVAL_SS_ILOCKBYTES               = 8,
+        DBPROPVAL_TI_CHAOS                    = 0x10,
+        DBPROPVAL_TI_READUNCOMMITTED          = 0x100,
+        DBPROPVAL_TI_BROWSE                   = 0x100,
+        DBPROPVAL_TI_CURSORSTABILITY          = 0x1000,
+        DBPROPVAL_TI_READCOMMITTED            = 0x1000,
+        DBPROPVAL_TI_REPEATABLEREAD           = 0x10000,
+        DBPROPVAL_TI_SERIALIZABLE             = 0x100000,
+        DBPROPVAL_TI_ISOLATED                 = 0x100000,
+        DBPROPVAL_TR_COMMIT_DC                = 1,
+        DBPROPVAL_TR_COMMIT                   = 2,
+        DBPROPVAL_TR_COMMIT_NO                = 4,
+        DBPROPVAL_TR_ABORT_DC                 = 8,
+        DBPROPVAL_TR_ABORT                    = 0x10,
+        DBPROPVAL_TR_ABORT_NO                 = 0x20,
+        DBPROPVAL_TR_DONTCARE                 = 0x40,
+        DBPROPVAL_TR_BOTH                     = 0x80,
+        DBPROPVAL_TR_NONE                     = 0x100,
+        DBPROPVAL_TR_OPTIMISTIC               = 0x200,
+        DBPROPVAL_RT_FREETHREAD               = 1,
+        DBPROPVAL_RT_APTMTTHREAD              = 2,
+        DBPROPVAL_RT_SINGLETHREAD             = 4,
+        DBPROPVAL_UP_CHANGE                   = 1,
+        DBPROPVAL_UP_DELETE                   = 2,
+        DBPROPVAL_UP_INSERT                   = 4,
+        DBPROPVAL_SQL_NONE                    = 0,
+        DBPROPVAL_SQL_ODBC_MINIMUM            = 1,
+        DBPROPVAL_SQL_ODBC_CORE               = 2,
+        DBPROPVAL_SQL_ODBC_EXTENDED           = 4,
+        DBPROPVAL_SQL_ANSI89_IEF              = 8,
+        DBPROPVAL_SQL_ANSI92_ENTRY            = 0x10,
+        DBPROPVAL_SQL_FIPS_TRANSITIONAL       = 0x20,
+        DBPROPVAL_SQL_ANSI92_INTERMEDIATE     = 0x40,
+        DBPROPVAL_SQL_ANSI92_FULL             = 0x80,
+        DBPROPVAL_SQL_ESCAPECLAUSES           = 0x100,
+        DBPROPVAL_IT_BTREE                    = 1,
+        DBPROPVAL_IT_HASH                     = 2,
+        DBPROPVAL_IT_CONTENT                  = 3,
+        DBPROPVAL_IT_OTHER                    = 4,
+        DBPROPVAL_IN_DISALLOWNULL             = 1,
+        DBPROPVAL_IN_IGNORENULL               = 2,
+        DBPROPVAL_IN_IGNOREANYNULL            = 4,
+        DBPROPVAL_TC_NONE                     = 0,
+        DBPROPVAL_TC_DML                      = 1,
+        DBPROPVAL_TC_DDL_COMMIT               = 2,
+        DBPROPVAL_TC_DDL_IGNORE               = 4,
+        DBPROPVAL_TC_ALL                      = 8,
+        DBPROPVAL_OA_NOTSUPPORTED             = 1,
+        DBPROPVAL_OA_ATEXECUTE                = 2,
+        DBPROPVAL_OA_ATROWRELEASE             = 4,
+        DBPROPVAL_MR_NOTSUPPORTED             = 0,
+        DBPROPVAL_MR_SUPPORTED                = 1,
+        DBPROPVAL_MR_CONCURRENT               = 2,
+        DBPROPVAL_PT_GUID_NAME                = 1,
+        DBPROPVAL_PT_GUID_PROPID              = 2,
+        DBPROPVAL_PT_NAME                     = 4,
+        DBPROPVAL_PT_GUID                     = 8,
+        DBPROPVAL_PT_PROPID                   = 0x10,
+        DBPROPVAL_PT_PGUID_NAME               = 0x20,
+        DBPROPVAL_PT_PGUID_PROPID             = 0x40,
+        DBPROPVAL_NT_SINGLEROW                = 1,
+        DBPROPVAL_NT_MULTIPLEROWS             = 2,
+        DBPROPVAL_ASYNCH_INITIALIZE           = 1,
+        DBPROPVAL_ASYNCH_SEQUENTIALPOPULATION = 2,
+        DBPROPVAL_ASYNCH_RANDOMPOPULATION     = 4,
+        DBPROPVAL_OP_EQUAL                    = 1,
+        DBPROPVAL_OP_RELATIVE                 = 2,
+        DBPROPVAL_OP_STRING                   = 4,
+        DBPROPVAL_CO_EQUALITY                 = 1,
+        DBPROPVAL_CO_STRING                   = 2,
+        DBPROPVAL_CO_CASESENSITIVE            = 4,
+        DBPROPVAL_CO_CASEINSENSITIVE          = 8,
+        DBPROPVAL_CO_CONTAINS                 = 0x10,
+        DBPROPVAL_CO_BEGINSWITH               = 0x20,
+        DBPROPVAL_ASYNCH_BACKGROUNDPOPULATION = 8,
+        DBPROPVAL_ASYNCH_PREPOPULATE          = 0x10,
+        DBPROPVAL_ASYNCH_POPULATEONDEMAND     = 0x20,
+        DBPROPVAL_LM_SINGLEROW                = 2,
+        DBPROPVAL_SQL_SUBMINIMUM              = 0x200,
+        DBPROPVAL_DST_TDP                     = 1,
+        DBPROPVAL_DST_MDP                     = 2,
+        DBPROPVAL_DST_TDPANDMDP               = 3,
+        DBPROPVAL_AO_SEQUENTIAL               = 0,
+        DBPROPVAL_AO_SEQUENTIALSTORAGEOBJECTS = 1,
+        DBPROPVAL_AO_RANDOM                   = 2,
+        DBPROPVAL_BD_ROWSET                   = 0,
+        DBPROPVAL_BD_INTRANSACTION            = 1,
+        DBPROPVAL_BD_XTRANSACTION             = 2,
+        DBPROPVAL_BD_REORGANIZATION           = 3,
+        DBPROPVAL_BO_NOLOG                    = 0,
+        DBPROPVAL_BO_NOINDEXUPDATE            = 1,
+        DBPROPVAL_BO_REFINTEGRITY             = 2,
+        DBPROPVAL_STGM_DIRECT                 = 0x10000,
+        DBPROPVAL_STGM_TRANSACTED             = 0x20000,
+        DBPROPVAL_STGM_CONVERT                = 0x40000,
+        DBPROPVAL_STGM_FAILIFTHERE            = 0x80000,
+        DBPROPVAL_STGM_PRIORITY               = 0x100000,
+        DBPROPVAL_STGM_DELETEONRELEASE        = 0x200000,
+        DBPROPVAL_GB_COLLATE                  = 0x10,
+        DBPROPVAL_CS_UNINITIALIZED            = 0,
+        DBPROPVAL_CS_INITIALIZED              = 1,
+        DBPROPVAL_CS_COMMUNICATIONFAILURE     = 2,
+        DBPROPVAL_RD_RESETALL                 = 0xFFFFFFFF,
+        DBPROPVAL_OS_RESOURCEPOOLING          = 1,
+        DBPROPVAL_OS_TXNENLISTMENT            = 2,
+        DBPROPVAL_OS_CLIENTCURSOR             = 4,
+        DBPROPVAL_OS_ENABLEALL                = 0xFFFFFFFF,
+        DBPROPVAL_BI_CROSSROWSET              = 1,
+        DBPROPVAL_OS_DISABLEALL               = 0,
+        DBPROPVAL_OO_ROWOBJECT                = 4,
+        DBPROPVAL_OO_SCOPED                   = 8,
+        DBPROPVAL_OO_DIRECTBIND               = 0x10,
+        DBPROPVAL_DST_DOCSOURCE               = 4,
+        DBPROPVAL_GU_NOTSUPPORTED             = 1,
+        DBPROPVAL_GU_SUFFIX                   = 2,
+        DBPROPVAL_ORS_TABLE                   = 0,
+        DBPROPVAL_ORS_INDEX                   = 1,
+        DBPROPVAL_ORS_INTEGRATEDINDEX         = 2,
+        DBPROPVAL_TC_DDL_LOCK                 = 0x10,
+        DBPROPVAL_ORS_STOREDPROC              = 4,
+        DBPROPVAL_IN_ALLOWNULL                = 0,
+        DBPROPVAL_OO_SINGLETON                = 0x20,
+        DBPROPVAL_OS_AGR_AFTERSESSION         = 8,
+        DBPROPVAL_CM_TRANSACTIONS             = 1,
+        DBPROPVAL_TS_CARDINALITY              = 1,
+        DBPROPVAL_TS_HISTOGRAM                = 2,
+        DBPROPVAL_ORS_HISTOGRAM               = 8,
+        DBPROPVAL_DF_INITIALLY_DEFERRED       = 1,
+        DBPROPVAL_DF_INITIALLY_IMMEDIATE      = 2,
+        DBPROPVAL_DF_NOT_DEFERRABLE           = 3
+    } DBPROPVALENUM;
+
+    typedef enum {
+        DB_UNSEARCHABLE           = 1,
+        DB_SEARCHABLE             = 4,
+        DB_COUNTUNAVAILABLE       = -1,
+        DB_ALL_EXCEPT_LIKE        = 3,
+        DB_COLLATION_ASC          = 1,
+        DB_COLLATION_DESC         = 2,
+        DB_LIKE_ONLY              = 2,
+        DB_MODE_READ              = 1,
+        DB_MODE_WRITE             = 2,
+        DB_MODE_READWRITE         = 3,
+        DB_MODE_SHARE_EXCLUSIVE   = 12,
+        DB_MODE_SHARE_DENY_READ   = 4,
+        DB_MODE_SHARE_DENY_WRITE  = 8,
+        DB_MODE_SHARE_DENY_NONE   = 0x10,
+        DB_NULL_HACCESSOR         = 0,
+        DB_NULL_HROW              = 0,
+        DB_NULL_HCHAPTER          = 0,
+        DBCOMPUTEMODE_COMPUTED    = 1,
+        DBCOMPUTEMODE_DYNAMIC     = 2,
+        DBCOMPUTEMODE_NOTCOMPUTED = 3,
+        DBPROMPT_PROMPT           = 1,
+        DBPROMPT_COMPLETE         = 2,
+        DBPROMPT_COMPLETEREQUIRED = 3,
+        DBPROMPT_NOPROMPT         = 4,
+        STD_BOOKMARKLENGTH        = 1
+    } DBCONSTENUM;
+
+    typedef enum {
+        DBCOLUMN_IDNAME                = 2,
+        DBCOLUMN_NAME                  = 3,
+        DBCOLUMN_NUMBER                = 4,
+        DBCOLUMN_TYPE                  = 5,
+        DBCOLUMN_PRECISION             = 7,
+        DBCOLUMN_SCALE                 = 8,
+        DBCOLUMN_FLAGS                 = 9,
+        DBCOLUMN_BASECOLUMNNAME        = 10,
+        DBCOLUMN_BASETABLENAME         = 11,
+        DBCOLUMN_COLLATINGSEQUENCE     = 12,
+        DBCOLUMN_COMPUTEMODE           = 13,
+        DBCOLUMN_DEFAULTVALUE          = 14,
+        DBCOLUMN_DOMAINNAME            = 15,
+        DBCOLUMN_HASDEFAULT            = 0x10,
+        DBCOLUMN_ISAUTOINCREMENT       = 0x11,
+        DBCOLUMN_ISCASESENSITIVE       = 0x12,
+        DBCOLUMN_ISSEARCHABLE          = 0x14,
+        DBCOLUMN_ISUNIQUE              = 0x15,
+        DBCOLUMN_BASECATALOGNAME       = 0x17,
+        DBCOLUMN_BASESCHEMANAME        = 0x18,
+        DBCOLUMN_GUID                  = 0x1D,
+        DBCOLUMN_PROPID                = 0x1E,
+        DBCOLUMN_TYPEINFO              = 0x1F,
+        DBCOLUMN_DOMAINCATALOG         = 0x20,
+        DBCOLUMN_DOMAINSCHEMA          = 0x21,
+        DBCOLUMN_DATETIMEPRECISION     = 0x22,
+        DBCOLUMN_NUMERICPRECISIONRADIX = 0x23,
+        DBCOLUMN_OCTETLENGTH           = 0x24,
+        DBCOLUMN_COLUMNSIZE            = 0x25,
+        DBCOLUMN_CLSID                 = 0x26,
+        DBCOLUMN_MAYSORT               = 0x27,
+        DBCOLUMN_BASETABLEVERSION      = 0x28,
+        DBCOLUMN_KEYCOLUMN             = 0x29,
+        DBCOLUMN_DERIVEDCOLUMNNAME     = 0x2B
+    } DBCOLUMNIDENUM;
+
+    typedef enum {
+        DB_S_ROWLIMITEXCEEDED           = 0x40EC0,
+        DB_S_COLUMNTYPEMISMATCH         = 0x40EC1,
+        DB_S_TYPEINFOOVERRIDDEN         = 0x40EC2,
+        DB_S_BOOKMARKSKIPPED            = 0x40EC3,
+        DB_S_NONEXTROWSET               = 0x40EC5,
+        DB_S_ENDOFROWSET                = 0x40EC6,
+        DB_S_COMMANDREEXECUTED          = 0x40EC7,
+        DB_S_BUFFERFULL                 = 0x40EC8,
+        DB_S_NORESULT                   = 0x40EC9,
+        DB_S_CANTRELEASE                = 0x40ECA,
+        DB_S_GOALCHANGED                = 0x40ECB,
+        DB_S_UNWANTEDOPERATION          = 0x40ECC,
+        DB_S_DIALECTIGNORED             = 0x40ECD,
+        DB_S_UNWANTEDPHASE              = 0x40ECE,
+        DB_S_UNWANTEDREASON             = 0x40ECF,
+        DB_S_ASYNCHRONOUS               = 0x40ED0,
+        DB_S_COLUMNSCHANGED             = 0x40ED1,
+        DB_S_ERRORSRETURNED             = 0x40ED2,
+        DB_S_BADROWHANDLE               = 0x40ED3,
+        DB_S_DELETEDROW                 = 0x40ED4,
+        DB_S_TOOMANYCHANGES             = 0x40ED5,
+        DB_S_STOPLIMITREACHED           = 0x40ED6,
+        DB_S_NOTSINGLETON               = 0x40ED7,
+        DB_S_LOCKUPGRADED               = 0x40ED8,
+        DB_S_PROPERTIESCHANGED          = 0x40ED9,
+        DB_S_ERRORSOCCURRED             = 0x40EDA,
+        DB_S_PARAMUNAVAILABLE           = 0x40EDB,
+        DB_S_MULTIPLECHANGES            = 0x40EDC,
+        DB_S_NOROWSPECIFICCOLUMNS       = 0x40EDD,
+        STG_E_FILENOTFOUND              = 0x80030002,
+        STG_E_PATHNOTFOUND              = 0x80030003,
+        STG_E_FILEALREADYEXISTS         = 0x80030050,
+        STG_E_INVALIDHEADER             = 0x800300FB,
+        STG_E_INVALIDNAME               = 0x800300FC,
+        STG_E_OLDFORMAT                 = 0x80030104,
+        STG_E_OLDDLL                    = 0x80030105,
+        DB_E_BADACCESSORHANDLE          = 0x80040E00,
+        DB_E_ROWLIMITEXCEEDED           = 0x80040E01,
+        DB_E_READONLYACCESSOR           = 0x80040E02,
+        DB_E_SCHEMAVIOLATION            = 0x80040E03,
+        DB_E_BADROWHANDLE               = 0x80040E04,
+        DB_E_OBJECTOPEN                 = 0x80040E05,
+        DB_E_BADCHAPTER                 = 0x80040E06,
+        DB_E_CANTCONVERTVALUE           = 0x80040E07,
+        DB_E_BADBINDINFO                = 0x80040E08,
+        DB_SEC_E_PERMISSIONDENIED       = 0x80040E09,
+        DB_E_NOTAREFERENCECOLUMN        = 0x80040E0A,
+        DB_E_LIMITREJECTED              = 0x80040E0B,
+        DB_E_NOCOMMAND                  = 0x80040E0C,
+        DB_E_COSTLIMIT                  = 0x80040E0D,
+        DB_E_BADBOOKMARK                = 0x80040E0E,
+        DB_E_BADLOCKMODE                = 0x80040E0F,
+        DB_E_PARAMNOTOPTIONAL           = 0x80040E10,
+        DB_E_BADCOLUMNID                = 0x80040E11,
+        DB_E_BADRATIO                   = 0x80040E12,
+        DB_E_BADVALUES                  = 0x80040E13,
+        DB_E_ERRORSINCOMMAND            = 0x80040E14,
+        DB_E_CANTCANCEL                 = 0x80040E15,
+        DB_E_DIALECTNOTSUPPORTED        = 0x80040E16,
+        DB_E_DUPLICATEDATASOURCE        = 0x80040E17,
+        DB_E_CANNOTRESTART              = 0x80040E18,
+        DB_E_NOTFOUND                   = 0x80040E19,
+        DB_E_CANNOTFREE                 = 0x80040E1A,
+        DB_E_NEWLYINSERTED              = 0x80040E1B,
+        DB_E_GOALREJECTED               = 0x80040E1C,
+        DB_E_UNSUPPORTEDCONVERSION      = 0x80040E1D,
+        DB_E_BADSTARTPOSITION           = 0x80040E1E,
+        DB_E_NOQUERY                    = 0x80040E1F,
+        DB_E_NOTREENTRANT               = 0x80040E20,
+        DB_E_ERRORSOCCURRED             = 0x80040E21,
+        DB_E_NOAGGREGATION              = 0x80040E22,
+        DB_E_DELETEDROW                 = 0x80040E23,
+        DB_E_CANTFETCHBACKWARDS         = 0x80040E24,
+        DB_E_ROWSNOTRELEASED            = 0x80040E25,
+        DB_E_BADSTORAGEFLAG             = 0x80040E26,
+        DB_E_BADCOMPAREOP               = 0x80040E27,
+        DB_E_BADSTATUSVALUE             = 0x80040E28,
+        DB_E_CANTSCROLLBACKWARDS        = 0x80040E29,
+        DB_E_BADREGIONHANDLE            = 0x80040E2A,
+        DB_E_NONCONTIGUOUSRANGE         = 0x80040E2B,
+        DB_E_INVALIDTRANSITION          = 0x80040E2C,
+        DB_E_NOTASUBREGION              = 0x80040E2D,
+        DB_E_MULTIPLESTATEMENTS         = 0x80040E2E,
+        DB_E_INTEGRITYVIOLATION         = 0x80040E2F,
+        DB_E_BADTYPENAME                = 0x80040E30,
+        DB_E_ABORTLIMITREACHED          = 0x80040E31,
+        DB_E_ROWSETINCOMMAND            = 0x80040E32,
+        DB_E_CANTTRANSLATE              = 0x80040E33,
+        DB_E_DUPLICATEINDEXID           = 0x80040E34,
+        DB_E_NOINDEX                    = 0x80040E35,
+        DB_E_INDEXINUSE                 = 0x80040E36,
+        DB_E_NOTABLE                    = 0x80040E37,
+        DB_E_CONCURRENCYVIOLATION       = 0x80040E38,
+        DB_E_BADCOPY                    = 0x80040E39,
+        DB_E_BADPRECISION               = 0x80040E3A,
+        DB_E_BADSCALE                   = 0x80040E3B,
+        DB_E_BADTABLEID                 = 0x80040E3C,
+        DB_E_BADTYPE                    = 0x80040E3D,
+        DB_E_DUPLICATECOLUMNID          = 0x80040E3E,
+        DB_E_DUPLICATETABLEID           = 0x80040E3F,
+        DB_E_TABLEINUSE                 = 0x80040E40,
+        DB_E_NOLOCALE                   = 0x80040E41,
+        DB_E_BADRECORDNUM               = 0x80040E42,
+        DB_E_BOOKMARKSKIPPED            = 0x80040E43,
+        DB_E_BADPROPERTYVALUE           = 0x80040E44,
+        DB_E_INVALID                    = 0x80040E45,
+        DB_E_BADACCESSORFLAGS           = 0x80040E46,
+        DB_E_BADSTORAGEFLAGS            = 0x80040E47,
+        DB_E_BYREFACCESSORNOTSUPPORTED  = 0x80040E48,
+        DB_E_NULLACCESSORNOTSUPPORTED   = 0x80040E49,
+        DB_E_NOTPREPARED                = 0x80040E4A,
+        DB_E_BADACCESSORTYPE            = 0x80040E4B,
+        DB_E_WRITEONLYACCESSOR          = 0x80040E4C,
+        DB_SEC_E_AUTH_FAILED            = 0x80040E4D,
+        DB_E_CANCELED                   = 0x80040E4E,
+        DB_E_CHAPTERNOTRELEASED         = 0x80040E4F,
+        DB_E_BADSOURCEHANDLE            = 0x80040E50,
+        DB_E_PARAMUNAVAILABLE           = 0x80040E51,
+        DB_E_ALREADYINITIALIZED         = 0x80040E52,
+        DB_E_NOTSUPPORTED               = 0x80040E53,
+        DB_E_MAXPENDCHANGESEXCEEDED     = 0x80040E54,
+        DB_E_BADORDINAL                 = 0x80040E55,
+        DB_E_PENDINGCHANGES             = 0x80040E56,
+        DB_E_DATAOVERFLOW               = 0x80040E57,
+        DB_E_BADHRESULT                 = 0x80040E58,
+        DB_E_BADLOOKUPID                = 0x80040E59,
+        DB_E_BADDYNAMICERRORID          = 0x80040E5A,
+        DB_E_PENDINGINSERT              = 0x80040E5B,
+        DB_E_BADCONVERTFLAG             = 0x80040E5C,
+        DB_E_BADPARAMETERNAME           = 0x80040E5D,
+        DB_E_MULTIPLESTORAGE            = 0x80040E5E,
+        DB_E_CANTFILTER                 = 0x80040E5F,
+        DB_E_CANTORDER                  = 0x80040E60,
+        DB_E_NOCOLUMN                   = 0x80040E65,
+        DB_E_COMMANDNOTPERSISTED        = 0x80040E67,
+        DB_E_DUPLICATEID                = 0x80040E68,
+        DB_E_OBJECTCREATIONLIMITREACHED = 0x80040E69,
+        DB_E_BADINDEXID                 = 0x80040E72,
+        DB_E_BADINITSTRING              = 0x80040E73,
+        DB_E_NOPROVIDERSREGISTERED      = 0x80040E74,
+        DB_E_MISMATCHEDPROVIDER         = 0x80040E75,
+        DB_E_BADCOMMANDID               = 0x80040E76,
+        DB_E_BADCONSTRAINTTYPE          = 0x80040E77,
+        DB_E_BADCONSTRAINTFORM          = 0x80040E78,
+        DB_E_BADDEFERRABILITY           = 0x80040E79,
+        DB_E_BADMATCHTYPE               = 0x80040E80,
+        DB_E_BADUPDATEDELETERULE        = 0x80040E8A,
+        DB_E_BADCONSTRAINTID            = 0x80040E8B,
+        DB_E_BADCOMMANDFLAGS            = 0x80040E8C,
+        DB_E_OBJECTMISMATCH             = 0x80040E8D,
+        DB_E_RESOURCEOUTOFSCOPE         = 0x80040E8E,
+        DB_E_DROPRESTRICTED             = 0x80040E90,
+        DB_E_NOSOURCEOBJECT             = 0x80040E91,
+        DB_E_RESOURCELOCKED             = 0x80040E92,
+        DB_E_NOTCOLLECTION              = 0x80040E93,
+        DB_E_READONLY                   = 0x80040E94,
+        DB_E_ASYNCNOTSUPPORTED          = 0x80040E95,
+        DB_E_CANNOTCONNECT              = 0x80040E96,
+        DB_E_TIMEOUT                    = 0x80040E97,
+        DB_E_RESOURCEEXISTS             = 0x80040E98,
+        DB_E_DUPLICATECONSTRAINTID      = 0x80040E99,
+        DB_E_OUTOFSPACE                 = 0x80040E9A,
+        DB_SEC_E_SAFEMODE_DENIED        = 0x80040E9B,
+        DB_E_NOSTATISTIC                = 0x80040E9C,
+        DB_E_ALTERRESTRICTED            = 0x80040E9D,
+        DB_E_RESOURCENOTSUPPORTED       = 0x80040E9E,
+        DB_E_NOCONSTRAINT               = 0x80040E9F,
+        DB_E_COLUMNUNAVAILABLE          = 0x80040EA0
+    } DBERRORENUM;
+
+    typedef enum {
+        S_OK                    = 0,
+        S_FALSE                 = 1,
+        XACT_S_ABORTING         = 0x4D008,
+        E_NOTIMPL               = 0x80004001,
+        E_NOINTERFACE           = 0x80004002,
+        E_POINTER               = 0x80004003,
+        E_ABORT                 = 0x80004004,
+        E_FAIL                  = 0x80004005,
+        E_UNEXPECTED            = 0x8000FFFF,
+        DISP_E_TYPEMISMATCH     = 0x80020005,
+        DISP_E_OVERFLOW         = 0x8002000A,
+        CLASS_E_NOAGGREGATION   = 0x80040110,
+        CONNECT_E_NOCONNECTION  = 0x80040200,
+        CONNECT_E_ADVISELIMIT   = 0x80040201,
+        CONNECT_E_CANNOTCONNECT = 0x80040202,
+        XACT_E_CANTRETAIN       = 0x8004D001,
+        XACT_E_COMMITFAILED     = 0x8004D002,
+        XACT_E_ISOLATIONLEVEL   = 0x8004D008,
+        XACT_E_NOISORETAIN      = 0x8004D00B,
+        XACT_E_NOTRANSACTION    = 0x8004D00E,
+        XACT_E_NOTSUPPORTED     = 0x8004D00F,
+        XACT_E_XTIONEXISTS      = 0x8004D013,
+        XACT_E_CONNECTION_DOWN  = 0x8004D01C,
+        E_ACCESSDENIED          = 0x80070005,
+        E_OUTOFMEMORY           = 0x8007000E,
+        E_INVALIDARG            = 0x80070057
+    } HRESULTENUM;
+
+    //--- Unrestricted IUnknown and ADO construction interfaces
+
+    [
+        odl,
+        uuid(00000000-0000-0000-C000-000000000046)
+    ]
+    interface IUnknownUnrestricted
+    {
+        long _stdcall QueryInterface(
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppvObject);
+        long _stdcall AddRef();
+        long _stdcall Release();
+    };
+
+    [
+        odl,
+        uuid(00000516-0000-0010-8000-00AA006D2EA4)
+    ]
+    interface IADOConnectionConstruction15 : IUnknown
+    {
+        long _stdcall get_DSO([in] LONG_PTR ppDSO);
+        long _stdcall get_Session([in] LONG_PTR ppSession);
+        long _stdcall WrapDSOandSession(
+                    [in] LONG_PTR pDSO,
+                    [in] LONG_PTR pSession);
+    };
+
+    [
+        odl,
+        uuid(00000283-0000-0010-8000-00AA006D2EA4)
+    ]
+    interface IADORecordsetConstruction : IDispatch
+    {
+        long _stdcall get_Rowset([in] LONG_PTR ppRowset);
+        long _stdcall put_Rowset([in] LONG_PTR pRowset);
+        long _stdcall get_Chapter([in] LONG_PTR plChapter);
+        long _stdcall put_Chapter([in] LONG_PTR lChapter);
+        long _stdcall get_RowPosition([in] LONG_PTR ppRowPos);
+        long _stdcall put_RowPosition([in] LONG_PTR pRowPos);
+    };
+
+    [
+        odl,
+        uuid(00000517-0000-0010-8000-00AA006D2EA4)
+    ]
+    interface IADOCommandConstruction : IUnknown
+    {
+        long _stdcall get_OLEDBCommand([in] LONG_PTR ppOLEDBCommand);
+        long _stdcall put_OLEDBCommand([in] LONG_PTR pOLEDBCommand);
+    };
+    //--- Common interfaces
+
+    [
+        odl,
+        uuid(DF0B3D60-548F-101B-8E65-08002B2BD119)
+    ]
+    interface ISupportErrorInfo : IUnknown
+    {
+        long _stdcall InterfaceSupportsErrorInfo([in] LONG_PTR riid);
+    };
+
+    [
+        odl,
+        uuid(1CF2B120-547D-101B-8E65-08002B2BD119)
+    ]
+    interface IErrorInfo : IUnknown
+    {
+        long _stdcall GetGUID([in] LONG_PTR pGUID);
+        long _stdcall GetSource([in] LONG_PTR pBstrSource);
+        long _stdcall GetDescription([in] LONG_PTR pBstrDescription);
+        long _stdcall GetHelpFile([in] LONG_PTR pBstrHelpFile);
+        long _stdcall GetHelpContext([in] LONG_PTR pdwHelpContext);
+    };
+
+    [
+        odl,
+        uuid(22F03340-547D-101B-8E65-08002B2BD119)
+    ]
+    interface ICreateErrorInfo : IUnknown
+    {
+        long _stdcall SetGUID([in] LONG_PTR rguid);
+        long _stdcall SetSource([in] LONG_PTR szSource);
+        long _stdcall SetDescription([in] LONG_PTR szDescription);
+        long _stdcall SetHelpFile([in] LONG_PTR szHelpFile);
+        long _stdcall SetHelpContext([in] long dwHelpContext);
+    };
+
+    [
+        odl,
+        uuid(0C733A67-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IErrorRecords : IUnknown
+    {
+        long _stdcall AddErrorRecord(
+                    [in] LONG_PTR pErrorInfo,
+                    [in] long dwLookupID,
+                    [in] LONG_PTR pdispparams,
+                    [in] LONG_PTR punkCustomError,
+                    [in] long dwDynamicErrorID);
+        long _stdcall GetBasicErrorInfo(
+                    [in] long ulRecordNum,
+                    [in] LONG_PTR pErrorInfo);
+        long _stdcall GetCustomErrorObject(
+                    [in] long ulRecordNum,
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppObject);
+        long _stdcall GetErrorInfo(
+                    [in] long ulRecordNum,
+                    [in] long lcid,
+                    [in] LONG_PTR ppErrorInfo);
+        long _stdcall GetErrorParameters(
+                    [in] long ulRecordNum,
+                    [in] LONG_PTR pdispparams);
+        long _stdcall GetRecordCount([in] LONG_PTR pcRecords);
+    };
+
+    [
+        odl,
+        uuid(0C733A66-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IErrorLookup : IUnknown
+    {
+        long _stdcall GetErrorDescription(
+                    [in] long hrError,
+                    [in] long dwLookupID,
+                    [in] LONG_PTR pdispparams,
+                    [in] long lcid,
+                    [in] LONG_PTR pbstrSource,
+                    [in] LONG_PTR pbstrDescription);
+        long _stdcall GetHelpInfo(
+                    [in] long hrError,
+                    [in] long dwLookupID,
+                    [in] long lcid,
+                    [in] LONG_PTR pbstrHelpFile,
+                    [in] LONG_PTR pdwHelpContext);
+        long _stdcall ReleaseErrors([in] long dwDynamicErrorID);
+    };
+
+    [
+        odl,
+        uuid(0C733A74-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface ISQLErrorInfo : IUnknown
+    {
+        long _stdcall GetSQLInfo(
+                    [in] LONG_PTR pbstrSQLState,
+                    [in] LONG_PTR plNativeError);
+    };
+
+    [
+        odl,
+        uuid(0000010C-0000-0000-C000-000000000046)
+    ]
+    interface IPersist : IUnknown
+    {
+        long _stdcall GetClassID([in] LONG_PTR pClassID);
+    };
+
+    [
+        odl,
+        uuid(0C733A30-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface ISequentialStream : IUnknown
+    {
+        long _stdcall Read(
+                    [in] LONG_PTR pv,
+                    [in] long cb,
+                    [in] LONG_PTR pcbRead);
+        long _stdcall Write(
+                    [in] LONG_PTR pv,
+                    [in] long cb,
+                    [in] LONG_PTR pcbWritten);
+    };
+
+    [
+        odl,
+        uuid(B196B284-BAB4-101A-B69C-00AA00341D07)
+    ]
+    interface IConnectionPointContainer : IUnknown
+    {
+        long _stdcall EnumConnectionPoints([in] LONG_PTR ppEnum);
+        long _stdcall FindConnectionPoint(
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppCP);
+    };
+
+    [
+        odl,
+        uuid(B196B286-BAB4-101A-B69C-00AA00341D07)
+    ]
+    interface IConnectionPoint : IUnknown
+    {
+        long _stdcall GetConnectionInterface([in] LONG_PTR pIID);
+        long _stdcall GetConnectionPointContainer([in] LONG_PTR ppCPC);
+        long _stdcall Advise(
+                    [in] LONG_PTR pUnkSink,
+                    [in] LONG_PTR pdwCookie);
+        long _stdcall Unadvise([in] long dwCookie);
+        long _stdcall EnumConnections([in] LONG_PTR ppEnum);
+    };
+
+    [
+        odl,
+        uuid(B196B285-BAB4-101A-B69C-00AA00341D07)
+    ]
+    interface IEnumConnectionPoints : IUnknown
+    {
+        long _stdcall Next(
+                    [in] long cConnections,
+                    [in] LONG_PTR ppCP,
+                    [in] LONG_PTR pcFetched);
+        long _stdcall Skip([in] long cConnections);
+        long _stdcall Reset();
+        long _stdcall Clone([in] LONG_PTR ppEnum);
+    };
+
+    [
+        odl,
+        uuid(B196B287-BAB4-101A-B69C-00AA00341D07)
+    ]
+    interface IEnumConnections : IUnknown
+    {
+        long _stdcall Next(
+                    [in] long cConnections,
+                    [in] LONG_PTR rgcd,
+                    [in] LONG_PTR pcFetched);
+        long _stdcall Skip([in] long cConnections);
+        long _stdcall Reset();
+        long _stdcall Clone([in] LONG_PTR ppEnum);
+    };
+
+    [
+        odl,
+        uuid(0C733A8D-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IDataConvert : IUnknown
+    {
+        long _stdcall DataConvert(
+                    [in] DBTYPEENUM wSrcType,
+                    [in] DBTYPEENUM wDstType,
+                    [in] DBLENGTH cbSrcLength,
+                    [in] LONG_PTR pcbDstLength,
+                    [in] LONG_PTR pSrc,
+                    [in] LONG_PTR pDst,
+                    [in] DBLENGTH cbDstMaxLength,
+                    [in] DBSTATUSENUM dbsSrcStatus,
+                    [in] LONG_PTR pdbsStatus,
+                    [in] BYTE bPrecision,
+                    [in] BYTE bScale,
+                    [in] DBDATACONVERTENUM dwFlags);
+        long _stdcall CanConvert(
+                    [in] DBTYPEENUM wSrcType,
+                    [in] DBTYPEENUM wDstType);
+        long _stdcall GetConversionSize(
+                    [in] DBTYPEENUM wSrcType,
+                    [in] DBTYPEENUM wDstType,
+                    [in] LONG_PTR pcbSrcLength,
+                    [in] LONG_PTR pcbDstLength,
+                    [in] LONG_PTR pSrc);
+    };
+
+    [
+        odl,
+        uuid(0C733A9C-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IDCInfo : IUnknown
+    {
+        long _stdcall GetInfo(
+                    [in] long cInfo,
+                    [in] LONG_PTR rgeInfoType,
+                    [in] LONG_PTR prgInfo);
+        long _stdcall SetInfo(
+                    [in] long cInfo,
+                    [in] LONG_PTR rgInfo);
+    };
+
+    //--- Data source interfaces
+
+    [
+        odl,
+        uuid(0C733A8B-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IDBInitialize : IUnknown
+    {
+        long _stdcall Initialize();
+        long _stdcall Uninitialize();
+    };
+
+    [
+        odl,
+        uuid(0C733A8A-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IDBProperties : IUnknown
+    {
+        long _stdcall GetProperties(
+                    [in] long cPropertyIDSets,
+                    [in] LONG_PTR rgPropertyIDSets,
+                    [in] LONG_PTR pcPropertySets,
+                    [in] LONG_PTR prgPropertySets);
+        long _stdcall GetPropertyInfo(
+                    [in] long cPropertyIDSets,
+                    [in] LONG_PTR rgPropertyIDSets,
+                    [in] LONG_PTR pcPropertyInfoSets,
+                    [in] LONG_PTR prgPropertyInfoSets,
+                    [in] LONG_PTR ppDescBuffer);
+        long _stdcall SetProperties(
+                    [in] long cPropertySets,
+                    [in] LONG_PTR rgPropertySets);
+    };
+
+    [
+        odl,
+        uuid(0C733A89-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IDBInfo : IUnknown
+    {
+        long _stdcall GetKeywords([in] LONG_PTR ppwszKeywords);
+        long _stdcall GetLiteralInfo(
+                    [in] long cLiterals,
+                    [in] LONG_PTR rgLiterals,
+                    [in] LONG_PTR pcLiteralInfo,
+                    [in] LONG_PTR prgLiteralInfo,
+                    [in] LONG_PTR ppCharBuffer);
+    };
+
+    [
+        odl,
+        uuid(0C733A5D-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IDBCreateSession : IUnknown
+    {
+        long _stdcall CreateSession(
+                    [in] LONG_PTR pUnkOuter,
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppDBSession);
+    };
+
+    //--- Session interfaces
+
+    [
+        odl,
+        uuid(0C733A75-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IGetDataSource : IUnknown
+    {
+        long _stdcall GetDataSource(
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppDataSource);
+    };
+
+    [
+        odl,
+        uuid(0C733A69-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IOpenRowset : IUnknown
+    {
+        long _stdcall OpenRowset(
+                    [in] LONG_PTR pUnkOuter,
+                    [in] LONG_PTR pTableID,
+                    [in] LONG_PTR pIndexID,
+                    [in] LONG_PTR riid,
+                    [in] long cPropertySets,
+                    [in] LONG_PTR rgPropertySets,
+                    [in] LONG_PTR ppRowset);
+    };
+
+    [
+        odl,
+        uuid(0C733A85-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface ISessionProperties : IUnknown
+    {
+        long _stdcall GetProperties(
+                    [in] long cPropertyIDSets,
+                    [in] LONG_PTR rgPropertyIDSets,
+                    [in] LONG_PTR pcPropertySets,
+                    [in] LONG_PTR prgPropertySets);
+        long _stdcall SetProperties(
+                    [in] long cPropertySets,
+                    [in] LONG_PTR rgPropertySets);
+    };
+
+    [
+        odl,
+        uuid(0C733A1D-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IDBCreateCommand : IUnknown
+    {
+        long _stdcall CreateCommand(
+                    [in] LONG_PTR pUnkOuter,
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppCommand);
+    };
+
+    [
+        odl,
+        uuid(0C733A7B-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IDBSchemaRowset : IUnknown
+    {
+        long _stdcall GetRowset(
+                    [in] LONG_PTR pUnkOuter,
+                    [in] LONG_PTR rguidSchema,
+                    [in] long cRestrictions,
+                    [in] LONG_PTR rgRestrictions,
+                    [in] LONG_PTR riid,
+                    [in] long cPropertySets,
+                    [in] LONG_PTR rgPropertySets,
+                    [in] LONG_PTR ppRowset);
+        long _stdcall GetSchemas(
+                    [in] LONG_PTR pcSchemas,
+                    [in] LONG_PTR prgSchemas,
+                    [in] LONG_PTR prgRestrictionSupport);
+    };
+
+    [
+        odl,
+        uuid(0FB15084-AF41-11CE-BD2B-204C4F4F5020)
+    ]
+    interface ITransaction : IUnknown
+    {
+        long _stdcall Commit(
+                    [in] long fRetaining,
+                    [in] long grfTC,
+                    [in] long grfRM);
+        long _stdcall Abort(
+                    [in] LONG_PTR pboidReason,
+                    [in] long fRetaining,
+                    [in] long fAsync);
+        long _stdcall GetTransactionInfo([in] LONG_PTR pinfo);
+    };
+
+    [
+        odl,
+        uuid(3A6AD9E0-23B9-11CF-AD60-00AA00A74CCD)
+    ]
+    interface ITransactionOptions : IUnknown
+    {
+        long _stdcall SetOptions([in] LONG_PTR pOptions);
+        long _stdcall GetOptions([in] LONG_PTR pOptions);
+    };
+
+    [
+        odl,
+        uuid(0C733A5F-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface ITransactionLocal : ITransaction
+    {
+        long _stdcall GetOptionsObject([in] LONG_PTR ppOptions);
+        long _stdcall StartTransaction(
+                    [in] ISOLATIONLEVEL isoLevel,
+                    [in] long isoFlags,
+                    [in] LONG_PTR pOtherOptions,
+                    [in] LONG_PTR pulTransactionLevel);
+    };
+
+    //--- Command interfaces
+
+    [
+        odl,
+        uuid(0C733A63-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface ICommand : IUnknown
+    {
+        long _stdcall Cancel();
+        long _stdcall Execute(
+                    [in] LONG_PTR pUnkOuter,
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR pParams,
+                    [in] LONG_PTR pcRowsAffected,
+                    [in] LONG_PTR ppRowset);
+        long _stdcall GetDBSession(
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppSession);
+    };
+
+    [
+        odl,
+        uuid(0C733A27-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface ICommandText : ICommand
+    {
+        long _stdcall GetCommandText(
+                    [in] LONG_PTR pguidDialect,
+                    [in] LONG_PTR ppwszCommand);
+        long _stdcall SetCommandText(
+                    [in] LONG_PTR rguidDialect,
+                    [in] LONG_PTR pwszCommand);
+    };
+
+    [
+        odl,
+        uuid(0C733A79-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface ICommandProperties : IUnknown
+    {
+        long _stdcall GetProperties(
+                    [in] long cPropertyIDSets,
+                    [in] LONG_PTR rgPropertyIDSets,
+                    [in] LONG_PTR pcPropertySets,
+                    [in] LONG_PTR prgPropertySets);
+        long _stdcall SetProperties(
+                    [in] long cPropertySets,
+                    [in] LONG_PTR rgPropertySets);
+    };
+
+    [
+        odl,
+        uuid(0C733A64-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface ICommandWithParameters : IUnknown
+    {
+        long _stdcall GetParameterInfo(
+                    [in] LONG_PTR pcParams,
+                    [in] LONG_PTR prgParamInfo,
+                    [in] LONG_PTR ppNamesBuffer);
+        long _stdcall MapParameterNames(
+                    [in] DB_UPARAMS cParamNames,
+                    [in] LONG_PTR rgParamNames,
+                    [in] LONG_PTR rgParamOrdinals);
+        long _stdcall SetParameterInfo(
+                    [in] DB_UPARAMS cParams,
+                    [in] LONG_PTR rgParamOrdinals,
+                    [in] LONG_PTR rgParamBindInfo);
+    };
+
+    [
+        odl,
+        uuid(0C733A26-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface ICommandPrepare : IUnknown
+    {
+        long _stdcall Prepare([in] long cExpectedRuns);
+        long _stdcall Unprepare();
+    };
+
+    [
+        odl,
+        uuid(0C733A90-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IMultipleResults : IUnknown
+    {
+        long _stdcall GetResult(
+                    [in] LONG_PTR pUnkOuter,
+                    [in] DBRESULTFLAG lResultFlag,
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR pcRowsAffected,
+                    [in] LONG_PTR ppRowset);
+    };
+
+    //--- Rowset interfaces
+
+    [
+        odl,
+        uuid(0C733A8C-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IAccessor : IUnknown
+    {
+        long _stdcall AddRefAccessor(
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pcRefCount);
+        long _stdcall CreateAccessor(
+                    [in] DBACCESSORFLAGSENUM dwAccessorFlags,
+                    [in] DBCOUNTITEM cBindings,
+                    [in] LONG_PTR rgBindings,
+                    [in] DBLENGTH cbRowSize,
+                    [in] LONG_PTR phAccessor,
+                    [in] LONG_PTR rgStatus);
+        long _stdcall GetBindings(
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pdwAccessorFlags,
+                    [in] LONG_PTR pcBindings,
+                    [in] LONG_PTR prgBindings);
+        long _stdcall ReleaseAccessor(
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pcRefCount);
+    };
+
+    [
+        odl,
+        uuid(0C733A11-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IColumnsInfo : IUnknown
+    {
+        long _stdcall GetColumnInfo(
+                    [in] LONG_PTR pcColumns,
+                    [in] LONG_PTR prgInfo,
+                    [in] LONG_PTR ppStringsBuffer);
+        long _stdcall MapColumnIDs(
+                    [in] DBORDINAL cColumnIDs,
+                    [in] LONG_PTR rgColumnIDs,
+                    [in] LONG_PTR rgColumns);
+    };
+
+    [
+        odl,
+        uuid(0C733A10-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IColumnsRowset : IUnknown
+    {
+        long _stdcall GetAvailableColumns(
+                    [in] LONG_PTR pcOptColumns,
+                    [in] LONG_PTR prgOptColumns);
+        long _stdcall GetColumnsRowset(
+                    [in] LONG_PTR pUnkOuter,
+                    [in] DBORDINAL cOptColumns,
+                    [in] LONG_PTR rgOptColumns,
+                    [in] LONG_PTR riid,
+                    [in] long cPropertySets,
+                    [in] LONG_PTR rgPropertySets,
+                    [in] LONG_PTR ppColRowset);
+    };
+
+    [
+        odl,
+        uuid(0C733A88-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IConvertType : IUnknown
+    {
+        long _stdcall CanConvert(
+                    [in] DBTYPEENUM wFromType,
+                    [in] DBTYPEENUM wToType,
+                    [in] DBCONVERTFLAGSENUM dwConvertFlags);
+    };
+
+    [
+        odl,
+        uuid(0C733A7C-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowset : IUnknown
+    {
+        long _stdcall AddRefRows(
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rghRows,
+                    [in] LONG_PTR rgRefCounts,
+                    [in] LONG_PTR rgRowStatus);
+        long _stdcall GetData(
+                    [in] HROW hRow,
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pData);
+        long _stdcall GetNextRows(
+                    [in] HCHAPTER hReserved,
+                    [in] DBROWOFFSET lRowsOffset,
+                    [in] DBROWCOUNT cRows,
+                    [in] LONG_PTR pcRowsObtained,
+                    [in] LONG_PTR prghRows);
+        long _stdcall ReleaseRows(
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rghRows,
+                    [in] LONG_PTR rgRowOptions,
+                    [in] LONG_PTR rgRefCounts,
+                    [in] LONG_PTR rgRowStatus);
+        long _stdcall RestartPosition([in] HCHAPTER hReserved);
+    };
+
+    [
+        odl,
+        uuid(0C733A55-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetInfo : IUnknown
+    {
+        long _stdcall GetProperties(
+                    [in] long cPropertyIDSets,
+                    [in] LONG_PTR rgPropertyIDSets,
+                    [in] LONG_PTR pcPropertySets,
+                    [in] LONG_PTR prgPropertySets);
+        long _stdcall GetReferencedRowset(
+                    [in] DBORDINAL iOrdinal,
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppReferencedRowset);
+        long _stdcall GetSpecification(
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppSpecification);
+    };
+
+    [
+        odl,
+        uuid(0C733A7D-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetLocate : IRowset
+    {
+        long _stdcall Compare(
+                    [in] HCHAPTER hReserved,
+                    [in] DBBKMARK cbBookmark1,
+                    [in] LONG_PTR pBookmark1,
+                    [in] DBBKMARK cbBookmark2,
+                    [in] LONG_PTR pBookmark2,
+                    [in] LONG_PTR pComparison);
+        long _stdcall GetRowsAt(
+                    [in] HWATCHREGION hReserved1,
+                    [in] HCHAPTER hReserved2,
+                    [in] DBBKMARK cbBookmark,
+                    [in] LONG_PTR pBookmark,
+                    [in] DBROWOFFSET lRowsOffset,
+                    [in] DBROWCOUNT cRows,
+                    [in] LONG_PTR pcRowsObtained,
+                    [in] LONG_PTR prghRows);
+        long _stdcall GetRowsByBookmark(
+                    [in] HCHAPTER hReserved,
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rgcbBookmarks,
+                    [in] LONG_PTR rgpBookmarks,
+                    [in] LONG_PTR rghRows,
+                    [in] LONG_PTR rgRowStatus);
+        long _stdcall Hash(
+                    [in] HCHAPTER hReserved,
+                    [in] DBBKMARK cBookmarks,
+                    [in] LONG_PTR rgcbBookmarks,
+                    [in] LONG_PTR rgpBookmarks,
+                    [in] LONG_PTR rgHashedValues,
+                    [in] LONG_PTR rgBookmarkStatus);
+    };
+
+    [
+        odl,
+        uuid(0C733A7E-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetScroll : IRowsetLocate
+    {
+        long _stdcall GetApproximatePosition(
+                    [in] HCHAPTER hReserved,
+                    [in] DBBKMARK cbBookmark,
+                    [in] LONG_PTR pBookmark,
+                    [in] LONG_PTR pulPosition,
+                    [in] LONG_PTR pcRows);
+        long _stdcall GetRowsAtRatio(
+                    [in] HWATCHREGION hReserved1,
+                    [in] HCHAPTER hReserved2,
+                    [in] DBCOUNTITEM ulNumerator,
+                    [in] DBCOUNTITEM ulDenominator,
+                    [in] DBROWCOUNT cRows,
+                    [in] LONG_PTR pcRowsObtained,
+                    [in] LONG_PTR prghRows);
+    };
+
+    [
+        odl,
+        uuid(0C733A09-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetIdentity : IUnknown
+    {
+        long _stdcall IsSameRow(
+                    [in] HROW hThisRow,
+                    [in] HROW hThatRow);
+    };
+
+    [
+        odl,
+        uuid(0C733AC2-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetBookmark : IUnknown
+    {
+        long _stdcall PositionOnBookmark(
+                    [in] HCHAPTER hChapter,
+                    [in] DBBKMARK cbBookmark,
+                    [in] LONG_PTR pBookmark);
+    };
+
+    [
+        odl,
+        uuid(0C733A93-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IChapteredRowset : IUnknown
+    {
+        long _stdcall AddRefChapter(
+                    [in] HCHAPTER hChapter,
+                    [in] LONG_PTR pcRefCount);
+        long _stdcall ReleaseChapter(
+                    [in] HCHAPTER hChapter,
+                    [in] LONG_PTR pcRefCount);
+    };
+
+    [
+        odl,
+        uuid(0C733A83-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetNotify : IUnknown
+    {
+        long _stdcall OnFieldChange(
+                    [in] LONG_PTR pRowset,
+                    [in] HROW hRow,
+                    [in] DBORDINAL cColumns,
+                    [in] LONG_PTR rgColumns,
+                    [in] DBREASONENUM eReason,
+                    [in] DBEVENTPHASEENUM ePhase,
+                    [in] long fCantDeny);
+        long _stdcall OnRowChange(
+                    [in] LONG_PTR pRowset,
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rghRows,
+                    [in] DBREASONENUM eReason,
+                    [in] DBEVENTPHASEENUM ePhase,
+                    [in] long fCantDeny);
+        long _stdcall OnRowsetChange(
+                    [in] LONG_PTR pRowset,
+                    [in] DBREASONENUM eReason,
+                    [in] DBEVENTPHASEENUM ePhase,
+                    [in] long fCantDeny);
+    };
+
+    [
+        odl,
+        uuid(0C733A05-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetChange : IUnknown
+    {
+        long _stdcall DeleteRows(
+                    [in] HCHAPTER hReserved,
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rghRows,
+                    [in] LONG_PTR rgRowStatus);
+        long _stdcall SetData(
+                    [in] HROW hRow,
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pData);
+        long _stdcall InsertRow(
+                    [in] HCHAPTER hReserved,
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pData,
+                    [in] LONG_PTR phRow);
+    };
+
+    [
+        odl,
+        uuid(0C733A6D-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetUpdate : IRowsetChange
+    {
+        long _stdcall GetOriginalData(
+                    [in] HROW hRow,
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pData);
+        long _stdcall GetPendingRows(
+                    [in] HCHAPTER hReserved,
+                    [in] long dwRowStatus,
+                    [in] LONG_PTR pcPendingRows,
+                    [in] LONG_PTR prgPendingRows,
+                    [in] LONG_PTR prgPendingStatus);
+        long _stdcall GetRowStatus(
+                    [in] HCHAPTER hReserved,
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rghRows,
+                    [in] LONG_PTR rgPendingStatus);
+        long _stdcall Undo(
+                    [in] HCHAPTER hReserved,
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rghRows,
+                    [in] LONG_PTR pcRowsUndone,
+                    [in] LONG_PTR prgRowsUndone,
+                    [in] LONG_PTR prgRowStatus);
+        long _stdcall Update(
+                    [in] HCHAPTER hReserved,
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rghRows,
+                    [in] LONG_PTR pcRows,
+                    [in] LONG_PTR prgRows,
+                    [in] LONG_PTR prgRowStatus);
+    };
+
+    [
+        odl,
+        uuid(0C733A84-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetResynch : IUnknown
+    {
+        long _stdcall GetVisibleData(
+                    [in] HROW hRow,
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pData);
+        long _stdcall ResynchRows(
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rghRows,
+                    [in] LONG_PTR pcRowsResynched,
+                    [in] LONG_PTR prghRowsResynched,
+                    [in] LONG_PTR prgRowStatus);
+    };
+
+    [
+        odl,
+        uuid(0C733AA9-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetRefresh : IUnknown
+    {
+        long _stdcall RefreshVisibleData(
+                    [in] HCHAPTER hChapter,
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR rghRows,
+                    [in] long fOverWrite,
+                    [in] LONG_PTR pcRowsRefreshed,
+                    [in] LONG_PTR prghRowsRefreshed,
+                    [in] LONG_PTR prgRowStatus);
+        long _stdcall GetLastVisibleData(
+                    [in] HROW hRow,
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pData);
+    };
+
+    [
+        odl,
+        uuid(0C733A9D-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetFind : IUnknown
+    {
+        long _stdcall FindNextRow(
+                    [in] HCHAPTER hChapter,
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pFindValue,
+                    [in] DBCOMPAREOPSENUM CompareOp,
+                    [in] DBBKMARK cbBookmark,
+                    [in] LONG_PTR pBookmark,
+                    [in] DBROWOFFSET lRowsOffset,
+                    [in] DBROWCOUNT cRows,
+                    [in] LONG_PTR pcRowsObtained,
+                    [in] LONG_PTR prghRows);
+    };
+
+    [
+        odl,
+        uuid(0C733A82-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetIndex : IUnknown
+    {
+        long _stdcall GetIndexInfo(
+                    [in] LONG_PTR pcKeyColumns,
+                    [in] LONG_PTR prgIndexColumnDesc,
+                    [in] LONG_PTR pcIndexPropertySets,
+                    [in] LONG_PTR prgIndexPropertySets);
+        long _stdcall Seek(
+                    [in] HACCESSOR hAccessor,
+                    [in] DBORDINAL cKeyValues,
+                    [in] LONG_PTR pData,
+                    [in] DBSEEKENUM dwSeekOptions);
+        long _stdcall SetRange(
+                    [in] HACCESSOR hAccessor,
+                    [in] DBORDINAL cStartKeyColumns,
+                    [in] LONG_PTR pStartData,
+                    [in] DBORDINAL cEndKeyColumns,
+                    [in] LONG_PTR pEndData,
+                    [in] DBRANGEENUM dwRangeOptions);
+    };
+
+    //--- Row position and views interfaces
+
+    [
+        odl,
+        uuid(0C733A94-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowPosition : IUnknown
+    {
+        long _stdcall ClearRowPosition();
+        long _stdcall GetRowPosition(
+                    [in] LONG_PTR phChapter,
+                    [in] LONG_PTR phRow,
+                    [in] LONG_PTR pdwPositionFlags);
+        long _stdcall GetRowset(
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppRowset);
+        long _stdcall Initialize([in] LONG_PTR pRowset);
+        long _stdcall SetRowPosition(
+                    [in] HCHAPTER hChapter,
+                    [in] HROW hRow,
+                    [in] DBPOSITIONFLAGSENUM dwPositionFlags);
+    };
+
+    [
+        odl,
+        uuid(0997A571-126E-11D0-9F8A-00A0C9A0631E)
+    ]
+    interface IRowPositionChange : IUnknown
+    {
+        long _stdcall OnRowPositionChange(
+                    [in] DBREASONENUM eReason,
+                    [in] DBEVENTPHASEENUM ePhase,
+                    [in] long fCantDeny);
+    };
+
+    [
+        odl,
+        uuid(0C733A99-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IRowsetView : IUnknown
+    {
+        long _stdcall CreateView(
+                    [in] LONG_PTR pUnkOuter,
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppView);
+        long _stdcall GetView(
+                    [in] HCHAPTER hChapter,
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR phChapterSource,
+                    [in] LONG_PTR ppView);
+    };
+
+    [
+        odl,
+        uuid(0C733A98-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IViewChapter : IUnknown
+    {
+        long _stdcall GetSpecification(
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppRowset);
+        long _stdcall OpenViewChapter(
+                    [in] HCHAPTER hSource,
+                    [in] LONG_PTR phViewChapter);
+    };
+
+    [
+        odl,
+        uuid(0C733A9B-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IViewFilter : IUnknown
+    {
+        long _stdcall GetFilter(
+                    [in] HACCESSOR hAccessor,
+                    [in] LONG_PTR pcRows,
+                    [in] LONG_PTR pCompareOps,
+                    [in] LONG_PTR pCriteriaData);
+        long _stdcall GetFilterBindings(
+                    [in] LONG_PTR pcBindings,
+                    [in] LONG_PTR prgBindings);
+        long _stdcall SetFilter(
+                    [in] HACCESSOR hAccessor,
+                    [in] DBCOUNTITEM cRows,
+                    [in] LONG_PTR CompareOps,
+                    [in] LONG_PTR pCriteriaData);
+    };
+
+    [
+        odl,
+        uuid(0C733A97-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IViewRowset : IUnknown
+    {
+        long _stdcall GetSpecification(
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppObject);
+        long _stdcall OpenViewRowset(
+                    [in] LONG_PTR pUnkOuter,
+                    [in] LONG_PTR riid,
+                    [in] LONG_PTR ppRowset);
+    };
+
+    [
+        odl,
+        uuid(0C733A9A-2A1C-11CE-ADE5-00AA0044773D)
+    ]
+    interface IViewSort : IUnknown
+    {
+        long _stdcall GetSortOrder(
+                    [in] LONG_PTR pcValues,
+                    [in] LONG_PTR prgColumns,
+                    [in] LONG_PTR prgOrders);
+        long _stdcall SetSortOrder(
+                    [in] DBORDINAL cValues,
+                    [in] LONG_PTR rgColumns,
+                    [in] LONG_PTR rgOrders);
+    };
+
+    //--- GUID strings (for IIDFromString/CLSIDFromString)
+
+    [
+        dllname("oledb32"),
+        helpstring("OLE DB GUID strings")
+    ]
+    module OledbGuids
+    {
+        const LPSTR STR_IID_IUnknown                    = "{00000000-0000-0000-C000-000000000046}";
+        const LPSTR STR_IID_ISupportErrorInfo           = "{DF0B3D60-548F-101B-8E65-08002B2BD119}";
+        const LPSTR STR_IID_IErrorInfo                  = "{1CF2B120-547D-101B-8E65-08002B2BD119}";
+        const LPSTR STR_IID_ICreateErrorInfo            = "{22F03340-547D-101B-8E65-08002B2BD119}";
+        const LPSTR STR_IID_IErrorRecords               = "{0C733A67-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IErrorLookup                = "{0C733A66-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_ISQLErrorInfo               = "{0C733A74-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IPersist                    = "{0000010C-0000-0000-C000-000000000046}";
+        const LPSTR STR_IID_ISequentialStream           = "{0C733A30-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IConnectionPointContainer   = "{B196B284-BAB4-101A-B69C-00AA00341D07}";
+        const LPSTR STR_IID_IConnectionPoint            = "{B196B286-BAB4-101A-B69C-00AA00341D07}";
+        const LPSTR STR_IID_IEnumConnectionPoints       = "{B196B285-BAB4-101A-B69C-00AA00341D07}";
+        const LPSTR STR_IID_IEnumConnections            = "{B196B287-BAB4-101A-B69C-00AA00341D07}";
+        const LPSTR STR_IID_IDataConvert                = "{0C733A8D-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IDCInfo                     = "{0C733A9C-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IDBInitialize               = "{0C733A8B-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IDBProperties               = "{0C733A8A-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IDBInfo                     = "{0C733A89-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IDBCreateSession            = "{0C733A5D-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IGetDataSource              = "{0C733A75-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IOpenRowset                 = "{0C733A69-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_ISessionProperties          = "{0C733A85-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IDBCreateCommand            = "{0C733A1D-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IDBSchemaRowset             = "{0C733A7B-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_ITransaction                = "{0FB15084-AF41-11CE-BD2B-204C4F4F5020}";
+        const LPSTR STR_IID_ITransactionOptions         = "{3A6AD9E0-23B9-11CF-AD60-00AA00A74CCD}";
+        const LPSTR STR_IID_ITransactionLocal           = "{0C733A5F-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_ICommand                    = "{0C733A63-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_ICommandText                = "{0C733A27-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_ICommandProperties          = "{0C733A79-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_ICommandWithParameters      = "{0C733A64-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_ICommandPrepare             = "{0C733A26-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IMultipleResults            = "{0C733A90-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IAccessor                   = "{0C733A8C-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IColumnsInfo                = "{0C733A11-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IColumnsRowset              = "{0C733A10-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IConvertType                = "{0C733A88-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowset                     = "{0C733A7C-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetInfo                 = "{0C733A55-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetLocate               = "{0C733A7D-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetScroll               = "{0C733A7E-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetIdentity             = "{0C733A09-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetBookmark             = "{0C733AC2-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IChapteredRowset            = "{0C733A93-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetNotify               = "{0C733A83-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetChange               = "{0C733A05-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetUpdate               = "{0C733A6D-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetResynch              = "{0C733A84-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetRefresh              = "{0C733AA9-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetFind                 = "{0C733A9D-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowsetIndex                = "{0C733A82-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowPosition                = "{0C733A94-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IRowPositionChange          = "{0997A571-126E-11D0-9F8A-00A0C9A0631E}";
+        const LPSTR STR_IID_IRowsetView                 = "{0C733A99-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IViewChapter                = "{0C733A98-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IViewFilter                 = "{0C733A9B-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IViewRowset                 = "{0C733A97-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IViewSort                   = "{0C733A9A-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_ADOConnectionConstruction15 = "{00000516-0000-0010-8000-00AA006D2EA4}";
+        const LPSTR STR_IID_ADOConnectionConstruction   = "{00000551-0000-0010-8000-00AA006D2EA4}";
+        const LPSTR STR_IID_ADORecordsetConstruction    = "{00000283-0000-0010-8000-00AA006D2EA4}";
+        const LPSTR STR_IID_ADOCommandConstruction      = "{00000517-0000-0010-8000-00AA006D2EA4}";
+        const LPSTR STR_CLSID_OLEDB_ENUMERATOR          = "{C8B522D0-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_CLSID_EXTENDEDERRORINFO         = "{C8B522CF-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_CLSID_MSDAVTM                   = "{0C733A8E-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_CLSID_OLEDB_CONVERSIONLIBRARY   = "{C8B522D1-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_CLSID_OLEDB_ROWPOSITIONLIBRARY  = "{2048EEE6-7FA2-11D0-9E6A-00A0C9138C29}";
+        const LPSTR STR_DBSCHEMA_TABLES_INFO            = "{C8B522E0-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_TRUSTEE               = "{C8B522E1-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_COLUMNALL             = "{C8B522F0-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_INDEXALL              = "{C8B522F1-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_TABLEALL              = "{C8B522F2-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_TRUSTEEALL            = "{C8B522F3-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_CONSTRAINTALL         = "{C8B522FA-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBGUID_DSO                      = "{C8B522F4-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBGUID_SESSION                  = "{C8B522F5-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBGUID_ROWSET                   = "{C8B522F6-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBGUID_ROW                      = "{C8B522F7-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBGUID_COMMAND                  = "{C8B522F8-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBGUID_STREAM                   = "{C8B522F9-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_CATALOGS               = "{C8B52211-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_COLUMNS                = "{C8B52214-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_INDEXES                = "{C8B5221E-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_PROCEDURES             = "{C8B52224-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_STATISTICS             = "{C8B52227-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_TABLES                 = "{C8B52229-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_PROVIDER_TYPES         = "{C8B5222C-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_VIEWS                  = "{C8B5222D-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_FOREIGN_KEYS           = "{C8B522C4-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBSCHEMA_PRIMARY_KEYS           = "{C8B522C5-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBCOL_SELFCOLUMNS               = "{C8B52231-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBCOL_SPECIALCOL                = "{C8B52232-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_COLUMN                = "{C8B522B9-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_DATASOURCE            = "{C8B522BA-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_DATASOURCEINFO        = "{C8B522BB-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_DBINIT                = "{C8B522BC-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_INDEX                 = "{C8B522BD-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_ROWSET                = "{C8B522BE-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_TABLE                 = "{C8B522BF-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_DATASOURCEALL         = "{C8B522C0-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_DATASOURCEINFOALL     = "{C8B522C1-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_ROWSETALL             = "{C8B522C2-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_SESSION               = "{C8B522C6-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_SESSIONALL            = "{C8B522C7-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_DBINITALL             = "{C8B522CA-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_PROPERTIESINERROR     = "{C8B522D4-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_VIEW                  = "{C8B522DF-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_VIEWALL               = "{C8B522FC-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_STREAM                = "{C8B522FD-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBPROPSET_STREAMALL             = "{C8B522FE-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBGUID_DBSQL                    = "{C8B521FB-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBGUID_DEFAULT                  = "{C8B521FB-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBGUID_SQL                      = "{C8B522D7-5CF3-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_DBCIDGUID                       = "{0C733A81-2A1C-11CE-ADE5-00AA0044773D}";
+    };
+};
