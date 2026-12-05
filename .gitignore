@@ -1,0 +1,14 @@
+# test databases contain customer data
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# VB6 build output and IDE state
+*.exe
+*.dll
+*.obj
+*.exp
+*.lib
+*.vbw
+*.log

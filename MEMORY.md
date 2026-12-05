@@ -44,11 +44,19 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
   - Read: parse ISO text; numeric values interpreted as **VB date serial** (not Julian); unparsable text → NULL.
   - Write: bind as ISO text `yyyy-mm-dd hh:nn:ss`.
 - `CHAR(n)`/`VARCHAR(n)`/`NVARCHAR(n)` → `adVarWChar(n)`; `BLOB` → `adLongVarBinary`.
+- `TEXT`/`CLOB` without size → `adLongVarWChar` (memo); `Open` option `TextColumnSize:=N` switches to fixed `adVarWChar(N)`.
+- `MONEY`, `CURRENCY` → `adCurrency`; `DECIMAL`, `NUMERIC` → `adDouble`.
 - Untyped expressions (e.g. in views) → infer from first non-NULL row, fallback `adVarWChar`.
 
 ## Target Grid Control
 
-- **Janus GridEx** (ActiveX for VB6). Note: `MSHFlexGrid` loads all rows when bound and is unsuitable; GridEx's bound-mode fetching and sort/filter/edit behavior must be verified in Stage 0.
+- **Janus GridEx 2000** as built from `C:\Work\Temp\DecompiledGridEX20` (branch `main`), used with `DataMode = jgexBound`. Its bound-mode fetching and sort/filter/edit behavior is read from that source code; a trace only confirms it. Note: `MSHFlexGrid` loads all rows when bound and is unsuitable.
+
+## Naming, Platform and Test Data
+
+- Project/DLL `OledbSqlite`, public class `cSqliteDb`; internal modules/classes prefixed `mdOsq*`/`cOsq*` (TC6's `sqlite3win32*` modules keep their names).
+- VB6 x86 first; twinBASIC x64 after stage 5. Write `LongPtr` for every pointer/handle from the start; the typelib stays x86-only until then.
+- Test data: real data from SQL Server database `Dreem20_Meik_2026_11_28` on server UCSDB (Windows login works) copied into SQLite: `usp_nom_Get_Contragents` (27 params, none defaulted, pass NULLs; wide result) and `usp_inv_Get_Documents` for the last 3 months up to 2026-11-28 (large). Test `.db` files contain customer data and stay out of git (`.gitignore`).
 
 ## VB6 & OLE DB Implementation Notes
 
@@ -58,15 +66,13 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 - Reuse Windows built-in `IDataConvert` (`msdadc.dll`) for type conversions and `CLSID_EXTENDEDERRORINFO` (`msdaer.dll`) for `cn.Errors`.
 - Key pitfalls to guard against: HROW refcounting vs LRU eviction, `CoTaskMemAlloc` memory ownership, `IRowsetNotify` reentrancy.
 
+## Stage Order (decided 2026-12-05)
+
+0 spike → 1 connection → 2 server-side tables read-only → 3 server-side tables updatable → 4 views (server-side snapshot, read-only) → 5 client-side (CCE) → 6 optional extras. Client-side is "as much as possible without complicating the code": reuse the stage-2 forward-only rowset + `IColumnsRowset`, no separate client rowset, no SQL pattern recognition in Command; CCE updates only if they reduce to parameterized commands; `@@IDENTITY`/Resync for `AddNew` are optional (stage 6). Details in `doc/PLAN.md` → Етапи.
+
 ## Stage 0 Spike — Hypotheses to Verify Before Coding
 
 1. `ADOConnectionConstruction15.WrapDSOandSession` with custom lightweight DSO/Session: exact QI and property calls ADO makes.
-2. Reference trace against Jet/ACE for `adCmdTableDirect` under both `adUseServer` and `adUseClient` (does CCE call `IOpenRowset` or rewrite to `SELECT * FROM t`? What exact query does CCE send for autoincrement after `AddNew` — `SELECT @@IDENTITY`?).
-3. Janus GridEx with `adUseServer` recordset: does `jgexBound` fetch only visible rows or cache all 100k rows internally? Does it call `rs.Sort`/`rs.Filter` (and does ADO delegate those to `IRowsetView` on server cursors)?
+2. Reference trace against Jet/ACE for `adCmdTableDirect` under `adUseServer`. The `adUseClient`/CCE trace (does CCE call `IOpenRowset` or rewrite to `SELECT * FROM t`? what does it send after `AddNew`?) is deferred to stage 5.
+3. Janus GridEx (DecompiledGridEX20 source) with `adUseServer` recordset: does `jgexBound` fetch only visible rows or cache all 100k rows internally? Does it call `rs.Sort`/`rs.Filter` (and does ADO delegate those to `IRowsetView` on server cursors)?
 4. `DBTYPE_I8` (`adBigInt`) behavior in VB6 `Field.Value` and Janus GridEx.
-
-## Open Questions
-
-1. Unbounded `TEXT`/`CLOB`: default to `adLongVarWChar` (memo) with optional `TextColumnSize:=N` for fixed `adVarWChar(N)`?
-2. `DECIMAL`/`NUMERIC`/`MONEY`: map to `adDouble` or `adCurrency`?
-3. Specific Janus GridEx version and `DataMode` (`jgexBound` vs `jgexUnbound`) in use.

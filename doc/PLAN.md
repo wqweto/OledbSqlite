@@ -38,6 +38,7 @@ Set GridEX1.ADORecordset = rs                           ' или Set GridEX1.Dat
 - **Release се компилира само от VB6 IDE с заредения add-in.** Headless `/make` прескача замяната и полученият бинарен файл вика winsqlite3.
 - **Вграждането става в проекта, който съдържа двата модула.** В отделна ActiveX DLL (основен вариант) SQLite е вграден статично с add-in-а (работи и на XP, reg-free манифест). Ако модулите се включат директно в EXE-то на приложението, то ползва `winsqlite3.dll` без add-in и без регистрация.
 - **Не са нужни `#If Win64`.** Декларациите вече са съвместими с VB6 x86 и twinBASIC x64 (`Currency` за int64 при x86, enum shim за `LongPtr`).
+- **x64 (twinBASIC) е за по-късно, след етап 5.** Кодът още отсега ползва `LongPtr` за всеки указател и handle и не разчита на x86 размери на структурите. Typelib-ът засега е само x86, а win64 вариант се прави заедно с x64 build-а.
 
 ---
 
@@ -64,16 +65,17 @@ Set GridEX1.ADORecordset = rs                           ' или Set GridEX1.Dat
 | `SMALLINT`, `INT2` / `TINYINT` | `adSmallInt` / `adUnsignedTinyInt` | |
 | `BIT`, `BOOL` | `adBoolean` | Като в RC6: стойност >= 1 е True |
 | `REAL`, `FLOAT`, `DOUBLE` | `adDouble` | |
-| `DECIMAL`, `NUMERIC`, `MONEY`, `CURRENCY` | `adDouble` или `adCurrency` | Уточнява се |
+| `MONEY`, `CURRENCY` | `adCurrency` | |
+| `DECIMAL`, `NUMERIC` | `adDouble` | SQLite ги пази като REAL или INTEGER |
 | съдържа `DATE` или `TIME` | `adDate` / `DBTYPE_DATE` | **Като в RC6.** Четене: ISO текст се парсва, число се тълкува като **VB date serial** (не julian), невалиден текст става NULL. Запис: ISO текст `yyyy-mm-dd hh:nn:ss` (като `GetDateString`/`BindVariant` в TC6) |
 | `CHAR(n)`, `VARCHAR(n)`, `NVARCHAR(n)` | `adVarWChar(n)` | |
-| `TEXT`, `CLOB` без размер | предложение: `adLongVarWChar` (memo), с опция `TextColumnSize:=N` за фиксиран `adVarWChar(N)` | Отворен въпрос |
+| `TEXT`, `CLOB` без размер | `adLongVarWChar` (memo) | С опция `TextColumnSize:=N` става фиксиран `adVarWChar(N)` |
 | `BLOB` | `adLongVarBinary` | |
 | без деклариран тип (често при views) | по първия не-NULL ред, fallback `adVarWChar` | |
 
 ### Grid: Janus GridEx
-Тестовият и целевият grid е **Janus GridEx** (ActiveX версията за VB6). В spike-а се проследява как GridEx работи с `adUseServer` recordset (срещу Jet/SQLOLEDB):
-- дали в bound режим (`DataMode = jgexBound`) чете само видимите редове през bookmarks/`AbsolutePosition`/`RecordCount`, или зарежда всичко в паметта си (ако зарежда всичко при `jgexBound`, трябва да проверим дали има virtual/unbound режим или property, което спира пълното кеширане);
+Тестовият и целевият grid е **Janus GridEx 2000**, build-ът от `C:\Work\Temp\DecompiledGridEX20` (клон `main`), в режим **`DataMode = jgexBound`**. Понеже имаме кода му, поведението се установява от кода, а trace-ът срещу Jet/SQLOLEDB само го потвърждава:
+- дали в bound режим чете само видимите редове през bookmarks/`AbsolutePosition`/`RecordCount`, или зарежда всичко в паметта си (ако зарежда всичко при `jgexBound`, трябва да проверим дали има virtual/unbound режим или property, което спира пълното кеширане);
 - дали при сортиране/групиране вика `rs.Sort`/`rs.Filter` или ги прави вътрешно;
 - как редактира (`Update` след всеки ред или batch) и дали слуша `IRowsetNotify` / ADO събития.
 
@@ -154,7 +156,7 @@ sequenceDiagram
 ### Специфично за CCE (`adUseClient` с редакция)
 - Метаданните от `IColumnsRowset` казват на CCE коя е базовата таблица и кой е ключът (rowid като скрита ключова колона или PK).
 - CCE генерира параметризирани `UPDATE … WHERE key=? [AND col=?]`. При 0 засегнати реда това е конфликт.
-- Новото rowid след `AddNew`: Command-ът разпознава `SELECT @@IDENTITY` и връща `last_insert_rowid()`. **Трябва да се провери с trace.**
+- Новото rowid след `AddNew` (напр. ако CCE праща `SELECT @@IDENTITY`) изисква Command-ът да разпознава SQL шаблони. Това е по желание (етап 6) и се прави само ако trace-ът покаже, че е нужно и е просто.
 
 ---
 
@@ -162,24 +164,32 @@ sequenceDiagram
 
 | # | Етап | Критерий за готовност |
 |---|---|---|
-| 0 | **Spike:** копиране на SQLite binding-а от TC6 (stubs, helper, cobj, `LinkBefore`), typelib с provider интерфейсите, рамка за lightweight COM обекти. Минимални DSO/Session с **trace** на всяко извикване при `WrapDSOandSession` и `rs.Open … adCmdTableDirect` (server и client). **Референтен trace с Jet/ACE**, който поддържа `adCmdTableDirect` и в двата режима | Знаем точно какво вика ADO/CCE. Потвърдено е, че `WrapDSOandSession` работи с наши обекти |
+Редът е: server-side таблици (четене, после редакция), views, накрая client-side. Всеки етап стъпва на кода от предишния и не въвежда нов вид rowset, освен ако не е неизбежно.
+
+| # | Етап | Критерий за готовност |
+|---|---|---|
+| 0 | **Spike:** копиране на SQLite binding-а от TC6 (stubs, helper, cobj, `LinkBefore`), рамка за lightweight COM обекти върху `typelib/OledbSqliteHelper.tlb` (готов). Минимални DSO/Session с **trace** на всяко извикване при `WrapDSOandSession` и `rs.Open … adCmdTableDirect` с `adUseServer`. **Референтен trace с Jet/ACE** за същото и за Janus GridEx, вързан към server-side recordset | Знаем какво вика ADO при server-side курсор и как GridEx чете от него. Потвърдено е, че `WrapDSOandSession` работи с наши обекти |
 | 1 | **Connection:** `cSqliteDb.Open`, pragma-ите, DSO/Session свойствата, транзакциите, Command за SQL без резултат (`cn.Execute "UPDATE …"`) | `cn.Properties`, `BeginTrans`/`CommitTrans`/`RollbackTrans`, `cn.Execute` |
-| 2 | **Server-side таблици, само за четене:** keyset rowset, `IRowsetLocate`/`IRowsetScroll`/`IRowsetIdentity`, LRU | `RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`. Janus GridEx върху 100 колони × 100k реда с памет ≈ бюджета |
-| 3 | **Client-side, само за четене:** forward-only rowset + `IColumnsRowset` | `adUseClient`: Sort, Filter, Find, Save, disconnected recordset |
-| 4 | **Views:** server-side snapshot в scratch базата, client-side forward-only | `rs.Open "v", cn, , , adCmdTableDirect` и в двата режима |
-| 5 | **Редакция server-side:** `IRowsetChange` + `IRowsetNotify` | Edit, AddNew и Delete от Janus GridEx и от код |
-| 6 | **Редакция client-side:** параметризиран Command, rows affected, SELECT за Resync, `@@IDENTITY` | `Update`, `UpdateBatch`, конфликти, AddNew с rowid |
-| 7 | По желание: `IRowsetUpdate`, `IRowsetFind`, `IRowsetIndex` (Seek), `IDBSchemaRowset`, `WITHOUT ROWID` таблици, скролиращи курсори за произволни SELECT-и | |
+| 2 | **Server-side таблици, само за четене:** keyset rowset, `IRowsetLocate`/`IRowsetScroll`/`IRowsetIdentity`, LRU, типовете през `IDataConvert`. `adOpenForwardOnly` като поточен rowset върху `sqlite3_step`, който етап 5 ползва наготово | `RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, forward-only четене. Janus GridEx върху 100 колони × 100k реда с памет ≈ бюджета |
+| 3 | **Server-side таблици с редакция:** `IRowsetChange` + `IRowsetNotify`, `adLockOptimistic` по rowid. Новите редове отиват в края на keyset-а, изтритите остават маркирани до затваряне | Edit, AddNew и Delete от Janus GridEx и от код, в и извън транзакция. `adLockPessimistic` се понижава до optimistic |
+| 4 | **Views (server-side):** static snapshot в scratch базата, само за четене. Snapshot-ът е таблица с rowid 1..N, затова се чете с rowset-а от етап 2 без масив с ключове | `rs.Open "v", cn, , , adCmdTableDirect` с `adUseServer`. GridEx върху голямо view |
+| 5 | **Client-side (CCE), колкото е евтино:** forward-only rowset от етап 2 + `IColumnsRowset`. Без отделен client-side rowset и без разпознаване на SQL шаблони. Четенето, Sort, Filter, Find и Save идват от CCE наготово. Редакция през CCE се прави, само ако се свежда до параметризирани команди (`ICommandWithParameters`, rows affected от `sqlite3_changes()`). Тук се прави и trace на CCE срещу Jet | Задължително: `adUseClient` върху таблици и views (Sort, Filter, Find, Save, disconnected recordset). По възможност: `Update`, `UpdateBatch` и `Delete` върху таблици с откриване на конфликти |
+| 6 | По желание: CCE `AddNew` с rowid (`@@IDENTITY`) и Resync, `IRowsetUpdate` (server-side `adLockBatchOptimistic`), `IRowsetFind`, `IRowsetIndex` (Seek), `IDBSchemaRowset`, `WITHOUT ROWID` таблици, скролиращи курсори за произволни SELECT-и, редакция на views | |
 
 ---
 
 ## Рискове
 - **`WrapDSOandSession` с чужди обекти:** документиран е, но ще се ползва нестандартно. Spike-ът трябва да покаже какво очаква ADO от DSO (инициализирано състояние, кои свойства).
-- **CCE + `adCmdTableDirect`:** дали CCE отваря през `IOpenRowset` или преобразува в `SELECT * FROM t` през Command. Поддържаме и двете, като Command-ът разпознава шаблона. Проверява се с trace срещу Jet.
+- **CCE + `adCmdTableDirect`:** дали CCE отваря през `IOpenRowset` или преобразува в `SELECT * FROM t` през Command. И двата пътя водят до forward-only rowset-а от етап 2, така че не е нужно разпознаване на шаблони. Проверява се с trace срещу Jet в етап 5.
 - **VB6 lightweight обекти:** success HRESULT-и, out параметри при грешка, reference counting на HROW-овете, reentrancy при `IRowsetNotify`.
 - **Snapshot на голямо view:** отнема време при отваряне и място на диска колкото резултата.
 
-## Отворени въпроси
-1. `TEXT` без размер: memo (`adLongVarWChar`) по подразбиране с опция `TextColumnSize`, съгласни ли сте?
-2. `DECIMAL`/`NUMERIC`/`MONEY`: `adDouble` или `adCurrency`?
-3. Коя версия на Janus GridEx (GridEX 2000 ActiveX?) и какъв `DataMode` ползвате (`jgexBound` или `jgexUnbound`)? При `jgexBound` ще проверим в spike-а дали GridEx сам не кешира всички 100k реда.
+## Именуване
+- Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteDb`.
+- Вътрешните модули и класове имат префикс `mdOsq*`/`cOsq*` (напр. `mdOsqRowset.bas`, `mdOsqSession.bas`), за да не се борят с кода на EXE-то, когато се вграждат. Изключение са `sqlite3win32*` модулите от TC6.
+
+## Тестови данни
+- Реални данни от SQL Server базата Meik на UCSDB (`Dreem20_Meik_2026_11_28`, Windows login), прехвърлени в SQLite:
+  - `usp_nom_Get_Contragents` с NULL за всичките 27 параметъра (широка таблица);
+  - `usp_inv_Get_Documents` за последните 3 месеца до 28.11.2026 (голям обем).
+- Тестовите `.db` файлове не влизат в git, защото съдържат клиентски данни.
