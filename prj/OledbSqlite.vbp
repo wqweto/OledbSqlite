@@ -20,6 +20,7 @@ Module=mdOsqSession; ..\src\mdOsqSession.bas
 Module=mdOsqCommand; ..\src\mdOsqCommand.bas
 Module=mdOsqRowset; ..\src\mdOsqRowset.bas
 Module=mdOsqStream; ..\src\mdOsqStream.bas
+Module=mdOsqSchema; ..\src\mdOsqSchema.bas
 Module=sqlite3win32stubs; ..\src\sqlite3win32stubs.bas
 Module=sqlite3win32helper; ..\src\sqlite3win32helper.bas
 Startup="(None)"

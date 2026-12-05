@@ -878,8 +878,14 @@ Private Sub TestExtras()
     AssertEqual vbNullString, pvUpdateError(rs), "update after Resync"
     rs.Close
     TraceLog "--- schema"
-    TestLog "  schema tables: " & pvSchemaInfo(cn, adSchemaTables)
-    TestLog "  schema columns: " & pvSchemaInfo(cn, adSchemaColumns)
+    AssertEqual "9|u:TABLE|vu:VIEW", pvSchemaInfo(cn, adSchemaTables, "TABLE_NAME", "TABLE_TYPE"), "schema tables"
+    AssertEqual "9|vu:VIEW", pvSchemaInfo(cn, adSchemaTables, "TABLE_NAME", "TABLE_TYPE", Restrictions:=Array(Empty, Empty, Empty, "VIEW")), "schema views"
+    AssertEqual "28|id:3|name:130|amount:6|created:7|flag:11|note:130", pvSchemaInfo(cn, adSchemaColumns, "COLUMN_NAME", "DATA_TYPE", Restrictions:=Array(Empty, Empty, "u")), "schema columns"
+    AssertEqual "28|name:50", pvSchemaInfo(cn, adSchemaColumns, "COLUMN_NAME", "CHARACTER_MAXIMUM_LENGTH", Restrictions:=Array(Empty, "main", "u", "name")), "schema column size"
+    AssertEqual "28|name:False", pvSchemaInfo(cn, adSchemaColumns, "COLUMN_NAME", "IS_NULLABLE", Restrictions:=Array(Empty, Empty, "u", "name")), "schema NOT NULL"
+    AssertEqual "8|id:1", pvSchemaInfo(cn, adSchemaPrimaryKeys, "COLUMN_NAME", "ORDINAL", Restrictions:=Array(Empty, Empty, "u")), "schema primary keys"
+    AssertEqual "9", pvSchemaInfo(cn, adSchemaTables, "TABLE_NAME", "TABLE_TYPE", Restrictions:=Array(Empty, "other")), "schema restriction without rows"
+    TestLog "  unsupported schema: " & pvSchemaInfo(cn, adSchemaIndexes, "TABLE_NAME", "INDEX_NAME")
     cn.Close
     Exit Sub
 EH:
@@ -1101,14 +1107,19 @@ EH:
     pvResyncError = "&H" & Hex$(Err.Number) & " " & Err.Description
 End Function
 
-Private Function pvSchemaInfo(cn As ADODB.Connection, ByVal eSchema As SchemaEnum) As String
+'--- field count, then name:value pairs of two fields for each row
+Private Function pvSchemaInfo(cn As ADODB.Connection, ByVal eSchema As SchemaEnum, sName As String, sValue As String, Optional Restrictions As Variant) As String
     Dim rs              As ADODB.Recordset
 
     On Error GoTo EH
-    Set rs = cn.OpenSchema(eSchema)
-    pvSchemaInfo = "fields=" & rs.Fields.Count
+    If IsMissing(Restrictions) Then
+        Set rs = cn.OpenSchema(eSchema)
+    Else
+        Set rs = cn.OpenSchema(eSchema, Restrictions)
+    End If
+    pvSchemaInfo = rs.Fields.Count
     Do While Not rs.EOF
-        pvSchemaInfo = pvSchemaInfo & "|" & rs.Fields(2).Value & vbNullString
+        pvSchemaInfo = pvSchemaInfo & "|" & rs.Fields(sName).Value & ":" & rs.Fields(sValue).Value
         rs.MoveNext
     Loop
     rs.Close

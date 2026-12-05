@@ -1589,18 +1589,15 @@ End Function
 '--- name and type of a column of the columns rowset
 Private Sub pvInitMetaColumn(uCol As UcsOsqColumn, ByVal lPropid As Long)
     Dim lType           As Long
-    Dim lSize           As Long
     Dim sName           As String
 
     lType = DBTYPE_WSTR
-    lSize = 128
     Select Case lPropid
     Case DBCOLUMN_IDNAME
         sName = "DBCOLUMN_IDNAME"
     Case DBCOLUMN_GUID
         sName = "DBCOLUMN_GUID"
         lType = DBTYPE_GUID
-        lSize = 16
     Case DBCOLUMN_PROPID
         sName = "DBCOLUMN_PROPID"
         lType = DBTYPE_UI4
@@ -1615,7 +1612,6 @@ Private Sub pvInitMetaColumn(uCol As UcsOsqColumn, ByVal lPropid As Long)
     Case DBCOLUMN_TYPEINFO
         sName = "DBCOLUMN_TYPEINFO"
         lType = DBTYPE_IUNKNOWN
-        lSize = PTR_SIZE
     Case DBCOLUMN_COLUMNSIZE
         sName = "DBCOLUMN_COLUMNSIZE"
         lType = DBTYPE_UI4
@@ -1643,18 +1639,8 @@ Private Sub pvInitMetaColumn(uCol As UcsOsqColumn, ByVal lPropid As Long)
         sName = "DBCOLUMN_ISAUTOINCREMENT"
         lType = DBTYPE_BOOL
     End Select
-    With uCol
-        .Name = sName
-        .DbType = lType
-        .IdPropid = lPropid
-        .Flags = DBCOLUMNFLAGS_ISNULLABLE Or DBCOLUMNFLAGS_MAYBENULL
-        If lType = DBTYPE_WSTR Then
-            .Size = lSize
-        Else
-            .Flags = .Flags Or DBCOLUMNFLAGS_ISFIXEDLENGTH
-            .Size = IIf(lType = DBTYPE_UI4, 4, IIf(lType = DBTYPE_BOOL Or lType = DBTYPE_UI2 Or lType = DBTYPE_I2, 2, lSize))
-        End If
-    End With
+    InitMetaColumn uCol, sName, lType
+    uCol.IdPropid = lPropid
 End Sub
 
 '--- value of a column of the columns rowset for column lIdx of this rowset

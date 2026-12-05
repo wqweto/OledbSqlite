@@ -35,6 +35,9 @@ Public Sub RegisterSessionVtables()
         pvAddr(AddressOf pvGetTransactionInfo), _
         pvAddr(AddressOf pvGetOptionsObject), _
         pvAddr(AddressOf pvStartTransaction)
+    ComRegisterInterface ucsIfcDBSchemaRowset, STR_IID_IDBSchemaRowset, "IDBSchemaRowset", _
+        pvAddr(AddressOf pvGetRowset), _
+        pvAddr(AddressOf pvGetSchemas)
 End Sub
 
 Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
@@ -146,4 +149,25 @@ Private Function pvStartTransaction(ByVal This As LongPtr, ByVal isoLevel As Lon
     Exit Function
 EH:
     pvStartTransaction = ComThunkError(STR_MODULE_NAME, "pvStartTransaction")
+End Function
+
+'=========================================================================
+' Interface IDBSchemaRowset
+'=========================================================================
+
+Private Function pvGetRowset(ByVal This As LongPtr, ByVal pUnkOuter As LongPtr, ByVal rguidSchema As LongPtr, ByVal cRestrictions As Long, ByVal rgRestrictions As LongPtr, ByVal riid As LongPtr, ByVal cPropertySets As Long, ByVal rgPropertySets As LongPtr, ByVal ppRowset As LongPtr) As Long
+    On Error GoTo EH
+    pvGetRowset = ComTrace("IDBSchemaRowset.GetRowset(" & IIf(rguidSchema <> 0, GuidToString(GuidFromPtr(rguidSchema)), "NULL") & ", " & cRestrictions & ")", _
+        pvGetOwner(This).frGetRowset(pUnkOuter, rguidSchema, cRestrictions, rgRestrictions, riid, cPropertySets, rgPropertySets, ppRowset))
+    Exit Function
+EH:
+    pvGetRowset = ComThunkError(STR_MODULE_NAME, "pvGetRowset")
+End Function
+
+Private Function pvGetSchemas(ByVal This As LongPtr, ByVal pcSchemas As LongPtr, ByVal prgSchemas As LongPtr, ByVal prgRestrictionSupport As LongPtr) As Long
+    On Error GoTo EH
+    pvGetSchemas = ComTrace("IDBSchemaRowset.GetSchemas", pvGetOwner(This).frGetSchemas(pcSchemas, prgSchemas, prgRestrictionSupport))
+    Exit Function
+EH:
+    pvGetSchemas = ComThunkError(STR_MODULE_NAME, "pvGetSchemas")
 End Function

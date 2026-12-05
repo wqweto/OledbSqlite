@@ -250,6 +250,32 @@ Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal 
     End If
 End Sub
 
+'--- name, type and size of a column of a metadata rowset (columns rowset, schema rowsets)
+Public Sub InitMetaColumn(uCol As UcsOsqColumn, sName As String, ByVal lType As Long, Optional ByVal Size As Long = 128)
+    With uCol
+        .Name = sName
+        .DbType = lType
+        .Flags = DBCOLUMNFLAGS_ISNULLABLE Or DBCOLUMNFLAGS_MAYBENULL
+        Select Case lType
+        Case DBTYPE_WSTR
+            .Size = Size
+        Case DBTYPE_GUID
+            .Size = 16
+        Case DBTYPE_DATE
+            .Size = 8
+        Case DBTYPE_UI4, DBTYPE_I4
+            .Size = 4
+        Case DBTYPE_IUNKNOWN
+            .Size = PTR_SIZE
+        Case Else
+            .Size = 2
+        End Select
+        If lType <> DBTYPE_WSTR Then
+            .Flags = .Flags Or DBCOLUMNFLAGS_ISFIXEDLENGTH
+        End If
+    End With
+End Sub
+
 '--- writes a Variant into consumer memory through one accessor binding, returns the DBSTATUS
 Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr, vValue As Variant) As Long
     Dim lType           As Long

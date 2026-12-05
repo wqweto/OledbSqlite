@@ -263,6 +263,50 @@ Friend Function frGetOptionsObject(ByVal lOptionsPtr As LongPtr) As Long
     frGetOptionsObject = E_NOTIMPL
 End Function
 
+'--- IDBSchemaRowset
+
+Friend Function frGetRowset( _
+            ByVal lUnkOuter As LongPtr, _
+            ByVal lSchemaPtr As LongPtr, _
+            ByVal lRestrictionCount As Long, _
+            ByVal lRestrictionsPtr As LongPtr, _
+            ByVal riid As LongPtr, _
+            ByVal lSetCount As Long, _
+            ByVal lSetsPtr As LongPtr, _
+            ByVal lRowsetPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetRowset"
+    Dim oRowset         As cOsqRowset
+
+    On Error GoTo EH
+    If lRowsetPtr = 0 Or lSchemaPtr = 0 Or (lRestrictionCount > 0 And lRestrictionsPtr = 0) Or (lSetCount > 0 And lSetsPtr = 0) Then
+        frGetRowset = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lRowsetPtr, 0
+    If lUnkOuter <> 0 Then
+        frGetRowset = DB_E_NOAGGREGATION
+        Exit Function
+    End If
+    frGetRowset = OpenSchemaRowset(Me, GuidFromPtr(lSchemaPtr), lRestrictionCount, lRestrictionsPtr, oRowset)
+    If frGetRowset < 0 Then
+        Exit Function
+    End If
+    frGetRowset = oRowset.frQueryInterface(riid, lRowsetPtr)
+    Exit Function
+EH:
+    frGetRowset = ComError(FUNC_NAME)
+End Function
+
+Friend Function frGetSchemas(ByVal lCountPtr As LongPtr, ByVal lSchemasPtr As LongPtr, ByVal lRestrictionsPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetSchemas"
+
+    On Error GoTo EH
+    frGetSchemas = GetSchemaList(lCountPtr, lSchemasPtr, lRestrictionsPtr)
+    Exit Function
+EH:
+    frGetSchemas = ComError(FUNC_NAME)
+End Function
+
 '=========================================================================
 ' Base class events
 '=========================================================================
@@ -270,7 +314,7 @@ End Function
 Private Sub Class_Initialize()
     Set m_oProps = New cOsqProperties
     InitSessionProps m_oProps
-    m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcOpenRowset, ucsIfcGetDataSource, ucsIfcSessionProperties, ucsIfcDBCreateCommand, ucsIfcTransactionLocal, ucsIfcSupportErrorInfo))
+    m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcOpenRowset, ucsIfcGetDataSource, ucsIfcSessionProperties, ucsIfcDBCreateCommand, ucsIfcTransactionLocal, ucsIfcDBSchemaRowset, ucsIfcSupportErrorInfo))
 End Sub
 
 Private Sub Class_Terminate()
