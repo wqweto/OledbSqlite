@@ -74,6 +74,20 @@ Private Type UcsOsqIndexColumn
     Descending                  As Boolean
 End Type
 
+Private Type UcsOsqChapter
+    RefCount                    As Long
+    Count                       As Long
+    Positions()                 As Long
+    Ranks()                     As Long
+    FetchRank                   As Long
+    Sorted                      As Boolean
+    Spec                        As Variant
+    Source                      As LongPtr
+    Where                       As String
+    Params()                    As Variant
+    ParamCount                  As Long
+End Type
+
 Private m_pHeader                   As LongPtr
 Private m_oSession                  As cOsqSession
 Private m_oCommand                  As cOsqCommand
@@ -114,6 +128,13 @@ Private m_bIndexable                As Boolean
 Private m_sIndexName                As String
 Private m_aIndexColumns()           As UcsOsqIndexColumn
 Private m_lIndexColumnCount         As Long
+Private m_bPositionalNames          As Boolean
+Private m_lKeysVersion              As Long
+Private m_lKeyIndexVersion          As Long
+Private m_bKeysAscending            As Boolean
+Private m_aKeyIndex()               As Long
+Private m_aChapters()               As UcsOsqChapter
+Private m_lChapterSlots             As Long
 
 '=========================================================================
 ' Error management
@@ -238,6 +259,7 @@ Friend Sub frInitStatement(oSession As cOsqSession, oCommand As cOsqCommand, ByV
     pvLoadColumns m_hStmt, 0, SampleTable:=False
     If m_eMode = ucsRsmKeyset Then
         pvCopyStatement hDb
+        m_bPositionalNames = True
         m_sRowid = "rowid"
         m_hBlockStmt = SqlitePrepare(hDb, "SELECT rowid, * FROM " & m_sTableSql & " WHERE rowid BETWEEN ?1 AND ?2")
         pvLoadKeys hDb
@@ -275,6 +297,139 @@ End Sub
 
 Friend Function frQueryInterface(ByVal riid As LongPtr, ByVal lObjectPtr As LongPtr) As Long
     frQueryInterface = ComQueryInterface(m_pHeader, riid, lObjectPtr)
+End Function
+
+Friend Sub frCopyColumnTypes(aTypes() As Long)
+    aTypes = m_aColumnTypes
+End Sub
+
+'--- column lOrdinal in SQL on m_sTableSql, a copied statement names its columns by position
+Friend Function frGetColumnExpr(ByVal lOrdinal As Long) As String
+    If m_bPositionalNames Then
+        frGetColumnExpr = "c" & lOrdinal
+    Else
+        frGetColumnExpr = QuoteIdentifier(m_aColumns(lOrdinal - 1).Name)
+    End If
+End Function
+
+'--- chapter of the rows matching sWhere (all rows when empty) in the order of sOrderBy, keyset order when empty,
+'--- limited to the rows of chapter hSource and in its order when there is no sOrderBy
+Friend Function frOpenChapter(sWhere As String, aParams() As Variant, ByVal lParamCount As Long, sOrderBy As String, ByVal hSource As LongPtr, vSpec As Variant, ByVal lChapterPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frOpenChapter"
+    Dim lSource         As Long
+    Dim sSql            As String
+    Dim hDb             As LongPtr
+    Dim hStmt           As LongPtr
+    Dim lIdx            As Long
+    Dim lResult         As Long
+    Dim aMarks()        As Long
+    Dim aOrder()        As Long
+    Dim lCount          As Long
+    Dim lPos            As Long
+    Dim lKept           As Long
+    Dim lChap           As Long
+
+    On Error GoTo EH
+    If lChapterPtr = 0 Then
+        frOpenChapter = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lChapterPtr, 0
+    frOpenChapter = pvGetChapterIndex(hSource, lSource)
+    If frOpenChapter < 0 Then
+        Exit Function
+    End If
+    sSql = "SELECT " & m_sRowid & " FROM " & m_sTableSql
+    If LenB(sWhere) <> 0 Then
+        sSql = sSql & " WHERE " & sWhere
+    End If
+    If LenB(sOrderBy) <> 0 Then
+        sSql = sSql & " ORDER BY " & sOrderBy & ", " & m_sRowid
+    End If
+    If TraceEnabled() Then
+        TraceLog "    chapter " & sSql
+    End If
+    hDb = m_oSession.frDbHandle
+    hStmt = SqlitePrepare(hDb, sSql)
+    For lIdx = 0 To lParamCount - 1
+        lResult = SqliteBindVariant(hStmt, lIdx + 1, aParams(lIdx))
+        If lResult <> SQLITE_OK Then
+            SqliteFinalize hStmt
+            On Error GoTo 0
+            Err.Raise SqliteGetHResult(lResult), , SqliteGetError(hDb, lResult)
+        End If
+    Next
+    '--- matching rows in query order, aMarks flags their keyset positions
+    ReDim aMarks(0 To m_lKeyCount) As Long
+    ReDim aOrder(0 To 1023) As Long
+    Do While SqliteStep(hDb, hStmt)
+        lPos = pvFindKeyPos(stub_sqlite3_column_int64(hStmt, 0))
+        If lPos > 0 Then
+            If aMarks(lPos) = 0 And Not pvIsDeletedPos(lPos) Then
+                lCount = lCount + 1
+                If lCount > UBound(aOrder) Then
+                    ReDim Preserve aOrder(0 To 2 * lCount) As Long
+                End If
+                aOrder(lCount) = lPos
+                aMarks(lPos) = lCount
+            End If
+        End If
+    Loop
+    SqliteFinalize hStmt
+    '--- unsorted rows keep the order of the source chapter or of the keyset
+    If LenB(sOrderBy) = 0 And lSource >= 0 Then
+        For lIdx = 1 To m_aChapters(lSource).Count
+            lPos = m_aChapters(lSource).Positions(lIdx)
+            If aMarks(lPos) <> 0 Then
+                lKept = lKept + 1
+                aOrder(lKept) = lPos
+            End If
+        Next
+    ElseIf LenB(sOrderBy) = 0 Then
+        For lPos = 1 To m_lKeyCount
+            If aMarks(lPos) <> 0 Then
+                lKept = lKept + 1
+                aOrder(lKept) = lPos
+            End If
+        Next
+    ElseIf lSource >= 0 Then
+        For lIdx = 1 To lCount
+            If pvGetChapterRank(lSource, aOrder(lIdx)) > 0 Then
+                lKept = lKept + 1
+                aOrder(lKept) = aOrder(lIdx)
+            End If
+        Next
+    Else
+        lKept = lCount
+    End If
+    lChap = pvAllocChapter()
+    With m_aChapters(lChap)
+        ReDim .Ranks(0 To m_lKeyCount) As Long
+        For lIdx = 1 To lKept
+            .Ranks(aOrder(lIdx)) = lIdx
+        Next
+        ReDim Preserve aOrder(0 To lKept) As Long
+        .Positions = aOrder
+        .Count = lKept
+        .FetchRank = 0
+        .Sorted = (LenB(sOrderBy) <> 0)
+        If lSource >= 0 Then
+            .Sorted = .Sorted Or m_aChapters(lSource).Sorted
+        End If
+        .Spec = vSpec
+        .Source = hSource
+        .Where = sWhere
+        .Params = aParams
+        .ParamCount = lParamCount
+        If TraceEnabled() Then
+            TraceLog "    chapter " & lChap + 1 & ": " & .Count & " rows"
+        End If
+    End With
+    PokePtr lChapterPtr, lChap + 1
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    frOpenChapter = ComError(FUNC_NAME)
 End Function
 
 '--- IRowset
@@ -381,8 +536,9 @@ EH:
     frGetData = ComError(FUNC_NAME)
 End Function
 
-Friend Function frGetNextRows(ByVal hReserved As LongPtr, ByVal lOffset As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
+Friend Function frGetNextRows(ByVal hChapter As LongPtr, ByVal lOffset As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frGetNextRows"
+    Dim lChap           As Long
     Dim lRank           As Long
     Dim lObtained       As Long
     Dim hRow            As LongPtr
@@ -397,22 +553,35 @@ Friend Function frGetNextRows(ByVal hReserved As LongPtr, ByVal lOffset As LongP
         frGetNextRows = pvFetchForward(lOffset, lCount, lObtainedPtr, lRowsPtr)
         Exit Function
     End If
-    If lCount = 0 Then
+    frGetNextRows = pvGetChapterIndex(hChapter, lChap)
+    If frGetNextRows < 0 Or lCount = 0 Then
         Exit Function
     End If
     '--- the fetch position is kept after a keyset position, so own deletes do not move it
-    lRank = m_lFetchPos - pvCountDeletedBefore(m_lFetchPos + 1) + lOffset
+    If lChap >= 0 Then
+        lRank = m_aChapters(lChap).FetchRank + lOffset
+    Else
+        lRank = m_lFetchPos - pvCountDeletedBefore(m_lFetchPos + 1) + lOffset
+    End If
     If lRank < 0 Then
         frGetNextRows = DB_E_BADSTARTPOSITION
         Exit Function
     End If
     If lCount > 0 Then
-        frGetNextRows = pvFetchKeyset(lRank + 1, lCount, lObtainedPtr, lRowsPtr)
+        frGetNextRows = pvFetchKeyset(lChap, lRank + 1, lCount, lObtainedPtr, lRowsPtr)
     Else
-        frGetNextRows = pvFetchKeyset(lRank, lCount, lObtainedPtr, lRowsPtr)
+        frGetNextRows = pvFetchKeyset(lChap, lRank, lCount, lObtainedPtr, lRowsPtr)
     End If
     lObtained = DerefPtr(lObtainedPtr)
-    If lObtained > 0 Then
+    If lChap >= 0 Then
+        If lObtained = 0 Then
+            m_aChapters(lChap).FetchRank = IIf(lCount > 0, m_aChapters(lChap).Count, 0)
+        ElseIf lCount > 0 Then
+            m_aChapters(lChap).FetchRank = lRank + lObtained
+        Else
+            m_aChapters(lChap).FetchRank = lRank - lObtained
+        End If
+    ElseIf lObtained > 0 Then
         hRow = DerefPtr(DerefPtr(lRowsPtr) + (lObtained - 1) * PTR_SIZE)
         m_lFetchPos = m_aRows(hRow - 1).Position + IIf(lCount > 0, 0, -1)
     ElseIf lCount > 0 Then
@@ -457,10 +626,21 @@ Friend Function frReleaseRows(ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr
     frReleaseRows = pvGetResult(lGood, lBad)
 End Function
 
-Friend Function frRestartPosition(ByVal hReserved As LongPtr) As Long
+Friend Function frRestartPosition(ByVal hChapter As LongPtr) As Long
     Const FUNC_NAME     As String = "frRestartPosition"
+    Dim lChap           As Long
 
     On Error GoTo EH
+    If m_eMode = ucsRsmKeyset Then
+        frRestartPosition = pvGetChapterIndex(hChapter, lChap)
+        If frRestartPosition < 0 Then
+            Exit Function
+        End If
+        If lChap >= 0 Then
+            m_aChapters(lChap).FetchRank = 0
+            Exit Function
+        End If
+    End If
     If m_eMode = ucsRsmForward And Not m_bStatic Then
         If m_lFetchPos = 0 And Not m_bEof Then
             Exit Function
@@ -477,13 +657,21 @@ End Function
 
 '--- IRowsetLocate
 
-Friend Function frCompare(ByVal hReserved As LongPtr, ByVal lSize1 As LongPtr, ByVal lBookmark1Ptr As LongPtr, ByVal lSize2 As LongPtr, ByVal lBookmark2Ptr As LongPtr, ByVal lComparisonPtr As LongPtr) As Long
+'--- rows of a chapter compare by their rank in it
+Friend Function frCompare(ByVal hChapter As LongPtr, ByVal lSize1 As LongPtr, ByVal lBookmark1Ptr As LongPtr, ByVal lSize2 As LongPtr, ByVal lBookmark2Ptr As LongPtr, ByVal lComparisonPtr As LongPtr) As Long
+    Dim lChap           As Long
     Dim lPos1           As Long
     Dim lPos2           As Long
+    Dim lRank1          As Long
+    Dim lRank2          As Long
     Dim lResult         As Long
 
     If lComparisonPtr = 0 Then
         frCompare = E_INVALIDARG
+        Exit Function
+    End If
+    frCompare = pvGetChapterIndex(hChapter, lChap)
+    If frCompare < 0 Then
         Exit Function
     End If
     frCompare = pvGetBookmarkPos(lSize1, lBookmark1Ptr, lPos1)
@@ -493,6 +681,14 @@ Friend Function frCompare(ByVal hReserved As LongPtr, ByVal lSize1 As LongPtr, B
     frCompare = pvGetBookmarkPos(lSize2, lBookmark2Ptr, lPos2)
     If frCompare < 0 Then
         Exit Function
+    End If
+    If lChap >= 0 Then
+        lRank1 = pvGetChapterRank(lChap, lPos1)
+        lRank2 = pvGetChapterRank(lChap, lPos2)
+        If lRank1 > 0 And lRank2 > 0 Then
+            lPos1 = lRank1
+            lPos2 = lRank2
+        End If
     End If
     '--- DBBMK_FIRST/DBBMK_LAST compare only for equality
     If lSize1 = 1 Or lSize2 = 1 Then
@@ -511,8 +707,9 @@ Friend Function frCompare(ByVal hReserved As LongPtr, ByVal lSize1 As LongPtr, B
     PokeLong lComparisonPtr, lResult
 End Function
 
-Friend Function frGetRowsAt(ByVal hReserved1 As LongPtr, ByVal hReserved2 As LongPtr, ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lOffset As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
+Friend Function frGetRowsAt(ByVal hReserved As LongPtr, ByVal hChapter As LongPtr, ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lOffset As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frGetRowsAt"
+    Dim lChap           As Long
     Dim lRank           As Long
 
     On Error GoTo EH
@@ -521,18 +718,23 @@ Friend Function frGetRowsAt(ByVal hReserved1 As LongPtr, ByVal hReserved2 As Lon
         Exit Function
     End If
     PokePtr lObtainedPtr, 0
-    frGetRowsAt = pvGetBookmarkRank(lSize, lBookmarkPtr, lOffset, lRank)
+    frGetRowsAt = pvGetChapterIndex(hChapter, lChap)
+    If frGetRowsAt < 0 Then
+        Exit Function
+    End If
+    frGetRowsAt = pvGetBookmarkRank(lChap, lSize, lBookmarkPtr, lOffset, lRank)
     If frGetRowsAt < 0 Or lCount = 0 Then
         Exit Function
     End If
-    frGetRowsAt = pvFetchKeyset(lRank, lCount, lObtainedPtr, lRowsPtr)
+    frGetRowsAt = pvFetchKeyset(lChap, lRank, lCount, lObtainedPtr, lRowsPtr)
     Exit Function
 EH:
     frGetRowsAt = ComError(FUNC_NAME)
 End Function
 
-Friend Function frGetRowsByBookmark(ByVal hReserved As LongPtr, ByVal lCount As LongPtr, ByVal lSizesPtr As LongPtr, ByVal lBookmarksPtr As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lStatusPtr As LongPtr) As Long
+Friend Function frGetRowsByBookmark(ByVal hChapter As LongPtr, ByVal lCount As LongPtr, ByVal lSizesPtr As LongPtr, ByVal lBookmarksPtr As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lStatusPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frGetRowsByBookmark"
+    Dim lChap           As Long
     Dim lIdx            As Long
     Dim lSize           As LongPtr
     Dim lPos            As Long
@@ -542,7 +744,9 @@ Friend Function frGetRowsByBookmark(ByVal hReserved As LongPtr, ByVal lCount As 
     Dim lBad            As Long
 
     On Error GoTo EH
-    If lCount = 0 Then
+    '--- bookmarks are keyset positions, valid in every chapter
+    frGetRowsByBookmark = pvGetChapterIndex(hChapter, lChap)
+    If frGetRowsByBookmark < 0 Or lCount = 0 Then
         Exit Function
     End If
     If lSizesPtr = 0 Or lBookmarksPtr = 0 Or lRowsPtr = 0 Then
@@ -579,7 +783,8 @@ EH:
     frGetRowsByBookmark = ComError(FUNC_NAME)
 End Function
 
-Friend Function frHash(ByVal hReserved As LongPtr, ByVal lCount As LongPtr, ByVal lSizesPtr As LongPtr, ByVal lBookmarksPtr As LongPtr, ByVal lHashesPtr As LongPtr, ByVal lStatusPtr As LongPtr) As Long
+Friend Function frHash(ByVal hChapter As LongPtr, ByVal lCount As LongPtr, ByVal lSizesPtr As LongPtr, ByVal lBookmarksPtr As LongPtr, ByVal lHashesPtr As LongPtr, ByVal lStatusPtr As LongPtr) As Long
+    Dim lChap           As Long
     Dim lIdx            As Long
     Dim lSize           As LongPtr
     Dim lPos            As Long
@@ -587,7 +792,8 @@ Friend Function frHash(ByVal hReserved As LongPtr, ByVal lCount As LongPtr, ByVa
     Dim lGood           As Long
     Dim lBad            As Long
 
-    If lCount = 0 Then
+    frHash = pvGetChapterIndex(hChapter, lChap)
+    If frHash < 0 Or lCount = 0 Then
         Exit Function
     End If
     If lSizesPtr = 0 Or lBookmarksPtr = 0 Or lHashesPtr = 0 Then
@@ -618,29 +824,35 @@ End Function
 
 '--- IRowsetScroll
 
-Friend Function frGetApproximatePosition(ByVal hReserved As LongPtr, ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lPositionPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
+Friend Function frGetApproximatePosition(ByVal hChapter As LongPtr, ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lPositionPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
+    Dim lChap           As Long
     Dim lRank           As Long
 
+    frGetApproximatePosition = pvGetChapterIndex(hChapter, lChap)
+    If frGetApproximatePosition < 0 Then
+        Exit Function
+    End If
     If lSize <> 0 Then
-        frGetApproximatePosition = pvGetBookmarkRank(lSize, lBookmarkPtr, 0, lRank)
+        frGetApproximatePosition = pvGetBookmarkRank(lChap, lSize, lBookmarkPtr, 0, lRank)
         If frGetApproximatePosition < 0 Then
             Exit Function
         End If
-        If lRank > pvGetRowCount() Then
-            lRank = pvGetRowCount()
+        If lRank > pvGetRowCount(lChap) Then
+            lRank = pvGetRowCount(lChap)
         End If
         If lPositionPtr <> 0 Then
             PokePtr lPositionPtr, lRank
         End If
     End If
     If lRowsPtr <> 0 Then
-        PokePtr lRowsPtr, pvGetRowCount()
+        PokePtr lRowsPtr, pvGetRowCount(lChap)
     End If
 End Function
 
-Friend Function frGetRowsAtRatio(ByVal hReserved1 As LongPtr, ByVal hReserved2 As LongPtr, ByVal lNumerator As LongPtr, ByVal lDenominator As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
+Friend Function frGetRowsAtRatio(ByVal hReserved As LongPtr, ByVal hChapter As LongPtr, ByVal lNumerator As LongPtr, ByVal lDenominator As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frGetRowsAtRatio"
-    Dim lPos            As Long
+    Dim lChap           As Long
+    Dim lRank           As Long
 
     On Error GoTo EH
     If lObtainedPtr = 0 Or lRowsPtr = 0 Then
@@ -648,6 +860,10 @@ Friend Function frGetRowsAtRatio(ByVal hReserved1 As LongPtr, ByVal hReserved2 A
         Exit Function
     End If
     PokePtr lObtainedPtr, 0
+    frGetRowsAtRatio = pvGetChapterIndex(hChapter, lChap)
+    If frGetRowsAtRatio < 0 Then
+        Exit Function
+    End If
     If lDenominator = 0 Or lNumerator < 0 Or lNumerator > lDenominator Then
         frGetRowsAtRatio = DB_E_BADRATIO
         Exit Function
@@ -655,14 +871,119 @@ Friend Function frGetRowsAtRatio(ByVal hReserved1 As LongPtr, ByVal hReserved2 A
     If lCount = 0 Then
         Exit Function
     End If
-    lPos = Int(CDbl(lNumerator) * pvGetRowCount() / lDenominator)
+    lRank = Int(CDbl(lNumerator) * pvGetRowCount(lChap) / lDenominator)
     If lCount > 0 Then
-        lPos = lPos + 1
+        lRank = lRank + 1
     End If
-    frGetRowsAtRatio = pvFetchKeyset(lPos, lCount, lObtainedPtr, lRowsPtr)
+    frGetRowsAtRatio = pvFetchKeyset(lChap, lRank, lCount, lObtainedPtr, lRowsPtr)
     Exit Function
 EH:
     frGetRowsAtRatio = ComError(FUNC_NAME)
+End Function
+
+'--- IRowsetView
+
+Friend Function frCreateView(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal lViewPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frCreateView"
+    Dim oView           As cOsqView
+
+    On Error GoTo EH
+    If lViewPtr = 0 Then
+        frCreateView = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lViewPtr, 0
+    If lUnkOuter <> 0 Then
+        frCreateView = DB_E_NOAGGREGATION
+        Exit Function
+    End If
+    Set oView = New cOsqView
+    frCreateView = oView.frInit(Me, riid, lViewPtr)
+    Exit Function
+EH:
+    frCreateView = ComError(FUNC_NAME)
+End Function
+
+'--- a new view with the filter and sort that opened the chapter
+Friend Function frGetView(ByVal hChapter As LongPtr, ByVal riid As LongPtr, ByVal lSourcePtr As LongPtr, ByVal lViewPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetView"
+    Dim lChap           As Long
+    Dim oView           As cOsqView
+
+    On Error GoTo EH
+    If lSourcePtr = 0 Or lViewPtr = 0 Then
+        frGetView = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lSourcePtr, 0
+    PokePtr lViewPtr, 0
+    frGetView = pvGetChapterIndex(hChapter, lChap)
+    If frGetView < 0 Then
+        Exit Function
+    End If
+    If lChap < 0 Then
+        frGetView = DB_E_NOTFOUND
+        Exit Function
+    End If
+    Set oView = New cOsqView
+    oView.frSetSpec m_aChapters(lChap).Spec
+    frGetView = oView.frInit(Me, riid, lViewPtr)
+    If frGetView >= 0 Then
+        PokePtr lSourcePtr, m_aChapters(lChap).Source
+    End If
+    Exit Function
+EH:
+    frGetView = ComError(FUNC_NAME)
+End Function
+
+'--- IChapteredRowset
+
+Friend Function frAddRefChapter(ByVal hChapter As LongPtr, ByVal lRefCountPtr As LongPtr) As Long
+    Dim lChap           As Long
+
+    frAddRefChapter = pvGetChapterIndex(hChapter, lChap)
+    If frAddRefChapter < 0 Then
+        Exit Function
+    End If
+    If lChap < 0 Then
+        frAddRefChapter = DB_E_BADCHAPTER
+        Exit Function
+    End If
+    With m_aChapters(lChap)
+        .RefCount = .RefCount + 1
+        If lRefCountPtr <> 0 Then
+            PokeLong lRefCountPtr, .RefCount
+        End If
+    End With
+End Function
+
+Friend Function frReleaseChapter(ByVal hChapter As LongPtr, ByVal lRefCountPtr As LongPtr) As Long
+    Dim lChap           As Long
+
+    frReleaseChapter = pvGetChapterIndex(hChapter, lChap)
+    If frReleaseChapter < 0 Then
+        Exit Function
+    End If
+    If lChap < 0 Then
+        frReleaseChapter = DB_E_BADCHAPTER
+        Exit Function
+    End If
+    With m_aChapters(lChap)
+        .RefCount = .RefCount - 1
+        If lRefCountPtr <> 0 Then
+            PokeLong lRefCountPtr, .RefCount
+        End If
+        If .RefCount = 0 Then
+            Erase .Positions
+            Erase .Ranks
+            Erase .Params
+            .Spec = Empty
+            .Count = 0
+            .Source = 0
+            .Where = vbNullString
+            .ParamCount = 0
+        End If
+    End With
 End Function
 
 '--- IAccessor
@@ -1039,8 +1360,10 @@ EH:
     frSetData = ComError(FUNC_NAME)
 End Function
 
-Friend Function frInsertRow(ByVal hReserved As LongPtr, ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr, ByVal lRowPtr As LongPtr) As Long
+'--- a row inserted into a chapter is appended to it
+Friend Function frInsertRow(ByVal hChapter As LongPtr, ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr, ByVal lRowPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frInsertRow"
+    Dim lChap           As Long
     Dim aOrdinals()     As Long
     Dim aValues()       As Variant
     Dim lCount          As Long
@@ -1051,6 +1374,10 @@ Friend Function frInsertRow(ByVal hReserved As LongPtr, ByVal hAccessor As LongP
     On Error GoTo EH
     If lRowPtr <> 0 Then
         PokePtr lRowPtr, 0
+    End If
+    frInsertRow = pvGetChapterIndex(hChapter, lChap)
+    If frInsertRow < 0 Then
+        Exit Function
     End If
     frInsertRow = pvCheckAccessor(hAccessor, lDataPtr)
     If frInsertRow < 0 Then
@@ -1067,12 +1394,17 @@ Friend Function frInsertRow(ByVal hReserved As LongPtr, ByVal hAccessor As LongP
     End If
     m_aKeys(m_lKeyCount) = 0
     m_lKeyCount = m_lKeyCount + 1
+    m_lKeysVersion = m_lKeysVersion + 1
     lPos = m_lKeyCount
     lPend = pvAddPending(lPos, DBPENDINGSTATUS_NEW)
     For lIdx = 0 To lCount - 1
         m_aPending(lPend).Values(aOrdinals(lIdx) - 1) = aValues(lIdx)
         m_aPending(lPend).Changed(aOrdinals(lIdx) - 1) = True
     Next
+    '--- written rows leave the chapters whose filter they do not match
+    If lChap >= 0 Then
+        pvAppendToChapter lChap, lPos
+    End If
     If Not m_bDeferred Then
         pvApplyImmediate lPend
     End If
@@ -1444,6 +1776,7 @@ Friend Function frSetIndex(ByVal lIndexIdPtr As LongPtr) As Long
     Dim lLive           As Long
     Dim aRowids()       As Currency
     Dim lIdx            As Long
+    Dim aOldKeys()      As Currency
 
     On Error GoTo EH
     If lIndexIdPtr <> 0 Then
@@ -1474,6 +1807,7 @@ Friend Function frSetIndex(ByVal lIndexIdPtr As LongPtr) As Long
             .BlockSlot = -1
         End With
     Next
+    aOldKeys = m_aKeys
     pvLoadKeys m_oSession.frDbHandle
     m_lDeletedCount = 0
     pvInitBlocks
@@ -1483,6 +1817,7 @@ Friend Function frSetIndex(ByVal lIndexIdPtr As LongPtr) As Long
     For lIdx = 0 To lLive - 1
         m_aRows(aRows(lIdx) - 1).Position = pvFindKeyPos(aRowids(lIdx))
     Next
+    pvRemapChapters aOldKeys
     Exit Function
 EH:
     frSetIndex = ComError(FUNC_NAME)
@@ -1689,7 +2024,8 @@ Private Sub pvFixProps()
     bKeyset = (m_eMode = ucsRsmKeyset)
     With m_oProps
         For Each vID In Array(DBPROP_BOOKMARKS, DBPROP_CANFETCHBACKWARDS, DBPROP_CANSCROLLBACKWARDS, DBPROP_IRowsetLocate, DBPROP_IRowsetScroll, _
-                DBPROP_IRowsetIdentity, DBPROP_ORDEREDBOOKMARKS, DBPROP_QUICKRESTART, DBPROP_BOOKMARKSKIPPED, DBPROP_IRowsetResynch)
+                DBPROP_IRowsetIdentity, DBPROP_ORDEREDBOOKMARKS, DBPROP_QUICKRESTART, DBPROP_BOOKMARKSKIPPED, DBPROP_IRowsetResynch, _
+                DBPROP_IRowsetView, DBPROP_IChapteredRowset)
             .frFix ucsPsRowset, vID, bKeyset
         Next
         For Each vID In Array(DBPROP_IRowsetChange, DBPROP_OWNINSERT, DBPROP_OWNUPDATEDELETE, DBPROP_CHANGEINSERTEDROWS, DBPROP_REMOVEDELETED)
@@ -1700,8 +2036,8 @@ Private Sub pvFixProps()
         .frFix ucsPsRowset, DBPROP_IRowsetIndex, m_bIndexable
         .frFix ucsPsRowset, DBPROP_IRowsetCurrentIndex, m_bIndexable
         For Each vID In Array(DBPROP_IRowsetRefresh, DBPROP_IRowsetFind, _
-                DBPROP_IRowsetView, DBPROP_IRowsetBookmark, DBPROP_IConnectionPointContainer, _
-                DBPROP_ISequentialStream, DBPROP_IStream, DBPROP_IStorage, DBPROP_ILockBytes, DBPROP_IChapteredRowset, DBPROP_IMultipleResults, _
+                DBPROP_IRowsetBookmark, DBPROP_IConnectionPointContainer, _
+                DBPROP_ISequentialStream, DBPROP_IStream, DBPROP_IStorage, DBPROP_ILockBytes, DBPROP_IMultipleResults, _
                 DBPROP_OTHERINSERT, DBPROP_LITERALBOOKMARKS, DBPROP_LITERALIDENTITY, DBPROP_MAYWRITECOLUMN)
             .frFix ucsPsRowset, vID, False
         Next
@@ -1721,13 +2057,13 @@ Private Sub pvCreateHeader()
     If m_bUpdatable Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
             ucsIfcRowsetInfo, ucsIfcRowsetIdentity, IIf(m_bDeferred, ucsIfcRowsetUpdate, ucsIfcRowsetChange), ucsIfcRowsetResynch, ucsIfcRowsetIndex, _
-            ucsIfcSupportErrorInfo))
+            ucsIfcRowsetView, ucsIfcChapteredRowset, ucsIfcSupportErrorInfo))
     ElseIf m_bIndexable Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
-            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcRowsetIndex, ucsIfcSupportErrorInfo))
+            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcRowsetIndex, ucsIfcRowsetView, ucsIfcChapteredRowset, ucsIfcSupportErrorInfo))
     ElseIf m_eMode = ucsRsmKeyset Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
-            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcSupportErrorInfo))
+            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcRowsetView, ucsIfcChapteredRowset, ucsIfcSupportErrorInfo))
     ElseIf m_bStatic Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowset, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
             ucsIfcRowsetInfo, ucsIfcSupportErrorInfo))
@@ -1973,6 +2309,7 @@ Private Sub pvLoadKeys(ByVal hDb As LongPtr)
         m_lKeyCount = m_lKeyCount + 1
     Loop
     SqliteFinalize hStmt
+    m_lKeysVersion = m_lKeysVersion + 1
     Exit Sub
 EH:
     SqliteFinalize hStmt
@@ -2121,8 +2458,8 @@ Private Function pvGetKeysetRow(ByVal lPos As Long) As LongPtr
     pvGetKeysetRow = pvAllocRow(lPos, DBROWSTATUS_S_OK)
 End Function
 
-'--- fetches lCount rows starting at rank lStart, backwards when lCount < 0
-Private Function pvFetchKeyset(ByVal lStart As Long, ByVal lCount As Long, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
+'--- fetches lCount rows starting at rank lStart of chapter lChap (-1 for all rows), backwards when lCount < 0
+Private Function pvFetchKeyset(ByVal lChap As Long, ByVal lStart As Long, ByVal lCount As Long, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
     Dim lStep           As Long
     Dim lWanted         As Long
     Dim lRows           As Long
@@ -2134,7 +2471,7 @@ Private Function pvFetchKeyset(ByVal lStart As Long, ByVal lCount As Long, ByVal
 
     lStep = IIf(lCount < 0, -1, 1)
     lWanted = Abs(lCount)
-    lRows = pvGetRowCount()
+    lRows = pvGetRowCount(lChap)
     If lStart >= 1 And lStart <= lRows Then
         lAvailable = IIf(lStep > 0, lRows - lStart + 1, lStart)
     End If
@@ -2148,13 +2485,17 @@ Private Function pvFetchKeyset(ByVal lStart As Long, ByVal lCount As Long, ByVal
         lArrayPtr = AllocMem(lObtained * PTR_SIZE)
         PokePtr lRowsPtr, lArrayPtr
     End If
-    lPos = pvGetRankPos(lStart)
+    lPos = pvGetRankPos(lChap, lStart)
     For lIdx = 0 To lObtained - 1
         If lIdx > 0 Then
-            lPos = lPos + lStep
-            Do While pvIsDeletedPos(lPos)
+            If lChap >= 0 Then
+                lPos = m_aChapters(lChap).Positions(lStart + lIdx * lStep)
+            Else
                 lPos = lPos + lStep
-            Loop
+                Do While pvIsDeletedPos(lPos)
+                    lPos = lPos + lStep
+                Loop
+            End If
         End If
         PokePtr lArrayPtr + lIdx * PTR_SIZE, pvGetKeysetRow(lPos)
         PokePtr lObtainedPtr, lIdx + 1
@@ -2164,9 +2505,13 @@ Private Function pvFetchKeyset(ByVal lStart As Long, ByVal lCount As Long, ByVal
     End If
 End Function
 
-'--- rows of the keyset not deleted through this rowset
-Private Function pvGetRowCount() As Long
-    pvGetRowCount = m_lKeyCount - m_lDeletedCount
+'--- rows of chapter lChap, for -1 rows of the keyset not deleted through this rowset
+Private Function pvGetRowCount(ByVal lChap As Long) As Long
+    If lChap >= 0 Then
+        pvGetRowCount = m_aChapters(lChap).Count
+    Else
+        pvGetRowCount = m_lKeyCount - m_lDeletedCount
+    End If
 End Function
 
 '--- number of own deleted rows at keyset positions below lPos
@@ -2212,13 +2557,18 @@ Private Sub pvMarkDeleted(ByVal lPos As Long)
     Next
     m_aDeleted(lIdx) = lPos
     m_lDeletedCount = m_lDeletedCount + 1
+    pvRemoveFromChapters lPos
 End Sub
 
-'--- keyset position of the row with rank lRank (1-based among rows not deleted), 0 when out of range
-Private Function pvGetRankPos(ByVal lRank As Long) As Long
+'--- keyset position of the row with rank lRank (1-based among rows not deleted) in chapter lChap, 0 when out of range
+Private Function pvGetRankPos(ByVal lChap As Long, ByVal lRank As Long) As Long
     Dim lIdx            As Long
 
-    If lRank < 1 Or lRank > pvGetRowCount() Then
+    If lRank < 1 Or lRank > pvGetRowCount(lChap) Then
+        Exit Function
+    End If
+    If lChap >= 0 Then
+        pvGetRankPos = m_aChapters(lChap).Positions(lRank)
         Exit Function
     End If
     pvGetRankPos = lRank
@@ -2230,9 +2580,10 @@ Private Function pvGetRankPos(ByVal lRank As Long) As Long
     Next
 End Function
 
-'--- rank of the row lOffset rows away from a bookmark, a deleted row sits between its neighbours
-Private Function pvGetBookmarkRank(ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lOffset As Long, lRank As Long) As Long
+'--- rank in chapter lChap of the row lOffset rows away from a bookmark, a deleted row sits between its neighbours
+Private Function pvGetBookmarkRank(ByVal lChap As Long, ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lOffset As Long, lRank As Long) As Long
     Dim lPos            As Long
+    Dim lChapRank       As Long
 
     pvGetBookmarkRank = pvGetBookmarkPos(lSize, lBookmarkPtr, lPos)
     If pvGetBookmarkRank < 0 Then
@@ -2242,7 +2593,20 @@ Private Function pvGetBookmarkRank(ByVal lSize As LongPtr, ByVal lBookmarkPtr As
         If DerefByte(lBookmarkPtr) = DBBMK_FIRST Then
             lRank = 1 + lOffset
         Else
-            lRank = pvGetRowCount() + lOffset
+            lRank = pvGetRowCount(lChap) + lOffset
+        End If
+    ElseIf lChap >= 0 Then
+        '--- a row deleted from the chapter keeps minus the rank of the row after it
+        lChapRank = pvGetChapterRank(lChap, lPos)
+        If lChapRank > 0 Then
+            lRank = lChapRank + lOffset
+        ElseIf lChapRank < 0 Then
+            lRank = -lChapRank - 1 + lOffset
+            If lOffset <= 0 Then
+                lRank = lRank + 1
+            End If
+        Else
+            pvGetBookmarkRank = DB_E_BADBOOKMARK
         End If
     ElseIf pvIsDeletedPos(lPos) Then
         lRank = lPos - 1 - pvCountDeletedBefore(lPos) + lOffset
@@ -2459,15 +2823,268 @@ End Function
 
 '--- 1-based keyset position of a rowid, 0 when the row is not in the keyset
 Private Function pvFindKeyPos(ByVal cyRowid As Currency) As Long
-    Dim lIdx            As Long
+    Dim lLow            As Long
+    Dim lHigh           As Long
+    Dim lMid            As Long
+    Dim lKey            As Long
 
-    For lIdx = 0 To m_lKeyCount - 1
-        If m_aKeys(lIdx) = cyRowid Then
-            pvFindKeyPos = lIdx + 1
+    If m_lKeyIndexVersion <> m_lKeysVersion Then
+        pvBuildKeyIndex
+    End If
+    '--- binary search on the keys, through the index when they are not ascending
+    lHigh = m_lKeyCount - 1
+    Do While lLow <= lHigh
+        lMid = (lLow + lHigh) \ 2
+        If m_bKeysAscending Then
+            lKey = lMid
+        Else
+            lKey = m_aKeyIndex(lMid)
+        End If
+        If m_aKeys(lKey) < cyRowid Then
+            lLow = lMid + 1
+        ElseIf m_aKeys(lKey) > cyRowid Then
+            lHigh = lMid - 1
+        Else
+            pvFindKeyPos = lKey + 1
             Exit Function
         End If
-    Next
+    Loop
 End Function
+
+'--- key indexes ordered by rowid, not needed while the keys are ascending
+Private Sub pvBuildKeyIndex()
+    Dim lIdx            As Long
+    Dim lTemp           As Long
+
+    m_lKeyIndexVersion = m_lKeysVersion
+    m_bKeysAscending = True
+    For lIdx = 1 To m_lKeyCount - 1
+        If m_aKeys(lIdx) <= m_aKeys(lIdx - 1) Then
+            m_bKeysAscending = False
+            Exit For
+        End If
+    Next
+    If m_bKeysAscending Then
+        Erase m_aKeyIndex
+        Exit Sub
+    End If
+    '--- heapsort
+    ReDim m_aKeyIndex(0 To m_lKeyCount - 1) As Long
+    For lIdx = 0 To m_lKeyCount - 1
+        m_aKeyIndex(lIdx) = lIdx
+    Next
+    For lIdx = m_lKeyCount \ 2 - 1 To 0 Step -1
+        pvSiftKeyIndex lIdx, m_lKeyCount
+    Next
+    For lIdx = m_lKeyCount - 1 To 1 Step -1
+        lTemp = m_aKeyIndex(0)
+        m_aKeyIndex(0) = m_aKeyIndex(lIdx)
+        m_aKeyIndex(lIdx) = lTemp
+        pvSiftKeyIndex 0, lIdx
+    Next
+End Sub
+
+Private Sub pvSiftKeyIndex(ByVal lRoot As Long, ByVal lEnd As Long)
+    Dim lChild          As Long
+    Dim lTemp           As Long
+
+    Do
+        lChild = 2 * lRoot + 1
+        If lChild >= lEnd Then
+            Exit Do
+        End If
+        If lChild + 1 < lEnd Then
+            If m_aKeys(m_aKeyIndex(lChild + 1)) > m_aKeys(m_aKeyIndex(lChild)) Then
+                lChild = lChild + 1
+            End If
+        End If
+        If m_aKeys(m_aKeyIndex(lRoot)) >= m_aKeys(m_aKeyIndex(lChild)) Then
+            Exit Do
+        End If
+        lTemp = m_aKeyIndex(lRoot)
+        m_aKeyIndex(lRoot) = m_aKeyIndex(lChild)
+        m_aKeyIndex(lChild) = lTemp
+        lRoot = lChild
+    Loop
+End Sub
+
+'--- index of an open chapter, -1 for DB_NULL_HCHAPTER
+Private Function pvGetChapterIndex(ByVal hChapter As LongPtr, lChap As Long) As Long
+    lChap = -1
+    If hChapter = DB_NULL_HCHAPTER Then
+        Exit Function
+    End If
+    If hChapter < 1 Or hChapter > m_lChapterSlots Then
+        pvGetChapterIndex = DB_E_BADCHAPTER
+        Exit Function
+    End If
+    If m_aChapters(hChapter - 1).RefCount <= 0 Then
+        pvGetChapterIndex = DB_E_BADCHAPTER
+        Exit Function
+    End If
+    lChap = hChapter - 1
+End Function
+
+Private Function pvAllocChapter() As Long
+    Dim lIdx            As Long
+
+    For lIdx = 0 To m_lChapterSlots - 1
+        If m_aChapters(lIdx).RefCount = 0 Then
+            Exit For
+        End If
+    Next
+    If lIdx = m_lChapterSlots Then
+        If m_lChapterSlots > UBound(m_aChapters) Then
+            ReDim Preserve m_aChapters(0 To 2 * m_lChapterSlots - 1) As UcsOsqChapter
+        End If
+        m_lChapterSlots = m_lChapterSlots + 1
+    End If
+    m_aChapters(lIdx).RefCount = 1
+    pvAllocChapter = lIdx
+End Function
+
+'--- rank of the row at keyset position lPos in chapter lChap, 0 when not in it, negative for a row deleted from it
+Private Function pvGetChapterRank(ByVal lChap As Long, ByVal lPos As Long) As Long
+    With m_aChapters(lChap)
+        If lPos >= 1 And lPos <= UBound(.Ranks) Then
+            pvGetChapterRank = .Ranks(lPos)
+        End If
+    End With
+End Function
+
+Private Sub pvAppendToChapter(ByVal lChap As Long, ByVal lPos As Long)
+    With m_aChapters(lChap)
+        .Count = .Count + 1
+        ReDim Preserve .Positions(0 To .Count) As Long
+        .Positions(.Count) = lPos
+        If lPos > UBound(.Ranks) Then
+            ReDim Preserve .Ranks(0 To m_lKeyCount) As Long
+        End If
+        .Ranks(lPos) = .Count
+    End With
+End Sub
+
+Private Sub pvRemoveFromChapters(ByVal lPos As Long)
+    Dim lChap           As Long
+
+    For lChap = 0 To m_lChapterSlots - 1
+        If m_aChapters(lChap).RefCount > 0 Then
+            pvRemoveFromChapter lChap, lPos
+        End If
+    Next
+End Sub
+
+'--- a row leaving a chapter gets minus the rank of the row after it, so it still sits between its neighbours
+Private Sub pvRemoveFromChapter(ByVal lChap As Long, ByVal lPos As Long)
+    Dim lRank           As Long
+    Dim lIdx            As Long
+
+    lRank = pvGetChapterRank(lChap, lPos)
+    If lRank <= 0 Then
+        Exit Sub
+    End If
+    With m_aChapters(lChap)
+        For lIdx = lRank To .Count - 1
+            .Positions(lIdx) = .Positions(lIdx + 1)
+            .Ranks(.Positions(lIdx)) = lIdx
+        Next
+        .Count = .Count - 1
+        For lIdx = 1 To UBound(.Ranks)
+            If .Ranks(lIdx) < -lRank Then
+                .Ranks(lIdx) = .Ranks(lIdx) + 1
+            End If
+        Next
+        .Ranks(lPos) = -lRank
+        If .FetchRank >= lRank Then
+            .FetchRank = .FetchRank - 1
+        End If
+    End With
+End Sub
+
+'--- drops the row at lPos from the filtered chapters it no longer matches
+Private Sub pvRecheckChapters(ByVal lPos As Long)
+    Dim lChap           As Long
+
+    For lChap = 0 To m_lChapterSlots - 1
+        If m_aChapters(lChap).RefCount > 0 And LenB(m_aChapters(lChap).Where) <> 0 Then
+            If pvGetChapterRank(lChap, lPos) > 0 Then
+                If Not pvMatchesChapter(lChap, lPos) Then
+                    pvRemoveFromChapter lChap, lPos
+                End If
+            End If
+        End If
+    Next
+End Sub
+
+Private Function pvMatchesChapter(ByVal lChap As Long, ByVal lPos As Long) As Boolean
+    Const FUNC_NAME     As String = "pvMatchesChapter"
+    Dim hDb             As LongPtr
+    Dim hStmt           As LongPtr
+    Dim lIdx            As Long
+    Dim lResult         As Long
+
+    On Error GoTo EH
+    hDb = m_oSession.frDbHandle
+    With m_aChapters(lChap)
+        hStmt = SqlitePrepare(hDb, "SELECT 1 FROM " & m_sTableSql & " WHERE " & m_sRowid & " = ?" & .ParamCount + 1 & " AND (" & .Where & ")")
+        For lIdx = 0 To .ParamCount - 1
+            lResult = SqliteBindVariant(hStmt, lIdx + 1, .Params(lIdx))
+            If lResult <> SQLITE_OK Then
+                SqliteFinalize hStmt
+                On Error GoTo 0
+                Err.Raise SqliteGetHResult(lResult), , SqliteGetError(hDb, lResult)
+            End If
+        Next
+        Call stub_sqlite3_bind_int64(hStmt, .ParamCount + 1, m_aKeys(lPos - 1))
+    End With
+    pvMatchesChapter = SqliteStep(hDb, hStmt)
+    SqliteFinalize hStmt
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
+
+'--- moves the rows of the chapters to their keyset positions after a reload, unsorted chapters follow the keyset order
+Private Sub pvRemapChapters(aOldKeys() As Currency)
+    Dim lChap           As Long
+    Dim aRanks()        As Long
+    Dim lCount          As Long
+    Dim lIdx            As Long
+    Dim lPos            As Long
+
+    For lChap = 0 To m_lChapterSlots - 1
+        If m_aChapters(lChap).RefCount > 0 Then
+            With m_aChapters(lChap)
+                ReDim aRanks(0 To m_lKeyCount) As Long
+                lCount = 0
+                For lIdx = 1 To .Count
+                    lPos = pvFindKeyPos(aOldKeys(.Positions(lIdx) - 1))
+                    If lPos > 0 Then
+                        If aRanks(lPos) = 0 Then
+                            lCount = lCount + 1
+                            .Positions(lCount) = lPos
+                            aRanks(lPos) = lCount
+                        End If
+                    End If
+                Next
+                If Not .Sorted Then
+                    lCount = 0
+                    For lPos = 1 To m_lKeyCount
+                        If aRanks(lPos) <> 0 Then
+                            lCount = lCount + 1
+                            .Positions(lCount) = lPos
+                            aRanks(lPos) = lCount
+                        End If
+                    Next
+                End If
+                .Count = lCount
+                .Ranks = aRanks
+                .FetchRank = 0
+            End With
+        End If
+    Next
+End Sub
 
 '--- consumer-owned DBID of kind DBKIND_NAME
 Private Function pvAllocNameId(sName As String) As LongPtr
@@ -2753,9 +3370,12 @@ Private Sub pvApplyPending(ByVal lPend As Long)
     '--- the row is read again on the next GetData, a changed rowid keeps its keyset position
     If Not IsEmpty(vRowid) Then
         m_aKeys(lPos - 1) = vRowid
+        m_lKeysVersion = m_lKeysVersion + 1
     End If
     pvInvalidateRow lPos
     pvRemovePending lPend
+    '--- like ADO's client cursor a written row stays in a filtered chapter only while it matches
+    pvRecheckChapters lPos
 End Sub
 
 Private Function pvAddPending(ByVal lPos As Long, ByVal lStatus As Long) As Long
@@ -3024,6 +3644,8 @@ Private Sub Class_Initialize()
     ReDim m_aRows(0 To 15) As UcsOsqRow
     ReDim m_aDeleted(0 To 15) As Long
     ReDim m_aPending(0 To 3) As UcsOsqPending
+    ReDim m_aChapters(0 To 3) As UcsOsqChapter
+    m_lKeyIndexVersion = -1
 End Sub
 
 Private Sub Class_Terminate()

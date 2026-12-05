@@ -194,6 +194,9 @@ Friend Sub frRunAuto()
         chkFullSearch.Value = vbUnchecked
         txtFilter.Text = vbNullString
         pvApplyFilter
+        pvMeasureSort vbNullString
+        pvMeasureSort "Name"
+        pvMeasureSort "CgTypeName DESC, Name"
         chkAllColumns.Value = vbChecked
         pvRebind "all columns"
         chkAllColumns.Value = vbUnchecked
@@ -320,6 +323,39 @@ Private Sub pvRebind(sReason As String)
     sStatus = pvGetCursorName() & " rebind " & sReason & ": bind " & pvFormatSeconds(pvGetTimer() - dblStart) & ", grid rows " & geList.RowCount
     labStatus.Caption = m_sLoadStatus & " | " & sStatus
     pvLog sStatus
+QH:
+    Screen.MousePointer = vbDefault
+    Exit Sub
+EH:
+    pvShowError FUNC_NAME
+    Resume QH
+End Sub
+
+'--- sorts a clone of the list by rs.Sort and reads it through, the checksum of the codes compares the orders
+Private Sub pvMeasureSort(sSort As String)
+    Const FUNC_NAME     As String = "pvMeasureSort"
+    Dim dblStart        As Double
+    Dim oRs             As ADODB.Recordset
+    Dim dblSort         As Double
+    Dim oField          As ADODB.Field
+    Dim lCount          As Long
+    Dim dblSum          As Double
+
+    On Error GoTo EH
+    Screen.MousePointer = vbHourglass
+    dblStart = pvGetTimer()
+    Set oRs = m_oList.Clone(adLockReadOnly)
+    oRs.Sort = sSort
+    dblSort = pvGetTimer() - dblStart
+    dblStart = pvGetTimer()
+    Set oField = oRs.Fields("Code")
+    Do While Not oRs.EOF
+        lCount = lCount + 1
+        dblSum = dblSum + lCount * Val("0" & oField.Value)
+        oRs.MoveNext
+    Loop
+    pvLog pvGetCursorName() & " sort '" & sSort & "': sort " & pvFormatSeconds(dblSort) & ", read " & lCount & " rows " & _
+        pvFormatSeconds(pvGetTimer() - dblStart) & ", checksum " & dblSum
 QH:
     Screen.MousePointer = vbDefault
     Exit Sub

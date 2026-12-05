@@ -1,0 +1,518 @@
+VERSION 1.0 CLASS
+BEGIN
+  MultiUse = -1  'True
+  Persistable = 0  'NotPersistable
+  DataBindingBehavior = 0  'vbNone
+  DataSourceBehavior  = 0  'vbNone
+  MTSTransactionMode  = 0  'NotAnMTSObject
+END
+Attribute VB_Name = "cOsqView"
+Attribute VB_GlobalNameSpace = False
+Attribute VB_Creatable = True
+Attribute VB_PredeclaredId = False
+Attribute VB_Exposed = False
+'=========================================================================
+'
+' OledbSqlite
+' OLE DB view over a keyset rowset: the IViewFilter criteria become the
+' WHERE and the IViewSort columns the ORDER BY of a query on the table,
+' IViewChapter opens a chapter of the rowset with the rows it returns
+'
+' Text compares and sorts like ADO's client cursor unless
+' DBCOMPAREOPS_CASESENSITIVE is set: comparisons and ORDER BY go through
+' osq_sortkey() (CompareString keys of the user locale, case, kana type
+' and width ignored), LIKE patterns become GLOB with a [Xx] class per
+' letter (Unicode aware, unlike NOCASE and LIKE).
+'
+'=========================================================================
+Option Explicit
+DefObj A-Z
+Private Const STR_MODULE_NAME As String = "cOsqView"
+
+'=========================================================================
+' Constants and member variables
+'=========================================================================
+
+Private Const DBCOMPAREOPS_MODIFIERS    As Long = DBCOMPAREOPS_CASESENSITIVE Or DBCOMPAREOPS_CASEINSENSITIVE
+
+Private m_pHeader                   As LongPtr
+Private m_oRowset                   As cOsqRowset
+Private m_oAccessors                As cOsqAccessors
+Private m_aColumnTypes()            As Long
+Private m_lFilterRows               As Long
+Private m_lFilterBindCount          As Long
+Private m_baFilterBindings()        As Byte
+Private m_aFilterOps()              As Long
+Private m_aFilterValues()           As Variant
+Private m_sWhere                    As String
+Private m_aParams()                 As Variant
+Private m_lParamCount               As Long
+Private m_lSortCount                As Long
+Private m_aSortColumns()            As Long
+Private m_aSortOrders()             As Long
+Private m_sOrderBy                  As String
+
+'=========================================================================
+' Error management
+'=========================================================================
+
+Private Function ComError(sFunction As String) As Long
+    ComError = PopComError(PushError, STR_MODULE_NAME, sFunction)
+End Function
+
+'=========================================================================
+' Properties
+'=========================================================================
+
+Friend Property Get frAccessors() As cOsqAccessors
+    Set frAccessors = m_oAccessors
+End Property
+
+'=========================================================================
+' Methods
+'=========================================================================
+
+'--- returns the view with one reference on interface riid, accessors are shared with the rowset
+'--- (ADO passes SetFilter an accessor created on the rowset)
+Friend Function frInit(oRowset As cOsqRowset, ByVal riid As LongPtr, ByVal lViewPtr As LongPtr) As Long
+    Set m_oRowset = oRowset
+    Set m_oAccessors = m_oRowset.frAccessors
+    m_oRowset.frCopyColumnTypes m_aColumnTypes
+    frInit = ComQueryInterface(m_pHeader, riid, lViewPtr)
+End Function
+
+'--- filter and sort as one value, a chapter keeps it to recreate its view
+Friend Function frGetSpec() As Variant
+    frGetSpec = Array(m_lFilterRows, m_lFilterBindCount, m_baFilterBindings, m_aFilterOps, m_aFilterValues, m_sWhere, m_aParams, m_lParamCount, _
+        m_lSortCount, m_aSortColumns, m_aSortOrders, m_sOrderBy)
+End Function
+
+Friend Sub frSetSpec(vSpec As Variant)
+    m_lFilterRows = vSpec(0)
+    m_lFilterBindCount = vSpec(1)
+    m_baFilterBindings = vSpec(2)
+    m_aFilterOps = vSpec(3)
+    m_aFilterValues = vSpec(4)
+    m_sWhere = vSpec(5)
+    m_aParams = vSpec(6)
+    m_lParamCount = vSpec(7)
+    m_lSortCount = vSpec(8)
+    m_aSortColumns = vSpec(9)
+    m_aSortOrders = vSpec(10)
+    m_sOrderBy = vSpec(11)
+End Sub
+
+'--- IViewChapter
+
+Friend Function frGetSpecification(ByVal riid As LongPtr, ByVal lRowsetPtr As LongPtr) As Long
+    If lRowsetPtr = 0 Then
+        frGetSpecification = E_INVALIDARG
+        Exit Function
+    End If
+    frGetSpecification = m_oRowset.frQueryInterface(riid, lRowsetPtr)
+End Function
+
+Friend Function frOpenViewChapter(ByVal hSource As LongPtr, ByVal lChapterPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frOpenViewChapter"
+
+    On Error GoTo EH
+    frOpenViewChapter = m_oRowset.frOpenChapter(m_sWhere, m_aParams, m_lParamCount, m_sOrderBy, hSource, frGetSpec(), lChapterPtr)
+    Exit Function
+EH:
+    frOpenViewChapter = ComError(FUNC_NAME)
+End Function
+
+'--- IViewFilter
+
+'--- criteria rows are OR'ed, the bindings of a row AND'ed, criteria data has one accessor row per criteria row
+Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, ByVal lOpsPtr As LongPtr, ByVal lDataPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frSetFilter"
+    Dim lBindCount      As Long
+    Dim lRowSize        As LongPtr
+    Dim uBinding        As DBBINDING
+    Dim lBindingSize    As Long
+    Dim baBindings()    As Byte
+    Dim aOps()          As Long
+    Dim aValues()       As Variant
+    Dim aParams()       As Variant
+    Dim lIdx            As Long
+    Dim lRow            As Long
+    Dim sRow            As String
+    Dim lItem           As Long
+    Dim lStatus         As Long
+    Dim lParamCount     As Long
+    Dim sExpr           As String
+    Dim sWhere          As String
+
+    On Error GoTo EH
+    If lRows = 0 Then
+        m_lFilterRows = 0
+        m_lFilterBindCount = 0
+        m_sWhere = vbNullString
+        m_lParamCount = 0
+        Exit Function
+    End If
+    If Not m_oAccessors.frIsValid(hAccessor) Then
+        frSetFilter = DB_E_BADACCESSORHANDLE
+        Exit Function
+    End If
+    If (m_oAccessors.frFlags(hAccessor) And DBACCESSOR_ROWDATA) = 0 Then
+        frSetFilter = DB_E_BADACCESSORTYPE
+        Exit Function
+    End If
+    If lOpsPtr = 0 Or lDataPtr = 0 Then
+        frSetFilter = E_INVALIDARG
+        Exit Function
+    End If
+    lBindCount = m_oAccessors.frBindingCount(hAccessor)
+    lRowSize = m_oAccessors.frRowSize(hAccessor)
+    lBindingSize = LenB(uBinding)
+    ReDim baBindings(0 To lBindCount * lBindingSize) As Byte
+    ReDim aOps(0 To lRows * lBindCount) As Long
+    ReDim aValues(0 To lRows * lBindCount) As Variant
+    ReDim aParams(0 To lRows * lBindCount) As Variant
+    For lIdx = 0 To lBindCount - 1
+        m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
+        CopyMem VarPtr(baBindings(lIdx * lBindingSize)), VarPtr(uBinding), lBindingSize
+    Next
+    For lRow = 0 To lRows - 1
+        sRow = vbNullString
+        For lIdx = 0 To lBindCount - 1
+            m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
+            lItem = lRow * lBindCount + lIdx
+            aOps(lItem) = DerefLong(lOpsPtr + lItem * 4)
+            If (aOps(lItem) And Not DBCOMPAREOPS_MODIFIERS) <> DBCOMPAREOPS_IGNORE Then
+                lStatus = GetBindingValue(uBinding, lDataPtr + lRow * lRowSize, aValues(lItem))
+                If lStatus <> DBSTATUS_S_OK Then
+                    frSetFilter = DB_E_ERRORSOCCURRED
+                    Exit Function
+                End If
+                frSetFilter = pvBuildCondition(uBinding.iOrdinal, aOps(lItem), aValues(lItem), aParams, lParamCount, sExpr)
+                If frSetFilter < 0 Then
+                    Exit Function
+                End If
+                sRow = sRow & IIf(LenB(sRow) <> 0, " AND ", vbNullString) & sExpr
+            End If
+        Next
+        If LenB(sRow) = 0 Then
+            sRow = "1"
+        End If
+        sWhere = sWhere & IIf(lRow > 0, " OR ", vbNullString) & "(" & sRow & ")"
+    Next
+    If TraceEnabled() Then
+        TraceLog "    filter " & sWhere & pvTraceParams(aParams, lParamCount)
+    End If
+    m_lFilterRows = lRows
+    m_lFilterBindCount = lBindCount
+    m_baFilterBindings = baBindings
+    m_aFilterOps = aOps
+    m_aFilterValues = aValues
+    m_sWhere = sWhere
+    m_aParams = aParams
+    m_lParamCount = lParamCount
+    Exit Function
+EH:
+    frSetFilter = ComError(FUNC_NAME)
+End Function
+
+Friend Function frGetFilterBindings(ByVal lCountPtr As LongPtr, ByVal lBindingsPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetFilterBindings"
+    Dim lSize           As Long
+    Dim lOutPtr         As LongPtr
+
+    On Error GoTo EH
+    If lCountPtr = 0 Or lBindingsPtr = 0 Then
+        frGetFilterBindings = E_INVALIDARG
+        Exit Function
+    End If
+    If m_lFilterBindCount > 0 Then
+        lSize = UBound(m_baFilterBindings)
+        lOutPtr = AllocMem(lSize)
+        CopyMem lOutPtr, VarPtr(m_baFilterBindings(0)), lSize
+    End If
+    PokePtr lCountPtr, m_lFilterBindCount
+    PokePtr lBindingsPtr, lOutPtr
+    Exit Function
+EH:
+    frGetFilterBindings = ComError(FUNC_NAME)
+End Function
+
+'--- criteria data goes to the bindings of hAccessor by ordinal, columns without criteria get DBCOMPAREOPS_IGNORE
+Friend Function frGetFilter(ByVal hAccessor As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lOpsPtr As LongPtr, ByVal lDataPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetFilter"
+    Dim lBindCount      As Long
+    Dim lRowSize        As LongPtr
+    Dim lOutPtr         As LongPtr
+    Dim lRow            As Long
+    Dim lIdx            As Long
+    Dim uBinding        As DBBINDING
+    Dim lItem           As Long
+    Dim lOp             As Long
+    Dim lStatus         As Long
+    Dim lJdx            As Long
+
+    On Error GoTo EH
+    If lRowsPtr = 0 Or lOpsPtr = 0 Then
+        frGetFilter = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lRowsPtr, 0
+    PokePtr lOpsPtr, 0
+    If Not m_oAccessors.frIsValid(hAccessor) Then
+        frGetFilter = DB_E_BADACCESSORHANDLE
+        Exit Function
+    End If
+    lBindCount = m_oAccessors.frBindingCount(hAccessor)
+    If m_lFilterRows = 0 Or lBindCount = 0 Then
+        Exit Function
+    End If
+    If lDataPtr = 0 Then
+        frGetFilter = E_INVALIDARG
+        Exit Function
+    End If
+    lRowSize = m_oAccessors.frRowSize(hAccessor)
+    lOutPtr = AllocMem(m_lFilterRows * lBindCount * 4)
+    For lRow = 0 To m_lFilterRows - 1
+        For lIdx = 0 To lBindCount - 1
+            m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
+            lItem = pvFindFilterItem(lRow, uBinding.iOrdinal)
+            lOp = DBCOMPAREOPS_IGNORE
+            If lItem >= 0 Then
+                lOp = m_aFilterOps(lItem)
+                lStatus = SetBindingValue(uBinding, lDataPtr + lRow * lRowSize, m_aFilterValues(lItem))
+            End If
+            lJdx = lRow * lBindCount + lIdx
+            PokeLong lOutPtr + lJdx * 4, lOp
+        Next
+    Next
+    PokePtr lRowsPtr, m_lFilterRows
+    PokePtr lOpsPtr, lOutPtr
+    Exit Function
+EH:
+    frGetFilter = ComError(FUNC_NAME)
+End Function
+
+'--- IViewSort
+
+Friend Function frSetSortOrder(ByVal lCount As LongPtr, ByVal lColumnsPtr As LongPtr, ByVal lOrdersPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frSetSortOrder"
+    Dim aColumns()      As Long
+    Dim aOrders()       As Long
+    Dim lIdx            As Long
+    Dim sOrderBy        As String
+
+    On Error GoTo EH
+    If lCount > 0 And (lColumnsPtr = 0 Or lOrdersPtr = 0) Then
+        frSetSortOrder = E_INVALIDARG
+        Exit Function
+    End If
+    ReDim aColumns(0 To lCount) As Long
+    ReDim aOrders(0 To lCount) As Long
+    For lIdx = 0 To lCount - 1
+        aColumns(lIdx) = DerefPtr(lColumnsPtr + lIdx * PTR_SIZE)
+        aOrders(lIdx) = DerefLong(lOrdersPtr + lIdx * 4)
+        If aColumns(lIdx) < 1 Or aColumns(lIdx) > UBound(m_aColumnTypes) Then
+            frSetSortOrder = DB_E_BADORDINAL
+            Exit Function
+        End If
+        If aOrders(lIdx) <> DBSORT_ASCENDING And aOrders(lIdx) <> DBSORT_DESCENDING Then
+            frSetSortOrder = E_INVALIDARG
+            Exit Function
+        End If
+        sOrderBy = sOrderBy & IIf(lIdx > 0, ", ", vbNullString) & pvGetSortExpr(aColumns(lIdx)) & IIf(aOrders(lIdx) = DBSORT_DESCENDING, " DESC", vbNullString)
+    Next
+    If TraceEnabled() Then
+        TraceLog "    sort " & sOrderBy
+    End If
+    m_lSortCount = lCount
+    m_aSortColumns = aColumns
+    m_aSortOrders = aOrders
+    m_sOrderBy = sOrderBy
+    Exit Function
+EH:
+    frSetSortOrder = ComError(FUNC_NAME)
+End Function
+
+Friend Function frGetSortOrder(ByVal lCountPtr As LongPtr, ByVal lColumnsPtr As LongPtr, ByVal lOrdersPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetSortOrder"
+    Dim lColumnsOut     As LongPtr
+    Dim lOrdersOut      As LongPtr
+    Dim lIdx            As Long
+
+    On Error GoTo EH
+    If lCountPtr = 0 Or lColumnsPtr = 0 Or lOrdersPtr = 0 Then
+        frGetSortOrder = E_INVALIDARG
+        Exit Function
+    End If
+    If m_lSortCount > 0 Then
+        lColumnsOut = AllocMem(m_lSortCount * PTR_SIZE)
+        lOrdersOut = AllocMem(m_lSortCount * 4)
+        For lIdx = 0 To m_lSortCount - 1
+            PokePtr lColumnsOut + lIdx * PTR_SIZE, m_aSortColumns(lIdx)
+            PokeLong lOrdersOut + lIdx * 4, m_aSortOrders(lIdx)
+        Next
+    End If
+    PokePtr lCountPtr, m_lSortCount
+    PokePtr lColumnsPtr, lColumnsOut
+    PokePtr lOrdersPtr, lOrdersOut
+    Exit Function
+EH:
+    frGetSortOrder = ComError(FUNC_NAME)
+End Function
+
+'--- IAccessor
+
+Friend Function frCreateAccessor(ByVal lFlags As Long, ByVal lBindCount As LongPtr, ByVal lBindingsPtr As LongPtr, ByVal lRowSize As LongPtr, ByVal lAccessorPtr As LongPtr, ByVal lStatusPtr As LongPtr) As Long
+    frCreateAccessor = m_oAccessors.frCreateAccessor(lFlags, lBindCount, lBindingsPtr, lRowSize, lAccessorPtr, lStatusPtr, m_aColumnTypes, True, False)
+End Function
+
+'--- IColumnsInfo
+
+Friend Function frGetColumnInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As LongPtr, ByVal lStringsBufferPtr As LongPtr) As Long
+    frGetColumnInfo = m_oRowset.frGetColumnInfo(lCountPtr, lInfoPtr, lStringsBufferPtr)
+End Function
+
+Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As LongPtr, ByVal lColumnsPtr As LongPtr) As Long
+    frMapColumnIDs = m_oRowset.frMapColumnIDs(lCount, lColumnIdsPtr, lColumnsPtr)
+End Function
+
+'--- SQL condition for one criteria binding, empty for DBCOMPAREOPS_IGNORE, values become parameters
+Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vValue As Variant, aParams() As Variant, lParamCount As Long, sExpr As String) As Long
+    Dim lBaseOp         As Long
+    Dim sColumn         As String
+    Dim bCaseSensitive  As Boolean
+    Dim bText           As Boolean
+    Dim sPattern        As String
+
+    sExpr = vbNullString
+    lBaseOp = lOp And Not DBCOMPAREOPS_MODIFIERS
+    If lBaseOp = DBCOMPAREOPS_IGNORE Then
+        Exit Function
+    End If
+    If lOrdinal < 1 Or lOrdinal > UBound(m_aColumnTypes) Then
+        pvBuildCondition = DB_E_CANTFILTER
+        Exit Function
+    End If
+    sColumn = m_oRowset.frGetColumnExpr(lOrdinal)
+    bCaseSensitive = ((lOp And DBCOMPAREOPS_CASESENSITIVE) <> 0)
+    Select Case m_aColumnTypes(lOrdinal)
+    Case DBTYPE_WSTR, DBTYPE_STR, DBTYPE_BSTR
+        bText = True
+    End Select
+    If IsNull(vValue) Then
+        Select Case lBaseOp
+        Case DBCOMPAREOPS_EQ
+            sExpr = sColumn & " IS NULL"
+        Case DBCOMPAREOPS_NE
+            sExpr = sColumn & " IS NOT NULL"
+        Case DBCOMPAREOPS_LT, DBCOMPAREOPS_LE, DBCOMPAREOPS_GT, DBCOMPAREOPS_GE, DBCOMPAREOPS_BEGINSWITH, DBCOMPAREOPS_CONTAINS, _
+                DBCOMPAREOPS_NOTBEGINSWITH, DBCOMPAREOPS_NOTCONTAINS
+            sExpr = "0"
+        Case Else
+            pvBuildCondition = DB_E_BADCOMPAREOP
+        End Select
+        Exit Function
+    End If
+    Select Case lBaseOp
+    Case DBCOMPAREOPS_LT, DBCOMPAREOPS_LE, DBCOMPAREOPS_EQ, DBCOMPAREOPS_GE, DBCOMPAREOPS_GT, DBCOMPAREOPS_NE
+        If bText And Not bCaseSensitive Then
+            sExpr = STR_SORTKEY_FUNCTION & "(" & sColumn & ")" & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & _
+                STR_SORTKEY_FUNCTION & "(" & pvAddParam(vValue, aParams, lParamCount) & ")"
+        Else
+            sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & pvAddParam(vValue, aParams, lParamCount)
+        End If
+    Case DBCOMPAREOPS_BEGINSWITH, DBCOMPAREOPS_NOTBEGINSWITH
+        sPattern = pvGetGlobPattern(CStr(vValue), CaseSensitive:=bCaseSensitive) & "*"
+        sExpr = sColumn & " GLOB " & pvAddParam(sPattern, aParams, lParamCount)
+    Case DBCOMPAREOPS_CONTAINS, DBCOMPAREOPS_NOTCONTAINS
+        sPattern = "*" & pvGetGlobPattern(CStr(vValue), CaseSensitive:=bCaseSensitive) & "*"
+        sExpr = sColumn & " GLOB " & pvAddParam(sPattern, aParams, lParamCount)
+    Case Else
+        pvBuildCondition = DB_E_BADCOMPAREOP
+        Exit Function
+    End Select
+    Select Case lBaseOp
+    Case DBCOMPAREOPS_NE, DBCOMPAREOPS_NOTBEGINSWITH, DBCOMPAREOPS_NOTCONTAINS
+        sExpr = "NOT (" & sExpr & ")"
+    End Select
+End Function
+
+Private Function pvAddParam(vValue As Variant, aParams() As Variant, lParamCount As Long) As String
+    aParams(lParamCount) = vValue
+    lParamCount = lParamCount + 1
+    pvAddParam = "?" & lParamCount
+End Function
+
+'--- GLOB pattern matching sText literally, a letter becomes a [Xx] class unless CaseSensitive
+Private Function pvGetGlobPattern(sText As String, ByVal CaseSensitive As Boolean) As String
+    Dim lIdx            As Long
+    Dim sChar           As String
+    Dim sUpper          As String
+    Dim sLower          As String
+
+    For lIdx = 1 To Len(sText)
+        sChar = Mid$(sText, lIdx, 1)
+        Select Case sChar
+        Case "*", "?", "["
+            pvGetGlobPattern = pvGetGlobPattern & "[" & sChar & "]"
+        Case Else
+            sUpper = UCase$(sChar)
+            sLower = LCase$(sChar)
+            If CaseSensitive Or sUpper = sLower Then
+                pvGetGlobPattern = pvGetGlobPattern & sChar
+            Else
+                pvGetGlobPattern = pvGetGlobPattern & "[" & sUpper & sLower & "]"
+            End If
+        End Select
+    Next
+End Function
+
+'--- text sorts by the sort key of ADO's client cursor
+Private Function pvGetSortExpr(ByVal lOrdinal As Long) As String
+    pvGetSortExpr = m_oRowset.frGetColumnExpr(lOrdinal)
+    Select Case m_aColumnTypes(lOrdinal)
+    Case DBTYPE_WSTR, DBTYPE_STR, DBTYPE_BSTR
+        pvGetSortExpr = STR_SORTKEY_FUNCTION & "(" & pvGetSortExpr & ")"
+    End Select
+End Function
+
+'--- index of the criteria value for column lOrdinal in criteria row lRow, -1 when there is none
+Private Function pvFindFilterItem(ByVal lRow As Long, ByVal lOrdinal As Long) As Long
+    Dim uBinding        As DBBINDING
+    Dim lBindingSize    As Long
+    Dim lIdx            As Long
+
+    lBindingSize = LenB(uBinding)
+    For lIdx = 0 To m_lFilterBindCount - 1
+        CopyMem VarPtr(uBinding), VarPtr(m_baFilterBindings(lIdx * lBindingSize)), lBindingSize
+        If uBinding.iOrdinal = lOrdinal Then
+            pvFindFilterItem = lRow * m_lFilterBindCount + lIdx
+            Exit Function
+        End If
+    Next
+    pvFindFilterItem = -1
+End Function
+
+Private Function pvTraceParams(aParams() As Variant, ByVal lParamCount As Long) As String
+    Dim lIdx            As Long
+
+    For lIdx = 0 To lParamCount - 1
+        pvTraceParams = pvTraceParams & IIf(lIdx > 0, ", ", " [") & "?" & lIdx + 1 & "=" & aParams(lIdx)
+    Next
+    If lParamCount > 0 Then
+        pvTraceParams = pvTraceParams & "]"
+    End If
+End Function
+
+'=========================================================================
+' Base class events
+'=========================================================================
+
+Private Sub Class_Initialize()
+    m_pHeader =ComCreateObject(ObjPtr(Me), Array(ucsIfcViewChapter, ucsIfcViewFilter, ucsIfcViewSort, ucsIfcViewAccessor, ucsIfcViewColumnsInfo, _
+        ucsIfcSupportErrorInfo))
+End Sub
+
+Private Sub Class_Terminate()
+    ComDestroyObject m_pHeader
+End Sub

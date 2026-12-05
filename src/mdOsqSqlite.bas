@@ -10,6 +10,21 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdOsqSqlite"
 
 '=========================================================================
+' API
+'=========================================================================
+
+Private Declare Function LCMapString Lib "kernel32" Alias "LCMapStringW" (ByVal Locale As Long, ByVal dwMapFlags As Long, ByVal lpSrcStr As LongPtr, ByVal cchSrc As Long, ByVal lpDestStr As LongPtr, ByVal cchDest As Long) As Long
+
+'=========================================================================
+' Constants and member variables
+'=========================================================================
+
+Public Const STR_SORTKEY_FUNCTION       As String = "osq_sortkey"
+
+Private m_baSortKey()               As Byte
+Private m_lSortKeySize              As Long
+
+'=========================================================================
 ' Error management
 '=========================================================================
 
@@ -28,6 +43,7 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongP
     Dim hDb             As LongPtr
     Dim lResult         As Long
     Dim sError          As String
+    Dim baName()        As Byte
 
     On Error GoTo EH
     baFile = ToUtf8Array(sFile)
@@ -44,6 +60,15 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongP
         End If
         On Error GoTo 0
         Err.Raise E_FAIL, , "Cannot open " & sFile & ": " & sError
+    End If
+    '--- views compare and sort text by the sort key of ADO's client cursor
+    baName = ToUtf8Array(STR_SORTKEY_FUNCTION)
+    lResult = stub_sqlite3_create_function_v2(hDb, VarPtr(baName(0)), 1, SQLITE_UTF16LE Or SQLITE_DETERMINISTIC, 0, pvAddr(AddressOf pvSortKeyFunc), 0, 0, 0)
+    If lResult <> SQLITE_OK Then
+        sError = SqliteGetError(hDb, lResult)
+        Call stub_sqlite3_close_v2(hDb)
+        On Error GoTo 0
+        Err.Raise E_FAIL, , "Cannot register " & STR_SORTKEY_FUNCTION & ": " & sError
     End If
     SqliteOpen = hDb
     Exit Function
@@ -371,3 +396,52 @@ Private Function pvBindInt64(ByVal hStmt As LongPtr, ByVal lIndex As Long, vValu
     pvBindInt64 = stub_sqlite3_bind_int64(hStmt, lIndex, CCur(vValue / 10000))
 #End If
 End Function
+
+Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
+    pvAddr = lPfn
+End Function
+
+'--- osq_sortkey(text): BLOB that sorts and compares like CompareString with ADO's client cursor flags
+'--- (user locale, case, kana type and width ignored), NULL stays NULL
+Private Sub pvSortKeyFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, ByVal lArgsPtr As LongPtr)
+    '--- locales
+    Const LOCALE_USER_DEFAULT                   As Long = &H400
+    '--- LCMapString flags
+    Const NORM_IGNORECASE                       As Long = &H1
+    Const LCMAP_SORTKEY                         As Long = &H400
+    Const NORM_IGNOREKANATYPE                   As Long = &H10000
+    Const NORM_IGNOREWIDTH                      As Long = &H20000
+    Const MAP_FLAGS                             As Long = LCMAP_SORTKEY Or NORM_IGNORECASE Or NORM_IGNOREKANATYPE Or NORM_IGNOREWIDTH
+    Dim hValue          As LongPtr
+    Dim lChars          As Long
+    Dim lTextPtr        As LongPtr
+    Dim lSize           As Long
+
+    On Error GoTo EH
+    hValue = DerefPtr(lArgsPtr)
+    If stub_sqlite3_value_type(hValue) = SQLITE_NULL Then
+        stub_sqlite3_result_null hContext
+        Exit Sub
+    End If
+    lTextPtr = stub_sqlite3_value_text16(hValue)
+    lChars = stub_sqlite3_value_bytes16(hValue) \ 2
+    If lChars = 0 Then
+        stub_sqlite3_result_zeroblob hContext, 0
+        Exit Sub
+    End If
+    '--- one call while the key fits the buffer, sizing it first otherwise
+    If m_lSortKeySize < 8 * lChars + 64 Then
+        m_lSortKeySize = 8 * lChars + 64
+        ReDim m_baSortKey(0 To m_lSortKeySize - 1) As Byte
+    End If
+    lSize = LCMapString(LOCALE_USER_DEFAULT, MAP_FLAGS, lTextPtr, lChars, VarPtr(m_baSortKey(0)), m_lSortKeySize)
+    If lSize = 0 Then
+        m_lSortKeySize = LCMapString(LOCALE_USER_DEFAULT, MAP_FLAGS, lTextPtr, lChars, 0, 0)
+        ReDim m_baSortKey(0 To m_lSortKeySize - 1) As Byte
+        lSize = LCMapString(LOCALE_USER_DEFAULT, MAP_FLAGS, lTextPtr, lChars, VarPtr(m_baSortKey(0)), m_lSortKeySize)
+    End If
+    stub_sqlite3_result_blob hContext, VarPtr(m_baSortKey(0)), lSize, SQLITE_TRANSIENT
+    Exit Sub
+EH:
+    stub_sqlite3_result_null hContext
+End Sub

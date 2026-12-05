@@ -67,6 +67,7 @@ Public Sub Main()
     TestViews
     TestClientSide
     TestExtras
+    TestServerFilter
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
         TestRealData
@@ -1089,6 +1090,148 @@ Private Sub TestPerformance()
 EH:
     TestError FUNC_NAME
 End Sub
+
+'--- Filter and Sort on a server cursor go through IRowsetView, rows and order must match the client cursor
+Private Sub TestServerFilter()
+    Const FUNC_NAME     As String = "TestServerFilter"
+    Dim sSql            As String
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim vLocation       As Variant
+    Dim rs              As ADODB.Recordset
+    Dim dblTimer        As Double
+    Dim rsClone         As ADODB.Recordset
+    Dim lCount          As Long
+    Dim rsServer        As ADODB.Recordset
+    Dim rsClient        As ADODB.Recordset
+    Dim vFilter         As Variant
+    Dim vSort           As Variant
+    Dim vBookmark       As Variant
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sSql = "CREATE TABLE f (id INTEGER PRIMARY KEY, Code VARCHAR(20), Name VARCHAR(100), Note VARCHAR(50));" & _
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " & _
+        "INSERT INTO f SELECT i, CAST(i AS TEXT), 'name ' || (i * 7919 % 2000), CASE WHEN i % 10 = 0 THEN NULL " & _
+        "WHEN i % 3 = 0 THEN 'Алфа ' || i WHEN i % 3 = 1 THEN 'алфа ' || i ELSE 'БЕТА ' || (i % 7) END FROM n"
+    sFile = pvCreateDb("filter", sSql)
+    Set cn = pvOpenConnection(sFile, ReadOnly:=True)
+    For Each vLocation In Array(adUseServer, adUseClient)
+        TraceLog "=== " & FUNC_NAME & " " & vLocation
+        Set rs = New ADODB.Recordset
+        rs.CursorLocation = vLocation
+        rs.Open "f", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+        dblTimer = Timer
+        Set rsClone = rs.Clone(adLockReadOnly)
+        rsClone.CacheSize = 1
+        rsClone.Filter = "(Name LIKE 'name 1*') OR (Code LIKE '1*')"
+        lCount = 0
+        Do While Not rsClone.EOF
+            lCount = lCount + 1
+            rsClone.MoveNext
+        Loop
+        TraceLog "=== " & FUNC_NAME & " done"
+        AssertEqual pvQueryValue(cn, "SELECT count(*) FROM f WHERE Name LIKE 'name 1%' OR Code LIKE '1%'"), lCount, "filtered rows " & vLocation
+        AssertEqual lCount, rsClone.RecordCount, "filtered RecordCount " & vLocation
+        TestLog "  " & IIf(vLocation = adUseClient, "client", "server") & ": " & lCount & " rows, " & Format$(Timer - dblTimer, "0.000") & " s"
+        rsClone.Close
+        rs.Close
+    Next
+    Set rsServer = pvOpenFilterTable(cn, adUseServer, adLockReadOnly)
+    Set rsClient = pvOpenFilterTable(cn, adUseClient, adLockReadOnly)
+    For Each vFilter In Array("Note LIKE 'алфа*'", "Note LIKE '*ЕТА 3*'", "Name = 'NAME 5'", "Name <> 'name 5'", "Note <> 'алфа 1'", _
+            "Note = 'АЛФА 3'", "id > 1500 AND Code < '1600'", "id < 10 OR id > 1990", "Code >= '1995'", "Note < 'б'", "Note >= 'АЛФА 5'")
+        TraceLog "=== " & FUNC_NAME & " filter " & vFilter
+        rsServer.Filter = vFilter
+        rsClient.Filter = vFilter
+        AssertEqual pvGetIdsSignature(rsClient), pvGetIdsSignature(rsServer), "filter " & vFilter
+    Next
+    rsServer.Filter = adFilterNone
+    rsClient.Filter = adFilterNone
+    For Each vSort In Array("Name DESC, id", "Note, id", "Code DESC")
+        TraceLog "=== " & FUNC_NAME & " sort " & vSort
+        rsServer.Sort = vSort
+        rsClient.Sort = vSort
+        AssertEqual pvGetIdsSignature(rsClient), pvGetIdsSignature(rsServer), "sort " & vSort
+    Next
+    TraceLog "=== " & FUNC_NAME & " filter and sort"
+    rsServer.Filter = "Note LIKE '*а 1*'"
+    rsClient.Filter = "Note LIKE '*а 1*'"
+    AssertEqual pvGetIdsSignature(rsClient), pvGetIdsSignature(rsServer), "filter and sort"
+    TraceLog "=== " & FUNC_NAME & " navigation"
+    rsServer.Sort = vbNullString
+    rsServer.Filter = "id < 10 OR id > 1990"
+    rsServer.MoveLast
+    AssertEqual 2000, rsServer!id.Value, "MoveLast"
+    AssertEqual rsServer.RecordCount, rsServer.AbsolutePosition, "AbsolutePosition of last"
+    rsServer.MovePrevious
+    AssertEqual 1999, rsServer!id.Value, "MovePrevious"
+    rsServer.AbsolutePosition = 3
+    AssertEqual 3, rsServer!id.Value, "AbsolutePosition = 3"
+    vBookmark = rsServer.Bookmark
+    rsServer.MoveFirst
+    rsServer.Bookmark = vBookmark
+    AssertEqual 3, rsServer!id.Value, "Bookmark"
+    rsServer.Close
+    rsClient.Close
+    cn.Close
+    TraceLog "=== " & FUNC_NAME & " edits"
+    AssertEqual pvEditFiltered(pvCreateDb("filter_c", sSql), adUseClient), pvEditFiltered(pvCreateDb("filter_s", sSql), adUseServer), "edits in a filter"
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+Private Function pvOpenFilterTable(cn As ADODB.Connection, ByVal eLocation As ADODB.CursorLocationEnum, ByVal eLock As ADODB.LockTypeEnum) As ADODB.Recordset
+    Set pvOpenFilterTable = New ADODB.Recordset
+    pvOpenFilterTable.CursorLocation = eLocation
+    pvOpenFilterTable.Open "f", cn, adOpenKeyset, eLock, adCmdTableDirect
+End Function
+
+'--- row count and an order-sensitive checksum of the ids
+Private Function pvGetIdsSignature(rs As ADODB.Recordset) As String
+    Dim lCount          As Long
+    Dim dblSum          As Double
+
+    If Not (rs.BOF And rs.EOF) Then
+        rs.MoveFirst
+    End If
+    Do While Not rs.EOF
+        lCount = lCount + 1
+        dblSum = dblSum + lCount * rs!id.Value
+        rs.MoveNext
+    Loop
+    pvGetIdsSignature = lCount & " rows, sum " & dblSum & ", RecordCount " & rs.RecordCount
+End Function
+
+'--- adds and deletes rows through a filter, returns the rows seen after each step
+Private Function pvEditFiltered(sFile As String, ByVal eLocation As ADODB.CursorLocationEnum) As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+
+    Set cn = pvOpenConnection(sFile)
+    Set rs = pvOpenFilterTable(cn, eLocation, adLockOptimistic)
+    rs.Filter = "Note LIKE 'алфа 1*'"
+    pvEditFiltered = pvGetIdsSignature(rs)
+    rs.AddNew
+    rs!id.Value = 5000
+    rs!Code.Value = "new"
+    rs!Note.Value = "zzz"
+    rs.Update
+    pvEditFiltered = pvEditFiltered & " | added " & pvGetIdsSignature(rs)
+    rs.MoveFirst
+    rs.MoveNext
+    rs.Delete
+    rs.MoveNext
+    pvEditFiltered = pvEditFiltered & " | next after delete " & rs!id.Value
+    pvEditFiltered = pvEditFiltered & " | deleted " & pvGetIdsSignature(rs)
+    rs.MoveFirst
+    rs!Note.Value = "yyy"
+    rs.Update
+    pvEditFiltered = pvEditFiltered & " | changed " & pvGetIdsSignature(rs)
+    rs.Close
+    cn.Close
+End Function
 
 '--- customer data exported by test\export-ucsdb.ps1, skipped when bin\test_meik.db is missing
 Private Sub TestRealData()

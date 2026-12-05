@@ -56,6 +56,13 @@ Public Enum UcsOsqInterface
     ucsIfcRowsetUpdate
     ucsIfcRowsetResynch
     ucsIfcRowsetIndex
+    ucsIfcRowsetView
+    ucsIfcChapteredRowset
+    ucsIfcViewChapter
+    ucsIfcViewFilter
+    ucsIfcViewSort
+    ucsIfcViewAccessor
+    ucsIfcViewColumnsInfo
     ucsIfcConnectionPointContainer
     ucsIfcConnectionPoint
     ucsIfcSequentialStream
@@ -116,6 +123,7 @@ Public Sub ComInit()
     RegisterSessionVtables
     RegisterCommandVtables
     RegisterRowsetVtables
+    RegisterViewVtables
     RegisterStreamVtables
 End Sub
 

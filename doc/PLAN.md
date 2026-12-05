@@ -87,7 +87,7 @@ Set GridEX1.ADORecordset = rs                           ' GridEx се връзв
 Изводи за нас:
 - Bookmark-ите трябва да са стабилни (rowid или позиция в keyset-а), а `GetRowsAt`/`GetRowsByBookmark` да са евтини.
 - LRU кешът трябва да зарежда последователни блокове от keyset-а наведнъж (prefetch), защото обхождането е последователно.
-- Sort/Filter остават по желание (`IRowsetView` не е нужен на GridEx).
+- Sort/Filter по server курсор се изпълняват в SQLite през `IRowsetView` (`IViewFilter` става WHERE, `IViewSort` става ORDER BY), иначе ADO чете всички редове. Виж „UI тест с GridEX (`test/cg`)“.
 
 ---
 
@@ -157,7 +157,7 @@ Connection string-ът се чете по правилата на OLE DB (`GetCo
 | **Session** | `IGetDataSource`, **`IOpenRowset`** (DBID → `[main.]table`/`view`), `ISessionProperties`, `IDBCreateCommand`, **`ITransactionLocal`** (`BEGIN`/`COMMIT`/`ROLLBACK`, вложените → `SAVEPOINT`) | `IDBSchemaRowset` (`OpenSchema`) |
 | **Command** | `ICommand`, `ICommandText`, `ICommandProperties`, `ICommandWithParameters`, `IAccessor`, `IColumnsInfo`, `IConvertType`, rows affected от `sqlite3_changes()` | `ICommandPrepare`, `IMultipleResults` |
 | **Rowset (общо)** | `IRowset`, `IAccessor`, `IColumnsInfo`, `IRowsetInfo`, `IConvertType`, **`IColumnsRowset`** (BASETABLENAME, BASECOLUMNNAME, KEYCOLUMN, ISAUTOINCREMENT, които CCE ползва) | |
-| **Rowset (scroll)** | **`IRowsetLocate`**, **`IRowsetScroll`**, `IRowsetExactScroll`, `IRowsetIdentity` | `IRowsetFind`, `IRowsetIndex` (`rs.Index`/`rs.Seek`, естествено при `adCmdTableDirect`), `IRowsetView`, `IConnectionPointContainer` + `IRowsetNotify` (ADO не ги иска) |
+| **Rowset (scroll)** | **`IRowsetLocate`**, **`IRowsetScroll`**, `IRowsetExactScroll`, `IRowsetIdentity` | `IRowsetFind`, `IRowsetIndex` (`rs.Index`/`rs.Seek`, естествено при `adCmdTableDirect`), `IRowsetView` + `IChapteredRowset` (готови, за keyset), `IConnectionPointContainer` + `IRowsetNotify` (ADO не ги иска) |
 | **Rowset (промени)** | **`IRowsetChange`** + **`IRowsetUpdate`** (без него ADO пише всяко поле веднага) | `IRowsetResynch` |
 | Общо | `ISupportErrorInfo` + error records (msdaer) за `cn.Errors` | |
 
@@ -309,6 +309,10 @@ Connection string-ът се чете по правилата на OLE DB (`GetCo
   | Курсор | Отваряне | Bind (сортиране) | Филтър + bind |
   | --- | --- | --- | --- |
   | client | 9,3 s | 0,26 s | 0,05–0,12 s |
-  | server (keyset) | 0,02 s | 0,30 s | 2,2–2,5 s (4,4 s при 0 реда) |
+  | server (keyset), преди `IRowsetView` | 0,02 s | 0,30 s | 2,2–2,5 s (4,4 s при 0 реда) |
+  | server (keyset) с `IRowsetView` | 0,02 s | 0,30 s | 0,013–0,037 s + 0,02–0,04 s |
 
-- При server курсор `rs.Filter` минава през всички 83 758 реда през провайдъра. Плаща се веднъж при `.Filter`, ако няма съвпадение, и още веднъж, когато GridEX обхожда филтрирания recordset. Сортирането е бързо, защото GridEX чете само `Name` по bookmark. Филтърът по сървърния курсор е кандидат за оптимизация.
+- Без `IRowsetView` ADO сам изпълнява `rs.Filter` по server курсор: чете всичките 83 758 реда през провайдъра (`GetRowsAt` и `GetData` за всеки ред). Плаща се веднъж при `.Filter`, ако няма съвпадение, и още веднъж, когато GridEX обхожда филтрирания recordset.
+- Сега keyset rowset-ът поддържа `IRowsetView` и `IChapteredRowset`, а `cOsqView` превръща `IViewFilter` в WHERE и `IViewSort` в ORDER BY на заявка върху таблицата. `OpenViewChapter` пуска `SELECT rowid … WHERE … ORDER BY …` и прави chapter от позициите в keyset-а. Броят редове е същият като при client курсора за всички филтри.
+- Текстът се сравнява и подрежда като в client курсора на ADO: `CompareStringW` с потребителския locale и `NORM_IGNORECASE | NORM_IGNOREKANATYPE | NORM_IGNOREWIDTH`. За целта всяка връзка регистрира SQL функцията `osq_sortkey()` (ключ от `LCMapString`). `LIKE` става `GLOB` с клас `[Xx]` за всяка буква, защото `LIKE` и `NOCASE` в SQLite не познават кирилица.
+- `rs.Sort` по server курсор минава през `IViewSort`: 0,08 s по `Name` и 0,18 s по `CgTypeName DESC, Name` срещу 0,45 s и 2,3 s при client курсора, с еднаква подредба (контролната сума съвпада). Четенето на всички 83 758 реда на server клонинг с `MoveNext` е около 2,2 s със и без сортиране (`GetRowsAt` и `GetData` на 47 колони за всеки ред), а при client курсора е 0,08 s. Client курсорът изобщо не може да сортира по `TEXT` (дълга) колона, а server изгледът може.

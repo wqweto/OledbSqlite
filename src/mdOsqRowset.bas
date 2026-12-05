@@ -78,6 +78,12 @@ Public Sub RegisterRowsetVtables()
         pvAddr(AddressOf pvSetRange), _
         pvAddr(AddressOf pvGetIndex), _
         pvAddr(AddressOf pvSetIndex)
+    ComRegisterInterface ucsIfcRowsetView, STR_IID_IRowsetView, "IRowsetView", _
+        pvAddr(AddressOf pvCreateView), _
+        pvAddr(AddressOf pvGetView)
+    ComRegisterInterface ucsIfcChapteredRowset, STR_IID_IChapteredRowset, "IChapteredRowset", _
+        pvAddr(AddressOf pvAddRefChapter), _
+        pvAddr(AddressOf pvReleaseChapter)
     ComRegisterInterface ucsIfcConnectionPointContainer, STR_IID_IConnectionPointContainer, "IConnectionPointContainer", _
         pvAddr(AddressOf pvEnumConnectionPoints), _
         pvAddr(AddressOf pvFindConnectionPoint)
@@ -121,7 +127,7 @@ Private Function pvGetNextRows(ByVal This As LongPtr, ByVal hReserved As LongPtr
     On Error GoTo EH
     pvGetNextRows = pvGetOwner(This).frGetNextRows(hReserved, lRowsOffset, cRows, pcRowsObtained, prghRows)
     If TraceEnabled() Then
-        ComTrace "IRowset.GetNextRows(" & lRowsOffset & ", " & cRows & ")", pvGetNextRows
+        ComTrace "IRowset.GetNextRows(" & IIf(hReserved <> 0, "ch " & hReserved & ", ", vbNullString) & lRowsOffset & ", " & cRows & ")", pvGetNextRows
     End If
     Exit Function
 EH:
@@ -166,7 +172,7 @@ Private Function pvGetRowsAt(ByVal This As LongPtr, ByVal hReserved1 As LongPtr,
     On Error GoTo EH
     pvGetRowsAt = pvGetOwner(This).frGetRowsAt(hReserved1, hReserved2, cbBookmark, pBookmark, lRowsOffset, cRows, pcRowsObtained, prghRows)
     If TraceEnabled() Then
-        ComTrace "IRowsetLocate.GetRowsAt(" & ComTraceBookmark(cbBookmark, pBookmark) & ", " & lRowsOffset & ", " & cRows & ")", pvGetRowsAt
+        ComTrace "IRowsetLocate.GetRowsAt(" & IIf(hReserved2 <> 0, "ch " & hReserved2 & ", ", vbNullString) & ComTraceBookmark(cbBookmark, pBookmark) & ", " & lRowsOffset & ", " & cRows & ")", pvGetRowsAt
     End If
     Exit Function
 EH:
@@ -200,7 +206,7 @@ Private Function pvGetApproximatePosition(ByVal This As LongPtr, ByVal hReserved
     On Error GoTo EH
     pvGetApproximatePosition = pvGetOwner(This).frGetApproximatePosition(hReserved, cbBookmark, pBookmark, pulPosition, pcRows)
     If TraceEnabled() Then
-        ComTrace "IRowsetScroll.GetApproximatePosition(" & ComTraceBookmark(cbBookmark, pBookmark) & ")", pvGetApproximatePosition
+        ComTrace "IRowsetScroll.GetApproximatePosition(" & IIf(hReserved <> 0, "ch " & hReserved & ", ", vbNullString) & ComTraceBookmark(cbBookmark, pBookmark) & ")", pvGetApproximatePosition
     End If
     Exit Function
 EH:
@@ -224,7 +230,7 @@ Private Function pvGetExactPosition(ByVal This As LongPtr, ByVal hReserved As Lo
     On Error GoTo EH
     pvGetExactPosition = pvGetOwner(This).frGetApproximatePosition(hReserved, cbBookmark, pBookmark, pulPosition, pcRows)
     If TraceEnabled() Then
-        ComTrace "IRowsetExactScroll.GetExactPosition(" & ComTraceBookmark(cbBookmark, pBookmark) & ")", pvGetExactPosition
+        ComTrace "IRowsetExactScroll.GetExactPosition(" & IIf(hReserved <> 0, "ch " & hReserved & ", ", vbNullString) & ComTraceBookmark(cbBookmark, pBookmark) & ")", pvGetExactPosition
     End If
     Exit Function
 EH:
@@ -505,6 +511,46 @@ Private Function pvSetIndex(ByVal This As LongPtr, ByVal pIndexID As LongPtr) As
     Exit Function
 EH:
     pvSetIndex = ComThunkError(STR_MODULE_NAME, "pvSetIndex")
+End Function
+
+'=========================================================================
+' Interface IRowsetView
+'=========================================================================
+
+Private Function pvCreateView(ByVal This As LongPtr, ByVal pUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal ppView As LongPtr) As Long
+    On Error GoTo EH
+    pvCreateView = ComTrace("IRowsetView.CreateView(" & GetIidName(riid) & ")", pvGetOwner(This).frCreateView(pUnkOuter, riid, ppView))
+    Exit Function
+EH:
+    pvCreateView = ComThunkError(STR_MODULE_NAME, "pvCreateView")
+End Function
+
+Private Function pvGetView(ByVal This As LongPtr, ByVal hChapter As LongPtr, ByVal riid As LongPtr, ByVal phChapterSource As LongPtr, ByVal ppView As LongPtr) As Long
+    On Error GoTo EH
+    pvGetView = ComTrace("IRowsetView.GetView(ch " & hChapter & ", " & GetIidName(riid) & ")", pvGetOwner(This).frGetView(hChapter, riid, phChapterSource, ppView))
+    Exit Function
+EH:
+    pvGetView = ComThunkError(STR_MODULE_NAME, "pvGetView")
+End Function
+
+'=========================================================================
+' Interface IChapteredRowset
+'=========================================================================
+
+Private Function pvAddRefChapter(ByVal This As LongPtr, ByVal hChapter As LongPtr, ByVal pcRefCount As LongPtr) As Long
+    On Error GoTo EH
+    pvAddRefChapter = ComTrace("IChapteredRowset.AddRefChapter(ch " & hChapter & ")", pvGetOwner(This).frAddRefChapter(hChapter, pcRefCount))
+    Exit Function
+EH:
+    pvAddRefChapter = ComThunkError(STR_MODULE_NAME, "pvAddRefChapter")
+End Function
+
+Private Function pvReleaseChapter(ByVal This As LongPtr, ByVal hChapter As LongPtr, ByVal pcRefCount As LongPtr) As Long
+    On Error GoTo EH
+    pvReleaseChapter = ComTrace("IChapteredRowset.ReleaseChapter(ch " & hChapter & ")", pvGetOwner(This).frReleaseChapter(hChapter, pcRefCount))
+    Exit Function
+EH:
+    pvReleaseChapter = ComThunkError(STR_MODULE_NAME, "pvReleaseChapter")
 End Function
 
 '=========================================================================
