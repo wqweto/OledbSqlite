@@ -122,3 +122,4 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 ## Stage 6 Extras Results (2026-12-05)
 
 - CCE binds `ISLONG` columns as `DBTYPE_IUNKNOWN` (`ISequentialStream`); on the initial fetch it falls back to `WSTR|BYREF` when refused, but `rs.Resync` (`SELECT … WHERE "id"=?` through a Command) has no fallback. Accessors now accept `DBTYPE_IUNKNOWN` on WSTR/BYTES columns and `GetData` hands out a read-only `cOsqStream` (copy of the value, text as UTF-16, length = bytes). `DBPROP_ISequentialStream` stays False so server-side ADO is unchanged.
+- Keyset rowsets expose `IRowsetResynch`: `ResynchRows` drops pending changes, invalidates and rereads the row (`E_DELETED` if gone); `GetVisibleData` reads the table without touching the cache and backs `Field.UnderlyingValue`. ADO refuses `adResyncUnderlyingValues` on server cursors even though it calls `GetVisibleData`.

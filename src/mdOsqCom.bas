@@ -54,6 +54,7 @@ Public Enum UcsOsqInterface
     ucsIfcRowsetIdentity
     ucsIfcRowsetChange
     ucsIfcRowsetUpdate
+    ucsIfcRowsetResynch
     ucsIfcConnectionPointContainer
     ucsIfcConnectionPoint
     ucsIfcSequentialStream

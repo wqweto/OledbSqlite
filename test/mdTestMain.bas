@@ -851,9 +851,19 @@ Private Sub TestExtras()
     TraceLog "--- server-side table find/resync"
     rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
     TestLog "  supports find=" & rs.Supports(adFind) & ", resync=" & rs.Supports(adResync) & ", seek=" & rs.Supports(adSeek) & ", index=" & rs.Supports(adIndex)
-    TestLog "  find: " & pvFindError(rs, "name = 'name 5'") & " id=" & pvTryFieldValue(rs, "id")
+    AssertEqual vbNullString, pvFindError(rs, "name = 'name 5'"), "server-side Find"
+    AssertEqual 5, rs!id.Value, "found row"
     cn.Execute "UPDATE u SET amount = 99 WHERE id = 5", , adExecuteNoRecords
-    TestLog "  resync: " & pvResyncError(rs) & " amount=" & pvTryFieldValue(rs, "amount")
+    AssertEqual 7.5, rs!amount.Value, "cached value before Resync"
+    AssertEqual vbNullString, pvResyncError(rs), "server-side Resync"
+    AssertEqual 99, rs!amount.Value, "resynced value"
+    rs.MovePrevious
+    cn.Execute "UPDATE u SET amount = 44 WHERE id = 4", , adExecuteNoRecords
+    AssertEqual 44, rs!amount.UnderlyingValue, "underlying value"
+    AssertEqual 6, rs!amount.Value, "value kept"
+    rs.MoveNext
+    cn.Execute "DELETE FROM u WHERE id = 5", , adExecuteNoRecords
+    AssertEqual True, (LenB(pvResyncError(rs)) <> 0), "Resync of a deleted row fails"
     rs.Close
     TraceLog "--- client-side resync"
     rs.CursorLocation = adUseClient

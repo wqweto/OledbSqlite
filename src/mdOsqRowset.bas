@@ -74,6 +74,9 @@ Public Sub RegisterRowsetVtables()
         pvAddr(AddressOf pvUndo), _
         pvAddr(AddressOf pvUpdate)
     ComRegisterAlias ucsIfcRowsetChange, ucsIfcRowsetUpdate, STR_IID_IRowsetChange, "IRowsetChange"
+    ComRegisterInterface ucsIfcRowsetResynch, STR_IID_IRowsetResynch, "IRowsetResynch", _
+        pvAddr(AddressOf pvGetVisibleData), _
+        pvAddr(AddressOf pvResynchRows)
     ComRegisterInterface ucsIfcConnectionPointContainer, STR_IID_IConnectionPointContainer, "IConnectionPointContainer", _
         pvAddr(AddressOf pvEnumConnectionPoints), _
         pvAddr(AddressOf pvFindConnectionPoint)
@@ -437,6 +440,26 @@ Private Function pvUpdate(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByV
     Exit Function
 EH:
     pvUpdate = ComThunkError(STR_MODULE_NAME, "pvUpdate")
+End Function
+
+'=========================================================================
+' Interface IRowsetResynch
+'=========================================================================
+
+Private Function pvGetVisibleData(ByVal This As LongPtr, ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal pData As LongPtr) As Long
+    On Error GoTo EH
+    pvGetVisibleData = ComTrace("IRowsetResynch.GetVisibleData(row " & hRow & ", acc " & hAccessor & ")", pvGetOwner(This).frGetVisibleData(hRow, hAccessor, pData))
+    Exit Function
+EH:
+    pvGetVisibleData = ComThunkError(STR_MODULE_NAME, "pvGetVisibleData")
+End Function
+
+Private Function pvResynchRows(ByVal This As LongPtr, ByVal cRows As LongPtr, ByVal rghRows As LongPtr, ByVal pcRowsResynched As LongPtr, ByVal prghRowsResynched As LongPtr, ByVal prgRowStatus As LongPtr) As Long
+    On Error GoTo EH
+    pvResynchRows = ComTrace("IRowsetResynch.ResynchRows(" & cRows & ")", pvGetOwner(This).frResynchRows(cRows, rghRows, pcRowsResynched, prghRowsResynched, prgRowStatus))
+    Exit Function
+EH:
+    pvResynchRows = ComThunkError(STR_MODULE_NAME, "pvResynchRows")
 End Function
 
 '=========================================================================

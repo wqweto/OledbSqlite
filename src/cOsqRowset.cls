@@ -1169,6 +1169,123 @@ EH:
     frUpdate = ComError(FUNC_NAME)
 End Function
 
+'--- IRowsetResynch
+
+'--- current values of a row in the table, the cached and pending values stay as they are
+Friend Function frGetVisibleData(ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetVisibleData"
+    Dim lPos            As Long
+    Dim aValues()       As Variant
+    Dim lIdx            As Long
+    Dim uBinding        As DBBINDING
+    Dim lStatus         As Long
+    Dim lGood           As Long
+    Dim lBad            As Long
+
+    On Error GoTo EH
+    If Not pvIsValidRow(hRow) Then
+        frGetVisibleData = DB_E_BADROWHANDLE
+        Exit Function
+    End If
+    frGetVisibleData = pvCheckAccessor(hAccessor, lDataPtr)
+    If frGetVisibleData < 0 Then
+        Exit Function
+    End If
+    lPos = m_aRows(hRow - 1).Position
+    If pvIsPendingNew(lPos) Then
+        frGetVisibleData = DB_E_NEWLYINSERTED
+        Exit Function
+    End If
+    If pvIsDeletedPos(lPos) Or Not pvReadTableRow(lPos, aValues) Then
+        frGetVisibleData = DB_E_DELETEDROW
+        Exit Function
+    End If
+    For lIdx = 0 To m_oAccessors.frBindingCount(hAccessor) - 1
+        m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
+        If uBinding.iOrdinal = 0 Then
+            lStatus = SetBindingValue(uBinding, lDataPtr, CLng(lPos))
+        Else
+            lStatus = SetBindingValue(uBinding, lDataPtr, aValues(uBinding.iOrdinal - 1))
+        End If
+        Select Case lStatus
+        Case DBSTATUS_S_OK, DBSTATUS_S_ISNULL, DBSTATUS_S_TRUNCATED
+            lGood = lGood + 1
+        Case Else
+            lBad = lBad + 1
+        End Select
+    Next
+    frGetVisibleData = pvGetResult(lGood, lBad)
+    Exit Function
+EH:
+    frGetVisibleData = ComError(FUNC_NAME)
+End Function
+
+'--- reads rows again from the table and drops their pending changes, no rows means all rows with live handles
+Friend Function frResynchRows(ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lCountPtr As LongPtr, ByVal lRowsOutPtr As LongPtr, ByVal lStatusOutPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frResynchRows"
+    Dim aRows()         As LongPtr
+    Dim lIdx            As Long
+    Dim lRowArray       As LongPtr
+    Dim lStatusArray    As LongPtr
+    Dim lStatus         As Long
+    Dim lGood           As Long
+    Dim lBad            As Long
+
+    On Error GoTo EH
+    pvClearOut lCountPtr, lRowsOutPtr, lStatusOutPtr
+    If lCount > 0 And lRowsPtr = 0 Then
+        frResynchRows = E_INVALIDARG
+        Exit Function
+    End If
+    If lCount = 0 Then
+        lCount = pvGetLiveRows(aRows)
+    Else
+        ReDim aRows(0 To lCount - 1) As LongPtr
+        For lIdx = 0 To lCount - 1
+            aRows(lIdx) = DerefPtr(lRowsPtr + lIdx * PTR_SIZE)
+        Next
+    End If
+    If lCount = 0 Then
+        Exit Function
+    End If
+    If lRowsOutPtr <> 0 Then
+        lRowArray = AllocMem(lCount * PTR_SIZE)
+    End If
+    If lStatusOutPtr <> 0 Then
+        lStatusArray = AllocMem(lCount * 4)
+    End If
+    For lIdx = 0 To lCount - 1
+        lStatus = pvResynchRow(aRows(lIdx))
+        If lRowArray <> 0 Then
+            If lStatus <> DBROWSTATUS_E_INVALID Then
+                m_aRows(aRows(lIdx) - 1).RefCount = m_aRows(aRows(lIdx) - 1).RefCount + 1
+            End If
+            PokePtr lRowArray + lIdx * PTR_SIZE, aRows(lIdx)
+        End If
+        If lStatusArray <> 0 Then
+            PokeLong lStatusArray + lIdx * 4, lStatus
+        End If
+        If lStatus = DBROWSTATUS_S_OK Then
+            lGood = lGood + 1
+        Else
+            lBad = lBad + 1
+        End If
+    Next
+    If lCountPtr <> 0 Then
+        PokePtr lCountPtr, lCount
+    End If
+    If lRowsOutPtr <> 0 Then
+        PokePtr lRowsOutPtr, lRowArray
+    End If
+    If lStatusOutPtr <> 0 Then
+        PokePtr lStatusOutPtr, lStatusArray
+    End If
+    frResynchRows = pvGetResult(lGood, lBad)
+    Exit Function
+EH:
+    frResynchRows = ComError(FUNC_NAME)
+End Function
+
 '--- IConnectionPointContainer
 
 Friend Function frEnumConnectionPoints(ByVal lEnumPtr As LongPtr) As Long
@@ -1334,7 +1451,7 @@ Private Sub pvFixProps()
     bKeyset = (m_eMode = ucsRsmKeyset)
     With m_oProps
         For Each vID In Array(DBPROP_BOOKMARKS, DBPROP_CANFETCHBACKWARDS, DBPROP_CANSCROLLBACKWARDS, DBPROP_IRowsetLocate, DBPROP_IRowsetScroll, _
-                DBPROP_IRowsetIdentity, DBPROP_ORDEREDBOOKMARKS, DBPROP_QUICKRESTART, DBPROP_BOOKMARKSKIPPED)
+                DBPROP_IRowsetIdentity, DBPROP_ORDEREDBOOKMARKS, DBPROP_QUICKRESTART, DBPROP_BOOKMARKSKIPPED, DBPROP_IRowsetResynch)
             .frFix ucsPsRowset, vID, bKeyset
         Next
         For Each vID In Array(DBPROP_IRowsetChange, DBPROP_OWNINSERT, DBPROP_OWNUPDATEDELETE, DBPROP_CHANGEINSERTEDROWS, DBPROP_REMOVEDELETED)
@@ -1342,7 +1459,7 @@ Private Sub pvFixProps()
         Next
         .frFix ucsPsRowset, DBPROP_IRowsetUpdate, m_bDeferred
         .frFix ucsPsRowset, DBPROP_IColumnsRowset, (m_eMode = ucsRsmForward And Not m_bStatic)
-        For Each vID In Array(DBPROP_IRowsetResynch, DBPROP_IRowsetRefresh, DBPROP_IRowsetFind, _
+        For Each vID In Array(DBPROP_IRowsetRefresh, DBPROP_IRowsetFind, _
                 DBPROP_IRowsetIndex, DBPROP_IRowsetView, DBPROP_IRowsetBookmark, DBPROP_IConnectionPointContainer, _
                 DBPROP_ISequentialStream, DBPROP_IStream, DBPROP_IStorage, DBPROP_ILockBytes, DBPROP_IChapteredRowset, DBPROP_IMultipleResults, _
                 DBPROP_OTHERINSERT, DBPROP_LITERALBOOKMARKS, DBPROP_LITERALIDENTITY, DBPROP_MAYWRITECOLUMN)
@@ -1363,10 +1480,10 @@ End Sub
 Private Sub pvCreateHeader()
     If m_bUpdatable Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
-            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, IIf(m_bDeferred, ucsIfcRowsetUpdate, ucsIfcRowsetChange), ucsIfcSupportErrorInfo))
+            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, IIf(m_bDeferred, ucsIfcRowsetUpdate, ucsIfcRowsetChange), ucsIfcRowsetResynch, ucsIfcSupportErrorInfo))
     ElseIf m_eMode = ucsRsmKeyset Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
-            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcSupportErrorInfo))
+            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcSupportErrorInfo))
     ElseIf m_bStatic Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowset, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
             ucsIfcRowsetInfo, ucsIfcSupportErrorInfo))
@@ -1904,6 +2021,65 @@ Private Function pvGetBookmarkRank(ByVal lSize As LongPtr, ByVal lBookmarkPtr As
     Else
         lRank = lPos - pvCountDeletedBefore(lPos) + lOffset
     End If
+End Function
+
+'--- reads the row at keyset position lPos straight from the table, False when it is gone
+Private Function pvReadTableRow(ByVal lPos As Long, aValues() As Variant) As Boolean
+    Const FUNC_NAME     As String = "pvReadTableRow"
+    Dim lCol            As Long
+
+    On Error GoTo EH
+    Call stub_sqlite3_bind_int64(m_hBlockStmt, 1, m_aKeys(lPos - 1))
+    Call stub_sqlite3_bind_int64(m_hBlockStmt, 2, m_aKeys(lPos - 1))
+    If SqliteStep(m_oSession.frDbHandle, m_hBlockStmt) Then
+        ReDim aValues(0 To m_lColumnCount - 1) As Variant
+        For lCol = 0 To m_lColumnCount - 1
+            aValues(lCol) = SqliteReadColumn(m_hBlockStmt, lCol + 1, m_aColumns(lCol).DbType)
+        Next
+        pvReadTableRow = True
+    End If
+    SqliteReset m_hBlockStmt
+    Exit Function
+EH:
+    SqliteReset m_hBlockStmt
+    RaiseError FUNC_NAME
+End Function
+
+'--- drops the pending changes and cached values of a row and reads it again, returns the DBROWSTATUS
+Private Function pvResynchRow(ByVal hRow As LongPtr) As Long
+    Dim lPos            As Long
+    Dim lPend           As Long
+
+    If Not pvIsValidRow(hRow) Then
+        pvResynchRow = DBROWSTATUS_E_INVALID
+        Exit Function
+    End If
+    lPos = m_aRows(hRow - 1).Position
+    If pvIsPendingNew(lPos) Then
+        pvResynchRow = DBROWSTATUS_E_NEWLYINSERTED
+        Exit Function
+    End If
+    lPend = pvFindPending(lPos)
+    If lPend >= 0 Then
+        pvDiscardPending lPend
+    End If
+    pvInvalidateRow lPos
+    If Not pvLoadKeysetRow(hRow) Then
+        pvResynchRow = DBROWSTATUS_E_DELETED
+    End If
+End Function
+
+'--- handles of all rows the consumer holds, returns their count
+Private Function pvGetLiveRows(aRows() As LongPtr) As Long
+    Dim lIdx            As Long
+
+    ReDim aRows(0 To m_lRowSlots) As LongPtr
+    For lIdx = 0 To m_lRowSlots - 1
+        If m_aRows(lIdx).RefCount > 0 Then
+            aRows(pvGetLiveRows) = lIdx + 1
+            pvGetLiveRows = pvGetLiveRows + 1
+        End If
+    Next
 End Function
 
 '--- forgets the cached values of the row at lPos, the next GetData reads it again
