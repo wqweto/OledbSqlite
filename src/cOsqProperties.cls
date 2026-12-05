@@ -26,9 +26,6 @@ Private Const STR_MODULE_NAME As String = "cOsqProperties"
 ' API
 '=========================================================================
 
-Private Declare Sub CopyMemory Lib "kernel32" Alias "RtlMoveMemory" (Destination As Any, Source As Any, ByVal Length As LongPtr)
-Private Declare Function VariantCopyToPtr Lib "oleaut32" Alias "VariantCopy" (ByVal pvargDest As LongPtr, pvargSrc As Variant) As Long
-Private Declare Function VariantCopyFromPtr Lib "oleaut32" Alias "VariantCopy" (pvargDest As Variant, ByVal pvargSrc As LongPtr) As Long
 Private Declare Function VariantChangeType Lib "oleaut32" (pvargDest As Variant, pvarSrc As Variant, ByVal wFlags As Integer, ByVal vt As Integer) As Long
 
 '=========================================================================
@@ -146,8 +143,8 @@ Friend Function frGetProperties( _
         frGetProperties = E_INVALIDARG
         Exit Function
     End If
-    PokeLong lSetCountPtr, 0
-    PokePtr lSetsPtr, 0
+    Call ApiPokeLong(lSetCountPtr, 0)
+    Call ApiPokePtr(lSetsPtr, 0)
     If pvValidateIdSets(lIdSetCount, lIdSetsPtr) <> S_OK Then
         frGetProperties = E_INVALIDARG
         Exit Function
@@ -172,7 +169,7 @@ Friend Function frGetProperties( _
         lOutCount = lIdSetCount
         lOutPtr = AllocMem(lOutCount * m_lPropSetSize)
         For lIdx = 0 To lIdSetCount - 1
-            Call CopyMemory(uIdSet, ByVal lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
+            Call ApiCopyMemory(VarPtr(uIdSet), lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
             eSet = FindPropSet(uIdSet.guidPropertySet)
             If eSet >= 0 Then
                 If Not pvIsInMask(SetMask, eSet) Then
@@ -182,8 +179,8 @@ Friend Function frGetProperties( _
             pvFillPropSet lOutPtr + lIdx * m_lPropSetSize, eSet, uIdSet.guidPropertySet, uIdSet.cPropertyIDs, uIdSet.rgPropertyIDs, lGood, lBad
         Next
     End If
-    PokeLong lSetCountPtr, lOutCount
-    PokePtr lSetsPtr, lOutPtr
+    Call ApiPokeLong(lSetCountPtr, lOutCount)
+    Call ApiPokePtr(lSetsPtr, lOutPtr)
     frGetProperties = pvGetResult(lGood, lBad)
     Exit Function
 EH:
@@ -218,14 +215,14 @@ Friend Function frSetProperties( _
         Exit Function
     End If
     For lIdx = 0 To lSetCount - 1
-        Call CopyMemory(uSet, ByVal lSetsPtr + lIdx * m_lPropSetSize, m_lPropSetSize)
+        Call ApiCopyMemory(VarPtr(uSet), lSetsPtr + lIdx * m_lPropSetSize, m_lPropSetSize)
         If uSet.cProperties <> 0 And uSet.rgProperties = 0 Then
             frSetProperties = E_INVALIDARG
             Exit Function
         End If
     Next
     For lIdx = 0 To lSetCount - 1
-        Call CopyMemory(uSet, ByVal lSetsPtr + lIdx * m_lPropSetSize, m_lPropSetSize)
+        Call ApiCopyMemory(VarPtr(uSet), lSetsPtr + lIdx * m_lPropSetSize, m_lPropSetSize)
         eSet = FindPropSet(uSet.guidPropertySet)
         If eSet >= 0 Then
             If Not pvIsInMask(SetMask, eSet) Then
@@ -234,11 +231,11 @@ Friend Function frSetProperties( _
         End If
         For lJdx = 0 To uSet.cProperties - 1
             lPropPtr = uSet.rgProperties + lJdx * m_lPropSize
-            Call CopyMemory(uProp, ByVal lPropPtr, m_lPropSize)
+            Call ApiCopyMemory(VarPtr(uProp), lPropPtr, m_lPropSize)
             lStatus = pvSetProp(eSet, uProp, lPropPtr + m_lPropValueOffset, ReadOnlyMask)
-            PokeLong lPropPtr + m_lPropStatusOffset, lStatus
+            Call ApiPokeLong(lPropPtr + m_lPropStatusOffset, lStatus)
             If TraceEnabled() Then
-                Call VariantCopyFromPtr(vTrace, lPropPtr + m_lPropValueOffset)
+                Call ApiVariantCopy(VarPtr(vTrace), lPropPtr + m_lPropValueOffset)
                 TraceLog "    SetProperty " & GetPropSetName(uSet.guidPropertySet) & "." & uProp.dwPropertyID & "=" & vTrace & IIf(uProp.dwOptions = DBPROPOPTIONS_OPTIONAL, " (opt)", vbNullString) & " -> status " & lStatus
             End If
             If lStatus = DBPROPSTATUS_OK Then
@@ -281,10 +278,10 @@ Friend Function frGetPropertyInfo( _
         frGetPropertyInfo = E_INVALIDARG
         Exit Function
     End If
-    PokeLong lInfoSetCountPtr, 0
-    PokePtr lInfoSetsPtr, 0
+    Call ApiPokeLong(lInfoSetCountPtr, 0)
+    Call ApiPokePtr(lInfoSetsPtr, 0)
     If lDescBufferPtr <> 0 Then
-        PokePtr lDescBufferPtr, 0
+        Call ApiPokePtr(lDescBufferPtr, 0)
     End If
     If pvValidateIdSets(lIdSetCount, lIdSetsPtr) <> S_OK Then
         frGetPropertyInfo = E_INVALIDARG
@@ -299,7 +296,7 @@ Friend Function frGetPropertyInfo( _
         Next
         lDescPtr = AllocMem(lSize)
         For lIdx = 0 To m_lCount - 1
-            CopyMem lDescPtr + aOffset(lIdx), StrPtr(m_aProps(lIdx).Description), Len(m_aProps(lIdx).Description) * 2
+            Call ApiCopyMemory(lDescPtr + aOffset(lIdx), StrPtr(m_aProps(lIdx).Description), Len(m_aProps(lIdx).Description) * 2)
         Next
     End If
     '--- every supported set or the requested ones (incl. the special ALL sets)
@@ -323,7 +320,7 @@ Friend Function frGetPropertyInfo( _
         lOutCount = lIdSetCount
         lOutPtr = AllocMem(lOutCount * m_lInfoSetSize)
         For lIdx = 0 To lIdSetCount - 1
-            Call CopyMemory(uIdSet, ByVal lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
+            Call ApiCopyMemory(VarPtr(uIdSet), lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
             eSet = FindPropSet(uIdSet.guidPropertySet, AllSets:=True)
             If eSet >= 0 Then
                 pvFillInfoSet lOutPtr + lIdx * m_lInfoSetSize, eSet, GetPropSetGuid(eSet), 0, 0, lDescPtr, aOffset, lGood, lBad
@@ -338,10 +335,10 @@ Friend Function frGetPropertyInfo( _
             End If
         Next
     End If
-    PokeLong lInfoSetCountPtr, lOutCount
-    PokePtr lInfoSetsPtr, lOutPtr
+    Call ApiPokeLong(lInfoSetCountPtr, lOutCount)
+    Call ApiPokePtr(lInfoSetsPtr, lOutPtr)
     If lDescBufferPtr <> 0 Then
-        PokePtr lDescBufferPtr, lDescPtr
+        Call ApiPokePtr(lDescBufferPtr, lDescPtr)
     End If
     frGetPropertyInfo = pvGetResult(lGood, lBad)
     Exit Function
@@ -396,7 +393,7 @@ Private Function pvValidateIdSets(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As
         Exit Function
     End If
     For lIdx = 0 To lIdSetCount - 1
-        Call CopyMemory(uIdSet, ByVal lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
+        Call ApiCopyMemory(VarPtr(uIdSet), lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
         If uIdSet.cPropertyIDs <> 0 And uIdSet.rgPropertyIDs = 0 Then
             pvValidateIdSets = E_INVALIDARG
             Exit Function
@@ -432,7 +429,7 @@ Private Sub pvFillPropSet( _
     End If
     For lIdx = 0 To lCount - 1
         If lIdCount <> 0 Then
-            lID = DerefLong(lIdsPtr + lIdx * 4)
+            lID = ApiDerefLong(lIdsPtr + lIdx * 4)
             lEntry = -1
             If eSet >= 0 Then
                 lEntry = pvFind(eSet, lID)
@@ -448,7 +445,7 @@ Private Sub pvFillPropSet( _
             lBad = lBad + 1
         End If
     Next
-    Call CopyMemory(ByVal lPtr, uSet, m_lPropSetSize)
+    Call ApiCopyMemory(lPtr, VarPtr(uSet), m_lPropSetSize)
 End Sub
 
 Private Sub pvWriteProp(ByVal lPtr As LongPtr, ByVal lID As Long, ByVal lEntry As Long)
@@ -459,9 +456,9 @@ Private Sub pvWriteProp(ByVal lPtr As LongPtr, ByVal lID As Long, ByVal lEntry A
     If lEntry < 0 Then
         uProp.dwStatus = DBPROPSTATUS_NOTSUPPORTED
     End If
-    Call CopyMemory(ByVal lPtr, uProp, m_lPropSize)
+    Call ApiCopyMemory(lPtr, VarPtr(uProp), m_lPropSize)
     If lEntry >= 0 Then
-        Call VariantCopyToPtr(lPtr + m_lPropValueOffset, m_aProps(lEntry).Value)
+        Call ApiVariantCopy(lPtr + m_lPropValueOffset, VarPtr(m_aProps(lEntry).Value))
     End If
 End Sub
 
@@ -482,7 +479,7 @@ Private Function pvSetProp(ByVal eSet As UcsOsqPropSet, uProp As DBPROP, ByVal l
         pvSetProp = DBPROPSTATUS_BADOPTION
         Exit Function
     End If
-    Call VariantCopyFromPtr(vValue, lValuePtr)
+    Call ApiVariantCopy(VarPtr(vValue), lValuePtr)
     With m_aProps(lEntry)
         If IsEmpty(vValue) Then
             vValue = .Default
@@ -538,7 +535,7 @@ Private Sub pvFillInfoSet( _
     End If
     For lIdx = 0 To lCount - 1
         If lIdCount <> 0 Then
-            lID = DerefLong(lIdsPtr + lIdx * 4)
+            lID = ApiDerefLong(lIdsPtr + lIdx * 4)
             lEntry = -1
             If eSet >= 0 Then
                 lEntry = pvFind(eSet, lID)
@@ -561,9 +558,9 @@ Private Sub pvFillInfoSet( _
             uInfo.vtType = vbEmpty
             lBad = lBad + 1
         End If
-        Call CopyMemory(ByVal uSet.rgPropertyInfos + lIdx * m_lInfoSize, uInfo, m_lInfoSize)
+        Call ApiCopyMemory(uSet.rgPropertyInfos + lIdx * m_lInfoSize, VarPtr(uInfo), m_lInfoSize)
     Next
-    Call CopyMemory(ByVal lPtr, uSet, m_lInfoSetSize)
+    Call ApiCopyMemory(lPtr, VarPtr(uSet), m_lInfoSetSize)
 End Sub
 
 Private Function pvGetNthOfSet(ByVal eSet As UcsOsqPropSet, ByVal lNth As Long) As Long

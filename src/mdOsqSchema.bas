@@ -11,12 +11,6 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdOsqSchema"
 
 '=========================================================================
-' API
-'=========================================================================
-
-Private Declare Function VariantCopyFromPtr Lib "oleaut32" Alias "VariantCopy" (pvargDest As Variant, ByVal pvargSrc As LongPtr) As Long
-
-'=========================================================================
 ' Constants and member variables
 '=========================================================================
 
@@ -61,12 +55,12 @@ Public Function GetSchemaList(ByVal lCountPtr As LongPtr, ByVal lSchemasPtr As L
     lMasksPtr = AllocMem(lCount * 4)
     For lIdx = 0 To lCount - 1
         uGuid = GuidFromString(CStr(vSchemas(lIdx)))
-        CopyMem lGuidsPtr + lIdx * LNG_GUID_SIZE, VarPtr(uGuid), LNG_GUID_SIZE
-        PokeLong lMasksPtr + lIdx * 4, 2 ^ pvGetRestrictionCount(uGuid) - 1
+        Call ApiCopyMemory(lGuidsPtr + lIdx * LNG_GUID_SIZE, VarPtr(uGuid), LNG_GUID_SIZE)
+        Call ApiPokeLong(lMasksPtr + lIdx * 4, 2 ^ pvGetRestrictionCount(uGuid) - 1)
     Next
-    PokeLong lCountPtr, lCount
-    PokePtr lSchemasPtr, lGuidsPtr
-    PokePtr lRestrictionsPtr, lMasksPtr
+    Call ApiPokeLong(lCountPtr, lCount)
+    Call ApiPokePtr(lSchemasPtr, lGuidsPtr)
+    Call ApiPokePtr(lRestrictionsPtr, lMasksPtr)
 End Function
 
 '--- IDBSchemaRowset::GetRowset, restrictions are VARIANTs (VT_EMPTY for none) compared as text
@@ -83,7 +77,7 @@ Public Function OpenSchemaRowset(oSession As cOsqSession, uSchema As VBGUID, ByV
     End If
     ReDim aRestrictions(0 To lMaxCount - 1) As Variant
     For lIdx = 0 To lRestrictionCount - 1
-        Call VariantCopyFromPtr(aRestrictions(lIdx), lRestrictionsPtr + lIdx * LNG_VARIANT_SIZE)
+        Call ApiVariantCopy(VarPtr(aRestrictions(lIdx)), lRestrictionsPtr + lIdx * LNG_VARIANT_SIZE)
     Next
     If IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_TABLES)) Then
         pvBuildTables oSession.frDbHandle, aRestrictions, uRows

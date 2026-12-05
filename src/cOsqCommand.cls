@@ -90,10 +90,10 @@ Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByV
 
     On Error GoTo EH
     If lRowsetPtr <> 0 Then
-        PokePtr lRowsetPtr, 0
+        Call ApiPokePtr(lRowsetPtr, 0)
     End If
     If lRowsAffectedPtr <> 0 Then
-        PokePtr lRowsAffectedPtr, -1
+        Call ApiPokePtr(lRowsAffectedPtr, -1)
     End If
     If lUnkOuter <> 0 Then
         frExecute = DB_E_NOAGGREGATION
@@ -104,7 +104,7 @@ Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByV
         Exit Function
     End If
     If lParamsPtr <> 0 Then
-        CopyMem VarPtr(uParams), lParamsPtr, LenB(uParams)
+        Call ApiCopyMemory(VarPtr(uParams), lParamsPtr, LenB(uParams))
         If uParams.cParamSets > 0 Then
             If uParams.pData = 0 Or Not m_oAccessors.frIsValid(uParams.hAccessor) Then
                 frExecute = IIf(uParams.pData = 0, E_INVALIDARG, DB_E_BADACCESSORHANDLE)
@@ -124,7 +124,7 @@ Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByV
         dblAffected = dblAffected + pvExecuteText(uParams, lSetIdx, bWantRows, oRowset)
     Next
     If lRowsAffectedPtr <> 0 And (oRowset Is Nothing Or dblAffected <> 0) Then
-        PokePtr lRowsAffectedPtr, dblAffected
+        Call ApiPokePtr(lRowsAffectedPtr, dblAffected)
     End If
     m_bPrepared = True
     If Not oRowset Is Nothing Then
@@ -153,15 +153,15 @@ Friend Function frGetCommandText(ByVal lDialectPtr As LongPtr, ByVal lTextPtr As
         frGetCommandText = E_INVALIDARG
         Exit Function
     End If
-    PokePtr lTextPtr, 0
+    Call ApiPokePtr(lTextPtr, 0)
     If LenB(m_sText) = 0 Then
         frGetCommandText = DB_E_NOCOMMAND
         Exit Function
     End If
     If lDialectPtr <> 0 Then
-        CopyMem lDialectPtr, VarPtr(m_uDialect), 16
+        Call ApiCopyMemory(lDialectPtr, VarPtr(m_uDialect), 16)
     End If
-    PokePtr lTextPtr, AllocWStr(m_sText)
+    Call ApiPokePtr(lTextPtr, AllocWStr(m_sText))
     Exit Function
 EH:
     frGetCommandText = ComError(FUNC_NAME)
@@ -210,10 +210,10 @@ Friend Function frGetParameterInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As
         frGetParameterInfo = E_INVALIDARG
         Exit Function
     End If
-    PokePtr lCountPtr, 0
-    PokePtr lInfoPtr, 0
+    Call ApiPokePtr(lCountPtr, 0)
+    Call ApiPokePtr(lInfoPtr, 0)
     If lNamesBufferPtr <> 0 Then
-        PokePtr lNamesBufferPtr, 0
+        Call ApiPokePtr(lNamesBufferPtr, 0)
     End If
     If LenB(m_sText) = 0 Then
         frGetParameterInfo = DB_E_NOCOMMAND
@@ -266,12 +266,12 @@ Friend Function frGetParameterInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As
             uInfo.bPrecision = 0
             uInfo.bScale = 0
         End If
-        CopyMem lOutPtr + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize
+        Call ApiCopyMemory(lOutPtr + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize)
     Next
-    PokePtr lCountPtr, lCount
-    PokePtr lInfoPtr, lOutPtr
+    Call ApiPokePtr(lCountPtr, lCount)
+    Call ApiPokePtr(lInfoPtr, lOutPtr)
     If lNamesBufferPtr <> 0 Then
-        PokePtr lNamesBufferPtr, lBufferPtr
+        Call ApiPokePtr(lNamesBufferPtr, lBufferPtr)
     End If
     Exit Function
 EH:
@@ -311,7 +311,7 @@ Friend Function frMapParameterNames(ByVal lCount As LongPtr, ByVal lNamesPtr As 
         lParams = pvGetStatementParams(aNames)
     End If
     For lIdx = 0 To lCount - 1
-        sName = StrFromPtrW(DerefPtr(lNamesPtr + lIdx * PTR_SIZE))
+        sName = StrFromPtrW(ApiDerefPtr(lNamesPtr + lIdx * PTR_SIZE))
         lOrdinal = 0
         For lJdx = 0 To lParams - 1
             If LenB(aNames(lJdx)) <> 0 Then
@@ -321,7 +321,7 @@ Friend Function frMapParameterNames(ByVal lCount As LongPtr, ByVal lNamesPtr As 
                 End If
             End If
         Next
-        PokePtr lOrdinalsPtr + lIdx * PTR_SIZE, lOrdinal
+        Call ApiPokePtr(lOrdinalsPtr + lIdx * PTR_SIZE, lOrdinal)
         If lOrdinal > 0 Then
             lGood = lGood + 1
         Else
@@ -360,7 +360,7 @@ Friend Function frSetParameterInfo(ByVal lCount As LongPtr, ByVal lOrdinalsPtr A
     If lBindInfoPtr = 0 Then
         '--- discards the info of the listed ordinals
         For lIdx = 0 To lCount - 1
-            lOrdinal = DerefPtr(lOrdinalsPtr + lIdx * PTR_SIZE)
+            lOrdinal = ApiDerefPtr(lOrdinalsPtr + lIdx * PTR_SIZE)
             If lOrdinal >= 1 And lOrdinal <= m_lParamCount Then
                 m_aParams(lOrdinal - 1).TypeName = vbNullString
             End If
@@ -369,7 +369,7 @@ Friend Function frSetParameterInfo(ByVal lCount As LongPtr, ByVal lOrdinalsPtr A
     End If
     lBindInfoSize = LenB(uBindInfo)
     For lIdx = 0 To lCount - 1
-        lOrdinal = DerefPtr(lOrdinalsPtr + lIdx * PTR_SIZE)
+        lOrdinal = ApiDerefPtr(lOrdinalsPtr + lIdx * PTR_SIZE)
         If lOrdinal < 1 Then
             frSetParameterInfo = DB_E_BADORDINAL
             Exit Function
@@ -378,7 +378,7 @@ Friend Function frSetParameterInfo(ByVal lCount As LongPtr, ByVal lOrdinalsPtr A
             ReDim Preserve m_aParams(0 To lOrdinal - 1) As UcsOsqParamInfo
             m_lParamCount = lOrdinal
         End If
-        CopyMem VarPtr(uBindInfo), lBindInfoPtr + lIdx * lBindInfoSize, lBindInfoSize
+        Call ApiCopyMemory(VarPtr(uBindInfo), lBindInfoPtr + lIdx * lBindInfoSize, lBindInfoSize)
         With m_aParams(lOrdinal - 1)
             .TypeName = StrFromPtrW(uBindInfo.pwszDataSourceType)
             .Name = StrFromPtrW(uBindInfo.pwszName)
@@ -512,7 +512,7 @@ Private Sub pvBindParams(ByVal hStmt As LongPtr, uParams As DBPARAMS, ByVal lSet
             lStatus = GetBindingValue(uBinding, lRowPtr, vValue)
             If lStatus <> DBSTATUS_S_OK Then
                 If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
-                    PokeLong lRowPtr + uBinding.obStatus, lStatus
+                    Call ApiPokeLong(lRowPtr + uBinding.obStatus, lStatus)
                 End If
                 On Error GoTo 0
                 Err.Raise DB_E_ERRORSOCCURRED, , "Cannot convert the value of parameter " & uBinding.iOrdinal

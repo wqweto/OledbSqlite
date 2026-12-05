@@ -19,12 +19,9 @@ Private Const CP_UTF8                       As Long = 65001
 Private Const FORMAT_MESSAGE_FROM_SYSTEM    As Long = &H1000
 Private Const FORMAT_MESSAGE_IGNORE_INSERTS As Long = &H200
 
-Private Declare Sub CopyMemory Lib "kernel32" Alias "RtlMoveMemory" (Destination As Any, Source As Any, ByVal Length As LongPtr)
-Private Declare Sub ZeroMemory Lib "kernel32" Alias "RtlZeroMemory" (Destination As Any, ByVal Length As LongPtr)
 Private Declare Function lstrlenW Lib "kernel32" (ByVal lpString As LongPtr) As Long
 Private Declare Function lstrlenA Lib "kernel32" (ByVal lpString As LongPtr) As Long
 Private Declare Function WideCharToMultiByte Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long, lpMultiByteStr As Any, ByVal cchMultiByte As Long, ByVal lpDefaultChar As LongPtr, ByVal lpUsedDefaultChar As LongPtr) As Long
-Private Declare Function MultiByteToWideChar Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cchMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
 Private Declare Sub OutputDebugString Lib "kernel32" Alias "OutputDebugStringW" (ByVal lpOutputString As LongPtr)
 Private Declare Function GetCurrentProcessId Lib "kernel32" () As Long
 Private Declare Function FormatMessage Lib "kernel32" Alias "FormatMessageW" (ByVal dwFlags As Long, ByVal lpSource As LongPtr, ByVal dwMessageId As Long, ByVal dwLanguageId As Long, ByVal lpBuffer As LongPtr, ByVal nSize As Long, ByVal Args As LongPtr) As Long
@@ -161,34 +158,6 @@ End Function
 
 '--- raw memory
 
-Public Function DerefPtr(ByVal lPtr As LongPtr) As LongPtr
-    Call CopyMemory(DerefPtr, ByVal lPtr, PTR_SIZE)
-End Function
-
-Public Function DerefLong(ByVal lPtr As LongPtr) As Long
-    Call CopyMemory(DerefLong, ByVal lPtr, 4)
-End Function
-
-Public Function DerefByte(ByVal lPtr As LongPtr) As Byte
-    Call CopyMemory(DerefByte, ByVal lPtr, 1)
-End Function
-
-Public Function DerefInt(ByVal lPtr As LongPtr) As Integer
-    Call CopyMemory(DerefInt, ByVal lPtr, 2)
-End Function
-
-Public Sub PokePtr(ByVal lPtr As LongPtr, ByVal lValue As LongPtr)
-    Call CopyMemory(ByVal lPtr, lValue, PTR_SIZE)
-End Sub
-
-Public Sub PokeLong(ByVal lPtr As LongPtr, ByVal lValue As Long)
-    Call CopyMemory(ByVal lPtr, lValue, 4)
-End Sub
-
-Public Sub PokeInt(ByVal lPtr As LongPtr, ByVal nValue As Integer)
-    Call CopyMemory(ByVal lPtr, nValue, 2)
-End Sub
-
 Public Function AllocMem(ByVal lSize As Long) As LongPtr
     If lSize <= 0 Then
         lSize = 1
@@ -198,7 +167,7 @@ Public Function AllocMem(ByVal lSize As Long) As LongPtr
         On Error GoTo 0
         Err.Raise E_OUTOFMEMORY, , "Out of memory"
     End If
-    Call ZeroMemory(ByVal AllocMem, lSize)
+    Call ApiZeroMemory(AllocMem, lSize)
 End Function
 
 Public Sub FreeMem(ByVal lPtr As LongPtr)
@@ -207,19 +176,11 @@ Public Sub FreeMem(ByVal lPtr As LongPtr)
     End If
 End Sub
 
-Public Sub ZeroMem(ByVal lPtr As LongPtr, ByVal lSize As Long)
-    Call ZeroMemory(ByVal lPtr, lSize)
-End Sub
-
-Public Sub CopyMem(ByVal lDst As LongPtr, ByVal lSrc As LongPtr, ByVal lSize As Long)
-    Call CopyMemory(ByVal lDst, ByVal lSrc, lSize)
-End Sub
-
 '--- strings
 
 Public Function AllocWStr(sText As String) As LongPtr
     AllocWStr = AllocMem(LenB(sText) + 2)
-    Call CopyMemory(ByVal AllocWStr, ByVal StrPtr(sText), LenB(sText))
+    Call ApiCopyMemory(AllocWStr, StrPtr(sText), LenB(sText))
 End Function
 
 Public Function StrFromPtrW(ByVal lPtr As LongPtr) As String
@@ -231,7 +192,7 @@ Public Function StrFromPtrW(ByVal lPtr As LongPtr) As String
     lLen = lstrlenW(lPtr)
     If lLen > 0 Then
         StrFromPtrW = String$(lLen, 0)
-        Call CopyMemory(ByVal StrPtr(StrFromPtrW), ByVal lPtr, lLen * 2)
+        Call ApiCopyMemory(StrPtr(StrFromPtrW), lPtr, lLen * 2)
     End If
 End Function
 
@@ -240,7 +201,7 @@ Public Function StrFromPtrWLen(ByVal lPtr As LongPtr, ByVal lBytes As Long) As S
         Exit Function
     End If
     StrFromPtrWLen = String$(lBytes \ 2, 0)
-    Call CopyMemory(ByVal StrPtr(StrFromPtrWLen), ByVal lPtr, lBytes)
+    Call ApiCopyMemory(StrPtr(StrFromPtrWLen), lPtr, lBytes)
 End Function
 
 Public Function StrFromPtrUtf8(ByVal lPtr As LongPtr) As String
@@ -254,9 +215,9 @@ Public Function StrFromPtrUtf8(ByVal lPtr As LongPtr) As String
     If lLen = 0 Then
         Exit Function
     End If
-    lSize = MultiByteToWideChar(CP_UTF8, 0, lPtr, lLen, 0, 0)
+    lSize = ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lLen, 0, 0)
     StrFromPtrUtf8 = String$(lSize, 0)
-    Call MultiByteToWideChar(CP_UTF8, 0, lPtr, lLen, StrPtr(StrFromPtrUtf8), lSize)
+    Call ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lLen, StrPtr(StrFromPtrUtf8), lSize)
 End Function
 
 Public Function ToUtf8Array(sText As String) As Byte()
@@ -279,7 +240,7 @@ End Function
 
 Public Function GuidFromPtr(ByVal lPtr As LongPtr) As VBGUID
     If lPtr <> 0 Then
-        Call CopyMemory(GuidFromPtr, ByVal lPtr, 16)
+        Call ApiCopyMemory(VarPtr(GuidFromPtr), lPtr, 16)
     End If
 End Function
 
@@ -294,8 +255,8 @@ Public Function IsEqualGuid(uFirst As VBGUID, uSecond As VBGUID) As Boolean
     Dim aFirst(0 To 3)  As Long
     Dim aSecond(0 To 3) As Long
 
-    Call CopyMemory(aFirst(0), uFirst, 16)
-    Call CopyMemory(aSecond(0), uSecond, 16)
+    Call ApiCopyMemory(VarPtr(aFirst(0)), VarPtr(uFirst), 16)
+    Call ApiCopyMemory(VarPtr(aSecond(0)), VarPtr(uSecond), 16)
     IsEqualGuid = aFirst(0) = aSecond(0) And aFirst(1) = aSecond(1) And aFirst(2) = aSecond(2) And aFirst(3) = aSecond(3)
 End Function
 

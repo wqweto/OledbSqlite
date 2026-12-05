@@ -10,12 +10,6 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdOsqSession"
 
 '=========================================================================
-' API
-'=========================================================================
-
-Private Declare Function vbaObjSetAddref Lib "msvbvm60" Alias "__vbaObjSetAddref" (oDest As Any, ByVal lSrc As LongPtr) As Long
-
-'=========================================================================
 ' Functions
 '=========================================================================
 
@@ -45,7 +39,7 @@ Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
 End Function
 
 Private Function pvGetOwner(ByVal This As LongPtr) As cOsqSession
-    Call vbaObjSetAddref(pvGetOwner, ComGetOwner(This))
+    Call ApiVbaObjSetAddref(VarPtr(pvGetOwner), ComGetOwner(This))
 End Function
 
 '=========================================================================

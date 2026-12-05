@@ -15,12 +15,6 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdOsqRowset"
 
 '=========================================================================
-' API
-'=========================================================================
-
-Private Declare Function vbaObjSetAddref Lib "msvbvm60" Alias "__vbaObjSetAddref" (oDest As Any, ByVal lSrc As LongPtr) As Long
-
-'=========================================================================
 ' Functions
 '=========================================================================
 
@@ -94,7 +88,7 @@ Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
 End Function
 
 Private Function pvGetOwner(ByVal This As LongPtr) As cOsqRowset
-    Call vbaObjSetAddref(pvGetOwner, ComGetOwner(This))
+    Call ApiVbaObjSetAddref(VarPtr(pvGetOwner), ComGetOwner(This))
 End Function
 
 '=========================================================================
@@ -253,7 +247,7 @@ Private Function pvCreateAccessor(ByVal This As LongPtr, ByVal dwAccessorFlags A
     On Error GoTo EH
     pvCreateAccessor = pvGetOwner(This).frCreateAccessor(dwAccessorFlags, cBindings, rgBindings, cbRowSize, phAccessor, rgStatus)
     If TraceEnabled() Then
-        ComTrace "IAccessor.CreateAccessor(&H" & Hex$(dwAccessorFlags) & ComTraceBindings(cBindings, rgBindings) & ")" & IIf(phAccessor <> 0, " = " & DerefPtr(phAccessor), vbNullString), pvCreateAccessor
+        ComTrace "IAccessor.CreateAccessor(&H" & Hex$(dwAccessorFlags) & ComTraceBindings(cBindings, rgBindings) & ")" & IIf(phAccessor <> 0, " = " & ApiDerefPtr(phAccessor), vbNullString), pvCreateAccessor
     End If
     Exit Function
 EH:

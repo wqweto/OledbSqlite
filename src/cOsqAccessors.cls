@@ -25,7 +25,6 @@ Private Const STR_MODULE_NAME As String = "cOsqAccessors"
 ' API
 '=========================================================================
 
-Private Declare Sub CopyMemory Lib "kernel32" Alias "RtlMoveMemory" (Destination As Any, Source As Any, ByVal Length As LongPtr)
 
 '=========================================================================
 ' Constants and member variables
@@ -110,7 +109,7 @@ Friend Function frCreateAccessor( _
         frCreateAccessor = E_INVALIDARG
         Exit Function
     End If
-    PokePtr lAccessorPtr, 0
+    Call ApiPokePtr(lAccessorPtr, 0)
     If (lFlags And DBACCESSOR_PASSBYREF) <> 0 Then
         frCreateAccessor = DB_E_BYREFACCESSORNOTSUPPORTED
         Exit Function
@@ -135,13 +134,13 @@ Friend Function frCreateAccessor( _
         ReDim uAccessor.Bindings(0 To lBindCount - 1) As DBBINDING
         ReDim uAccessor.Objects(0 To lBindCount - 1) As DBOBJECT
         For lIdx = 0 To lBindCount - 1
-            Call CopyMemory(uAccessor.Bindings(lIdx), ByVal lBindingsPtr + lIdx * m_lBindingSize, m_lBindingSize)
+            Call ApiCopyMemory(VarPtr(uAccessor.Bindings(lIdx)), lBindingsPtr + lIdx * m_lBindingSize, m_lBindingSize)
             With uAccessor.Bindings(lIdx)
                 '--- pObject is garbage for anything but DBTYPE_IUNKNOWN (ADO leaves it uninitialized)
                 If (.wType And Not DBTYPE_BYREF) <> DBTYPE_IUNKNOWN Then
                     .pObject = 0
                 ElseIf .pObject <> 0 Then
-                    Call CopyMemory(uAccessor.Objects(lIdx), ByVal .pObject, LenB(uAccessor.Objects(lIdx)))
+                    Call ApiCopyMemory(VarPtr(uAccessor.Objects(lIdx)), .pObject, LenB(uAccessor.Objects(lIdx)))
                 End If
                 .pTypeInfo = 0
             End With
@@ -150,7 +149,7 @@ Friend Function frCreateAccessor( _
                 lBad = lBad + 1
             End If
             If lStatusPtr <> 0 Then
-                PokeLong lStatusPtr + lIdx * 4, lStatus
+                Call ApiPokeLong(lStatusPtr + lIdx * 4, lStatus)
             End If
         Next
     End If
@@ -163,7 +162,7 @@ Friend Function frCreateAccessor( _
     End If
     m_aAccessors(m_lCount) = uAccessor
     m_lCount = m_lCount + 1
-    PokePtr lAccessorPtr, m_lCount
+    Call ApiPokePtr(lAccessorPtr, m_lCount)
     Exit Function
 EH:
     frCreateAccessor = ComError(FUNC_NAME)
@@ -177,7 +176,7 @@ Friend Function frAddRefAccessor(ByVal hAccessor As LongPtr, ByVal lRefCountPtr 
     With m_aAccessors(hAccessor - 1)
         .RefCount = .RefCount + 1
         If lRefCountPtr <> 0 Then
-            PokeLong lRefCountPtr, .RefCount
+            Call ApiPokeLong(lRefCountPtr, .RefCount)
         End If
     End With
 End Function
@@ -190,7 +189,7 @@ Friend Function frReleaseAccessor(ByVal hAccessor As LongPtr, ByVal lRefCountPtr
     With m_aAccessors(hAccessor - 1)
         .RefCount = .RefCount - 1
         If lRefCountPtr <> 0 Then
-            PokeLong lRefCountPtr, .RefCount
+            Call ApiPokeLong(lRefCountPtr, .RefCount)
         End If
         If .RefCount = 0 Then
             Erase .Bindings
@@ -211,9 +210,9 @@ Friend Function frGetBindings(ByVal hAccessor As LongPtr, ByVal lFlagsPtr As Lon
         frGetBindings = E_INVALIDARG
         Exit Function
     End If
-    PokeLong lFlagsPtr, DBACCESSOR_INVALID
-    PokePtr lCountPtr, 0
-    PokePtr lBindingsPtr, 0
+    Call ApiPokeLong(lFlagsPtr, DBACCESSOR_INVALID)
+    Call ApiPokePtr(lCountPtr, 0)
+    Call ApiPokePtr(lBindingsPtr, 0)
     If Not frIsValid(hAccessor) Then
         frGetBindings = DB_E_BADACCESSORHANDLE
         Exit Function
@@ -226,14 +225,14 @@ Friend Function frGetBindings(ByVal hAccessor As LongPtr, ByVal lFlagsPtr As Lon
                 uBinding = .Bindings(lIdx)
                 If uBinding.pObject <> 0 Then
                     uBinding.pObject = AllocMem(lObjectSize)
-                    CopyMem uBinding.pObject, VarPtr(.Objects(lIdx)), lObjectSize
+                    Call ApiCopyMemory(uBinding.pObject, VarPtr(.Objects(lIdx)), lObjectSize)
                 End If
-                CopyMem lOutPtr + lIdx * m_lBindingSize, VarPtr(uBinding), m_lBindingSize
+                Call ApiCopyMemory(lOutPtr + lIdx * m_lBindingSize, VarPtr(uBinding), m_lBindingSize)
             Next
         End If
-        PokeLong lFlagsPtr, .Flags
-        PokePtr lCountPtr, .Count
-        PokePtr lBindingsPtr, lOutPtr
+        Call ApiPokeLong(lFlagsPtr, .Flags)
+        Call ApiPokePtr(lCountPtr, .Count)
+        Call ApiPokePtr(lBindingsPtr, lOutPtr)
     End With
     Exit Function
 EH:

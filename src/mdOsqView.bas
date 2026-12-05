@@ -10,12 +10,6 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdOsqView"
 
 '=========================================================================
-' API
-'=========================================================================
-
-Private Declare Function vbaObjSetAddref Lib "msvbvm60" Alias "__vbaObjSetAddref" (oDest As Any, ByVal lSrc As LongPtr) As Long
-
-'=========================================================================
 ' Functions
 '=========================================================================
 
@@ -45,7 +39,7 @@ Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
 End Function
 
 Private Function pvGetOwner(ByVal This As LongPtr) As cOsqView
-    Call vbaObjSetAddref(pvGetOwner, ComGetOwner(This))
+    Call ApiVbaObjSetAddref(VarPtr(pvGetOwner), ComGetOwner(This))
 End Function
 
 '=========================================================================
@@ -64,7 +58,7 @@ Private Function pvOpenViewChapter(ByVal This As LongPtr, ByVal hSource As LongP
     On Error GoTo EH
     pvOpenViewChapter = pvGetOwner(This).frOpenViewChapter(hSource, phViewChapter)
     If TraceEnabled() Then
-        ComTrace "IViewChapter.OpenViewChapter(ch " & hSource & ")" & IIf(phViewChapter <> 0, " = " & DerefPtr(phViewChapter), vbNullString), pvOpenViewChapter
+        ComTrace "IViewChapter.OpenViewChapter(ch " & hSource & ")" & IIf(phViewChapter <> 0, " = " & ApiDerefPtr(phViewChapter), vbNullString), pvOpenViewChapter
     End If
     Exit Function
 EH:
@@ -135,7 +129,7 @@ Private Function pvCreateAccessor(ByVal This As LongPtr, ByVal dwAccessorFlags A
     On Error GoTo EH
     pvCreateAccessor = pvGetOwner(This).frCreateAccessor(dwAccessorFlags, cBindings, rgBindings, cbRowSize, phAccessor, rgStatus)
     If TraceEnabled() Then
-        ComTrace "IAccessor(view).CreateAccessor(&H" & Hex$(dwAccessorFlags) & ComTraceBindings(cBindings, rgBindings) & ", cb " & cbRowSize & ")" & IIf(phAccessor <> 0, " = " & DerefPtr(phAccessor), vbNullString), pvCreateAccessor
+        ComTrace "IAccessor(view).CreateAccessor(&H" & Hex$(dwAccessorFlags) & ComTraceBindings(cBindings, rgBindings) & ", cb " & cbRowSize & ")" & IIf(phAccessor <> 0, " = " & ApiDerefPtr(phAccessor), vbNullString), pvCreateAccessor
     End If
     Exit Function
 EH:

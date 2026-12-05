@@ -73,7 +73,6 @@ End Enum
 ' API
 '=========================================================================
 
-Private Declare Sub CopyMemory Lib "kernel32" Alias "RtlMoveMemory" (Destination As Any, Source As Any, ByVal Length As LongPtr)
 
 '=========================================================================
 ' Constants and member variables
@@ -178,14 +177,14 @@ Public Function ComCreateObject(ByVal pOwner As LongPtr, Kinds As Variant) As Lo
 
     ComInit
     ComCreateObject = AllocMem(HDR_SLOTS + (UBound(Kinds) + 1) * SLOT_SIZE)
-    PokePtr ComCreateObject + HDR_OWNER, pOwner
-    PokeLong ComCreateObject + HDR_COUNT, UBound(Kinds) + 1
+    Call ApiPokePtr(ComCreateObject + HDR_OWNER, pOwner)
+    Call ApiPokeLong(ComCreateObject + HDR_COUNT, UBound(Kinds) + 1)
     For lIdx = 0 To UBound(Kinds)
         eKind = Kinds(lIdx)
         lSlot = ComCreateObject + HDR_SLOTS + lIdx * SLOT_SIZE
-        PokePtr lSlot, VarPtr(m_aVtbl(m_aVtblStart(eKind)))
-        PokePtr lSlot + SLOT_HEADER, ComCreateObject
-        PokeLong lSlot + SLOT_KIND, eKind
+        Call ApiPokePtr(lSlot, VarPtr(m_aVtbl(m_aVtblStart(eKind))))
+        Call ApiPokePtr(lSlot + SLOT_HEADER, ComCreateObject)
+        Call ApiPokeLong(lSlot + SLOT_KIND, eKind)
     Next
     If TraceEnabled() Then
         TraceLog "  +obj " & m_aIfcName(Kinds(0)) & " &H" & Hex$(ComCreateObject)
@@ -197,7 +196,7 @@ Public Sub ComDestroyObject(ByVal pHeader As LongPtr)
 End Sub
 
 Public Function ComGetOwner(ByVal This As LongPtr) As LongPtr
-    ComGetOwner = DerefPtr(DerefPtr(This + SLOT_HEADER) + HDR_OWNER)
+    ComGetOwner = ApiDerefPtr(ApiDerefPtr(This + SLOT_HEADER) + HDR_OWNER)
 End Function
 
 Public Function ComGetInterface(ByVal pHeader As LongPtr, ByVal eKind As UcsOsqInterface) As LongPtr
@@ -205,10 +204,10 @@ Public Function ComGetInterface(ByVal pHeader As LongPtr, ByVal eKind As UcsOsqI
     Dim lIdx            As Long
     Dim lSlot           As LongPtr
 
-    lCount = DerefLong(pHeader + HDR_COUNT)
+    lCount = ApiDerefLong(pHeader + HDR_COUNT)
     For lIdx = 0 To lCount - 1
         lSlot = pHeader + HDR_SLOTS + lIdx * SLOT_SIZE
-        If DerefLong(lSlot + SLOT_KIND) = eKind Then
+        If ApiDerefLong(lSlot + SLOT_KIND) = eKind Then
             pvHeaderAddRef pHeader
             ComGetInterface = lSlot
             Exit Function
@@ -224,14 +223,14 @@ Public Function ComQueryInterface(ByVal pHeader As LongPtr, ByVal riid As LongPt
         Exit Function
     End If
     lSlot = pvFindSlot(pHeader, riid)
-    PokePtr ppvObject, lSlot
+    Call ApiPokePtr(ppvObject, lSlot)
     If lSlot = 0 Then
         ComQueryInterface = E_NOINTERFACE
     Else
         pvHeaderAddRef pHeader
     End If
     If TraceEnabled() Then
-        TraceLog "  QI " & m_aIfcName(DerefLong(pHeader + HDR_SLOTS + SLOT_KIND)) & " for " & GetIidName(riid) & IIf(lSlot = 0, " -> E_NOINTERFACE", " -> ok")
+        TraceLog "  QI " & m_aIfcName(ApiDerefLong(pHeader + HDR_SLOTS + SLOT_KIND)) & " for " & GetIidName(riid) & IIf(lSlot = 0, " -> E_NOINTERFACE", " -> ok")
     End If
 End Function
 
@@ -244,7 +243,7 @@ Public Function ComRelease(ByVal pHeader As LongPtr) As Long
 End Function
 
 Public Function ComGetRefCount(ByVal pHeader As LongPtr) As Long
-    ComGetRefCount = DerefLong(pHeader + HDR_REFS)
+    ComGetRefCount = ApiDerefLong(pHeader + HDR_REFS)
 End Function
 
 Public Function ComThunkError(sModule As String, sFunction As String) As Long
@@ -268,10 +267,10 @@ Public Function ComTraceIdSets(ByVal lCount As Long, ByVal lIdSetsPtr As LongPtr
         Exit Function
     End If
     For lIdx = 0 To lCount - 1
-        Call CopyMemory(uIdSet, ByVal lIdSetsPtr + lIdx * LenB(uIdSet), LenB(uIdSet))
+        Call ApiCopyMemory(VarPtr(uIdSet), lIdSetsPtr + lIdx * LenB(uIdSet), LenB(uIdSet))
         sText = sText & IIf(lIdx > 0, ", ", vbNullString) & GetPropSetName(uIdSet.guidPropertySet) & "["
         For lJdx = 0 To uIdSet.cPropertyIDs - 1
-            sText = sText & IIf(lJdx > 0, ",", vbNullString) & "&H" & Hex$(DerefLong(uIdSet.rgPropertyIDs + lJdx * 4))
+            sText = sText & IIf(lJdx > 0, ",", vbNullString) & "&H" & Hex$(ApiDerefLong(uIdSet.rgPropertyIDs + lJdx * 4))
         Next
         sText = sText & "]"
     Next
@@ -282,9 +281,9 @@ Public Function ComTraceBookmark(ByVal lSize As LongPtr, ByVal lPtr As LongPtr) 
     If lPtr = 0 Then
         ComTraceBookmark = "bmk NULL"
     ElseIf lSize = 1 Then
-        ComTraceBookmark = "bmk " & Choose((DerefInt(lPtr) And &HFF) + 1, "INVALID", "FIRST", "LAST", "?")
+        ComTraceBookmark = "bmk " & Choose((ApiDerefInt(lPtr) And &HFF) + 1, "INVALID", "FIRST", "LAST", "?")
     ElseIf lSize = 4 Then
-        ComTraceBookmark = "bmk " & DerefLong(lPtr)
+        ComTraceBookmark = "bmk " & ApiDerefLong(lPtr)
     Else
         ComTraceBookmark = "bmk cb=" & lSize
     End If
@@ -299,7 +298,7 @@ Public Function ComTraceBindings(ByVal lCount As LongPtr, ByVal lBindingsPtr As 
         Exit Function
     End If
     For lIdx = 0 To lCount - 1
-        Call CopyMemory(uBinding, ByVal lBindingsPtr + lIdx * LenB(uBinding), LenB(uBinding))
+        Call ApiCopyMemory(VarPtr(uBinding), lBindingsPtr + lIdx * LenB(uBinding), LenB(uBinding))
         sText = sText & IIf(lIdx > 0, " ", vbNullString) & uBinding.iOrdinal & ":" & (uBinding.wType And &HFFFF&) & ":" & uBinding.dwPart & ":" & uBinding.cbMaxLen & IIf(uBinding.dwMemOwner <> 0, ":prov", vbNullString)
     Next
     ComTraceBindings = ", " & lCount & " [" & sText & "]"
@@ -358,9 +357,9 @@ Public Sub UnkAddRef(ByVal pUnk As LongPtr)
     If pUnk = 0 Then
         Exit Sub
     End If
-    Call CopyMemory(pTemp, pUnk, PTR_SIZE)
+    Call ApiPokePtr(VarPtr(pTemp), pUnk)
     Call pTemp.AddRef
-    Call CopyMemory(pTemp, NULL_PTR, PTR_SIZE)
+    Call ApiPokePtr(VarPtr(pTemp), NULL_PTR)
 End Sub
 
 Public Sub UnkRelease(ByVal pUnk As LongPtr)
@@ -369,17 +368,17 @@ Public Sub UnkRelease(ByVal pUnk As LongPtr)
     If pUnk = 0 Then
         Exit Sub
     End If
-    Call CopyMemory(pTemp, pUnk, PTR_SIZE)
+    Call ApiPokePtr(VarPtr(pTemp), pUnk)
     Call pTemp.Release
-    Call CopyMemory(pTemp, NULL_PTR, PTR_SIZE)
+    Call ApiPokePtr(VarPtr(pTemp), NULL_PTR)
 End Sub
 
 Public Function UnkQueryInterface(ByVal pUnk As LongPtr, ByVal riid As LongPtr, ByVal ppvObject As LongPtr) As Long
     Dim pTemp           As IUnknownUnrestricted
 
-    Call CopyMemory(pTemp, pUnk, PTR_SIZE)
+    Call ApiPokePtr(VarPtr(pTemp), pUnk)
     UnkQueryInterface = pTemp.QueryInterface(riid, ppvObject)
-    Call CopyMemory(pTemp, NULL_PTR, PTR_SIZE)
+    Call ApiPokePtr(VarPtr(pTemp), NULL_PTR)
 End Function
 
 Private Function pvFindSlot(ByVal pHeader As LongPtr, ByVal riid As LongPtr) As LongPtr
@@ -390,15 +389,15 @@ Private Function pvFindSlot(ByVal pHeader As LongPtr, ByVal riid As LongPtr) As 
     Dim lSlot           As LongPtr
     Dim eKind           As UcsOsqInterface
 
-    Call CopyMemory(aGuid(0), ByVal riid, 16)
+    Call ApiCopyMemory(VarPtr(aGuid(0)), riid, 16)
     If aGuid(0) = m_aIidUnknown(0) And aGuid(1) = m_aIidUnknown(1) And aGuid(2) = m_aIidUnknown(2) And aGuid(3) = m_aIidUnknown(3) Then
         pvFindSlot = pHeader + HDR_SLOTS
         Exit Function
     End If
-    lCount = DerefLong(pHeader + HDR_COUNT)
+    lCount = ApiDerefLong(pHeader + HDR_COUNT)
     For lIdx = 0 To lCount - 1
         lSlot = pHeader + HDR_SLOTS + lIdx * SLOT_SIZE
-        eKind = DerefLong(lSlot + SLOT_KIND)
+        eKind = ApiDerefLong(lSlot + SLOT_KIND)
         For lJdx = 0 To m_aIidCount(eKind) - 1
             If m_aIid(eKind, lJdx, 0) = aGuid(0) Then
                 If m_aIid(eKind, lJdx, 1) = aGuid(1) And m_aIid(eKind, lJdx, 2) = aGuid(2) And m_aIid(eKind, lJdx, 3) = aGuid(3) Then
@@ -413,24 +412,24 @@ End Function
 Private Sub pvHeaderAddRef(ByVal pHeader As LongPtr)
     Dim lRefs           As Long
 
-    lRefs = DerefLong(pHeader + HDR_REFS) + 1
-    PokeLong pHeader + HDR_REFS, lRefs
+    lRefs = ApiDerefLong(pHeader + HDR_REFS) + 1
+    Call ApiPokeLong(pHeader + HDR_REFS, lRefs)
     If lRefs = 1 Then
-        UnkAddRef DerefPtr(pHeader + HDR_OWNER)
+        UnkAddRef ApiDerefPtr(pHeader + HDR_OWNER)
     End If
 End Sub
 
 Private Function pvHeaderRelease(ByVal pHeader As LongPtr) As Long
     Dim lRefs           As Long
 
-    lRefs = DerefLong(pHeader + HDR_REFS) - 1
-    PokeLong pHeader + HDR_REFS, lRefs
+    lRefs = ApiDerefLong(pHeader + HDR_REFS) - 1
+    Call ApiPokeLong(pHeader + HDR_REFS, lRefs)
     If lRefs = 0 Then
         If TraceEnabled() Then
-            TraceLog "  -obj " & m_aIfcName(DerefLong(pHeader + HDR_SLOTS + SLOT_KIND)) & " &H" & Hex$(pHeader)
+            TraceLog "  -obj " & m_aIfcName(ApiDerefLong(pHeader + HDR_SLOTS + SLOT_KIND)) & " &H" & Hex$(pHeader)
         End If
         '--- may run the owner's Class_Terminate, which frees pHeader
-        UnkRelease DerefPtr(pHeader + HDR_OWNER)
+        UnkRelease ApiDerefPtr(pHeader + HDR_OWNER)
     End If
     pvHeaderRelease = lRefs
 End Function
@@ -439,7 +438,7 @@ Private Sub pvParseIid(sGuid As String, aGuid() As Long)
     Dim uGuid           As VBGUID
 
     uGuid = GuidFromString(sGuid)
-    Call CopyMemory(aGuid(0), uGuid, 16)
+    Call ApiCopyMemory(VarPtr(aGuid(0)), VarPtr(uGuid), 16)
 End Sub
 
 Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
@@ -499,7 +498,7 @@ End Sub
 
 Private Function pvQueryInterface(ByVal This As LongPtr, ByVal riid As LongPtr, ByVal ppvObject As LongPtr) As Long
     On Error GoTo EH
-    pvQueryInterface = ComQueryInterface(DerefPtr(This + SLOT_HEADER), riid, ppvObject)
+    pvQueryInterface = ComQueryInterface(ApiDerefPtr(This + SLOT_HEADER), riid, ppvObject)
     Exit Function
 EH:
     pvQueryInterface = ComThunkError(STR_MODULE_NAME, "pvQueryInterface")
@@ -509,11 +508,11 @@ Private Function pvAddRef(ByVal This As LongPtr) As Long
     Dim pHeader         As LongPtr
 
     On Error GoTo EH
-    pHeader = DerefPtr(This + SLOT_HEADER)
+    pHeader = ApiDerefPtr(This + SLOT_HEADER)
     pvHeaderAddRef pHeader
-    pvAddRef = DerefLong(pHeader + HDR_REFS)
+    pvAddRef = ApiDerefLong(pHeader + HDR_REFS)
     If TraceEnabled() Then
-        TraceLog "    AddRef " & m_aIfcName(DerefLong(This + SLOT_KIND)) & " -> " & pvAddRef
+        TraceLog "    AddRef " & m_aIfcName(ApiDerefLong(This + SLOT_KIND)) & " -> " & pvAddRef
     End If
     Exit Function
 EH:
@@ -523,9 +522,9 @@ End Function
 Private Function pvRelease(ByVal This As LongPtr) As Long
     On Error GoTo EH
     If TraceEnabled() Then
-        TraceLog "    Release " & m_aIfcName(DerefLong(This + SLOT_KIND)) & " -> " & (DerefLong(DerefPtr(This + SLOT_HEADER) + HDR_REFS) - 1)
+        TraceLog "    Release " & m_aIfcName(ApiDerefLong(This + SLOT_KIND)) & " -> " & (ApiDerefLong(ApiDerefPtr(This + SLOT_HEADER) + HDR_REFS) - 1)
     End If
-    pvRelease = pvHeaderRelease(DerefPtr(This + SLOT_HEADER))
+    pvRelease = pvHeaderRelease(ApiDerefPtr(This + SLOT_HEADER))
     Exit Function
 EH:
     pvRelease = ComThunkError(STR_MODULE_NAME, "pvRelease")

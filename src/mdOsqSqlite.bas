@@ -297,7 +297,7 @@ Public Function SqliteColumnBlob(ByVal hStmt As LongPtr, ByVal lCol As Long) As 
     lSize = stub_sqlite3_column_bytes(hStmt, lCol)
     If lSize > 0 Then
         ReDim baValue(0 To lSize - 1) As Byte
-        CopyMem VarPtr(baValue(0)), lPtr, lSize
+        Call ApiCopyMemory(VarPtr(baValue(0)), lPtr, lSize)
     Else
         baValue = vbNullString
     End If
@@ -362,7 +362,7 @@ Public Function SqliteBindVariant(ByVal hStmt As LongPtr, ByVal lIndex As Long, 
         End If
     Case VT_I8
         '--- VB6 cannot touch a VT_I8 variant, its raw 8 bytes are the int64 (Currency bits)
-        CopyMem VarPtr(cyValue), VarPtr(vValue) + 8, 8
+        Call ApiCopyMemory(VarPtr(cyValue), VarPtr(vValue) + 8, 8)
         SqliteBindVariant = stub_sqlite3_bind_int64(hStmt, lIndex, cyValue)
     Case vbDate
         sText = Format$(vValue, "yyyy-mm-dd hh:nn:ss")
@@ -418,7 +418,7 @@ Private Sub pvSortKeyFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, By
     Dim lSize           As Long
 
     On Error GoTo EH
-    hValue = DerefPtr(lArgsPtr)
+    hValue = ApiDerefPtr(lArgsPtr)
     If stub_sqlite3_value_type(hValue) = SQLITE_NULL Then
         stub_sqlite3_result_null hContext
         Exit Sub

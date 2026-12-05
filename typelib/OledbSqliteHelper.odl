@@ -2482,6 +2482,90 @@ library OledbSqliteHelper
                     [in] LONG_PTR rgOrders);
     };
 
+    //--- Win32 API: typelib declares skip the Err.LastDllError bookkeeping of VB Declare
+
+    [
+        dllname("kernel32"),
+        helpstring("kernel32 API")
+    ]
+    module ApiKernel32
+    {
+        [entry("RtlMoveMemory")]
+        void _stdcall ApiCopyMemory(
+                    [in] LONG_PTR Destination,
+                    [in] LONG_PTR Source,
+                    [in] LONG_PTR Length);
+        [entry("RtlZeroMemory")]
+        void _stdcall ApiZeroMemory(
+                    [in] LONG_PTR Destination,
+                    [in] LONG_PTR Length);
+        [entry("MultiByteToWideChar")]
+        long _stdcall ApiMultiByteToWideChar(
+                    [in] long CodePage,
+                    [in] long Flags,
+                    [in] LONG_PTR MultiByteStr,
+                    [in] long MultiByte,
+                    [in] LONG_PTR WideCharStr,
+                    [in] long WideChar);
+    };
+
+    [
+        dllname("oleaut32"),
+        helpstring("oleaut32 API")
+    ]
+    module ApiOleAut32
+    {
+        [entry("SysAllocStringLen")]
+        LONG_PTR _stdcall ApiSysAllocStringLen(
+                    [in] LONG_PTR Str,
+                    [in] long Length);
+        [entry("VariantCopy")]
+        long _stdcall ApiVariantCopy(
+                    [in] LONG_PTR Dest,
+                    [in] LONG_PTR Src);
+    };
+
+    [
+        dllname("msvbvm60"),
+        helpstring("VB6 runtime")
+    ]
+    module ApiMsvbvm60
+    {
+        [entry("__vbaObjSetAddref")]
+        long _stdcall ApiVbaObjSetAddref(
+                    [in] LONG_PTR Dest,
+                    [in] LONG_PTR Src);
+        //--- GetMemX/PutMemX return S_OK, the retval form reads memory as a function
+        [entry("GetMem1")]
+        HRESULT _stdcall ApiDerefByte(
+                    [in] LONG_PTR Ptr,
+                    [out, retval] unsigned char *Value);
+        [entry("GetMem2")]
+        HRESULT _stdcall ApiDerefInt(
+                    [in] LONG_PTR Ptr,
+                    [out, retval] short *Value);
+        [entry("GetMem4")]
+        HRESULT _stdcall ApiDerefLong(
+                    [in] LONG_PTR Ptr,
+                    [out, retval] long *Value);
+        [entry("GetMem4")]
+        HRESULT _stdcall ApiDerefPtr(
+                    [in] LONG_PTR Ptr,
+                    [out, retval] LONG_PTR *Value);
+        [entry("PutMem2")]
+        HRESULT _stdcall ApiPokeInt(
+                    [in] LONG_PTR Ptr,
+                    [in] short Value);
+        [entry("PutMem4")]
+        HRESULT _stdcall ApiPokeLong(
+                    [in] LONG_PTR Ptr,
+                    [in] long Value);
+        [entry("PutMem4")]
+        HRESULT _stdcall ApiPokePtr(
+                    [in] LONG_PTR Ptr,
+                    [in] LONG_PTR Value);
+    };
+
     //--- GUID strings (for IIDFromString/CLSIDFromString)
 
     [

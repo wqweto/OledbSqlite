@@ -176,12 +176,12 @@ Friend Function frGetKeywords(ByVal lKeywordsPtr As LongPtr) As Long
         frGetKeywords = E_INVALIDARG
         Exit Function
     End If
-    PokePtr lKeywordsPtr, 0
+    Call ApiPokePtr(lKeywordsPtr, 0)
     If m_hDb = 0 Then
         frGetKeywords = E_UNEXPECTED
         Exit Function
     End If
-    PokePtr lKeywordsPtr, AllocWStr(STR_KEYWORDS)
+    Call ApiPokePtr(lKeywordsPtr, AllocWStr(STR_KEYWORDS))
     Exit Function
 EH:
     frGetKeywords = ComError(FUNC_NAME)
@@ -209,9 +209,9 @@ Friend Function frGetLiteralInfo(ByVal lCount As Long, ByVal lLiteralsPtr As Lon
         frGetLiteralInfo = E_INVALIDARG
         Exit Function
     End If
-    PokeLong lInfoCountPtr, 0
-    PokePtr lInfosPtr, 0
-    PokePtr lCharBufferPtr, 0
+    Call ApiPokeLong(lInfoCountPtr, 0)
+    Call ApiPokePtr(lInfosPtr, 0)
+    Call ApiPokePtr(lCharBufferPtr, 0)
     If m_hDb = 0 Then
         frGetLiteralInfo = E_UNEXPECTED
         Exit Function
@@ -241,7 +241,7 @@ Friend Function frGetLiteralInfo(ByVal lCount As Long, ByVal lLiteralsPtr As Lon
     Else
         ReDim aLiteral(0 To lCount - 1) As Long
         For lIdx = 0 To lCount - 1
-            aLiteral(lIdx) = DerefLong(lLiteralsPtr + lIdx * 4)
+            aLiteral(lIdx) = ApiDerefLong(lLiteralsPtr + lIdx * 4)
         Next
     End If
     '--- all strings go in one buffer, offsets in chars
@@ -278,11 +278,11 @@ Friend Function frGetLiteralInfo(ByVal lCount As Long, ByVal lLiteralsPtr As Lon
             uInfo.cchMaxLen = 0
             lBad = lBad + 1
         End If
-        CopyMem lInfosOut + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize
+        Call ApiCopyMemory(lInfosOut + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize)
     Next
-    PokeLong lInfoCountPtr, lCount
-    PokePtr lInfosPtr, lInfosOut
-    PokePtr lCharBufferPtr, lBufferPtr
+    Call ApiPokeLong(lInfoCountPtr, lCount)
+    Call ApiPokePtr(lInfosPtr, lInfosOut)
+    Call ApiPokePtr(lCharBufferPtr, lBufferPtr)
     If lBad = 0 Then
         frGetLiteralInfo = S_OK
     ElseIf lGood = 0 Then
@@ -306,7 +306,7 @@ Friend Function frCreateSession(ByVal lUnkOuter As LongPtr, ByVal riid As LongPt
         frCreateSession = E_INVALIDARG
         Exit Function
     End If
-    PokePtr lSessionPtr, 0
+    Call ApiPokePtr(lSessionPtr, 0)
     If m_hDb = 0 Then
         frCreateSession = E_UNEXPECTED
         Exit Function
@@ -332,7 +332,7 @@ Friend Function frGetClassID(ByVal lClassIdPtr As LongPtr) As Long
         frGetClassID = E_INVALIDARG
         Exit Function
     End If
-    ZeroMem lClassIdPtr, 16
+    Call ApiZeroMemory(lClassIdPtr, 16)
     frGetClassID = E_NOTIMPL
 End Function
 
