@@ -130,9 +130,9 @@ sequenceDiagram
 - `adOpenStatic`, `adOpenKeyset` и `adOpenDynamic` → keyset за таблици, snapshot за views. ADO отчита реално получения тип.
 
 `LockType`:
-- `ReadOnly` и `Optimistic` (веднага, по rowid).
-- `Pessimistic` → понижава се до optimistic.
-- `BatchOptimistic` при server-side е за по-късен етап (`IRowsetUpdate`). При client-side го поема CCE.
+- `ReadOnly` и `Optimistic` (записва при `rs.Update`, по rowid).
+- `Pessimistic` → понижава се до optimistic. ADO го отчита като `adLockBatchOptimistic`, но пак записва при `rs.Update`.
+- `BatchOptimistic` при server-side става през `IRowsetUpdate` (`UpdateBatch`/`CancelBatch`). При client-side го поема CCE.
 
 ### Памет
 | Параметър на `OpenConnection` | Значение |
@@ -155,8 +155,8 @@ sequenceDiagram
 | **Session** | `IGetDataSource`, **`IOpenRowset`** (DBID → `[main.]table`/`view`), `ISessionProperties`, `IDBCreateCommand`, **`ITransactionLocal`** (`BEGIN`/`COMMIT`/`ROLLBACK`, вложените → `SAVEPOINT`) | `IDBSchemaRowset` (`OpenSchema`) |
 | **Command** | `ICommand`, `ICommandText`, `ICommandProperties`, `ICommandWithParameters`, `IAccessor`, `IColumnsInfo`, `IConvertType`, rows affected от `sqlite3_changes()` | `ICommandPrepare`, `IMultipleResults` |
 | **Rowset (общо)** | `IRowset`, `IAccessor`, `IColumnsInfo`, `IRowsetInfo`, `IConvertType`, **`IColumnsRowset`** (BASETABLENAME, BASECOLUMNNAME, KEYCOLUMN, ISAUTOINCREMENT, които CCE ползва) | |
-| **Rowset (scroll)** | **`IRowsetLocate`**, **`IRowsetScroll`**, `IRowsetIdentity`, `IConnectionPointContainer` + **`IRowsetNotify`** | `IRowsetFind`, `IRowsetIndex` (`rs.Index`/`rs.Seek`, естествено при `adCmdTableDirect`), `IRowsetView` |
-| **Rowset (промени)** | **`IRowsetChange`** | `IRowsetUpdate` |
+| **Rowset (scroll)** | **`IRowsetLocate`**, **`IRowsetScroll`**, `IRowsetExactScroll`, `IRowsetIdentity` | `IRowsetFind`, `IRowsetIndex` (`rs.Index`/`rs.Seek`, естествено при `adCmdTableDirect`), `IRowsetView`, `IConnectionPointContainer` + `IRowsetNotify` (ADO не ги иска) |
+| **Rowset (промени)** | **`IRowsetChange`** + **`IRowsetUpdate`** (без него ADO пише всяко поле веднага) | `IRowsetResynch` |
 | Общо | `ISupportErrorInfo` + error records (msdaer) за `cn.Errors` | |
 
 Конверсиите между типове се правят с `IDataConvert` (msdadc). Типовете на колоните идват от декларирания тип на таблицата или view-то (`sqlite3_column_decltype`).
@@ -175,10 +175,10 @@ sequenceDiagram
 | 0 | **Spike:** копиране на SQLite binding-а от TC6 (stubs, helper, cobj, `LinkBefore`), рамка за lightweight COM обекти върху `typelib/OledbSqliteHelper.tlb` (готов). Минимални DSO/Session с **trace** на всяко извикване при `WrapDSOandSession` и `rs.Open … adCmdTableDirect` с `adUseServer`. **Референтен trace с Jet/ACE** за същото и за Janus GridEx, вързан към server-side recordset | Знаем какво вика ADO при server-side курсор и как GridEx чете от него. Потвърдено е, че `WrapDSOandSession` работи с наши обекти |
 | 1 | **Connection:** `cSqliteDb.Open`, pragma-ите, DSO/Session свойствата, транзакциите, Command за SQL без резултат (`cn.Execute "UPDATE …"`) | `cn.Properties`, `BeginTrans`/`CommitTrans`/`RollbackTrans`, `cn.Execute` |
 | 2 | **Server-side таблици, само за четене:** keyset rowset, `IRowsetLocate`/`IRowsetScroll`/`IRowsetIdentity`, LRU, типовете през `IDataConvert`. `adOpenForwardOnly` като поточен rowset върху `sqlite3_step`, който етап 5 ползва наготово | `RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, forward-only четене. Janus GridEx върху 100 колони × 100k реда с памет ≈ бюджета |
-| 3 | **Server-side таблици с редакция:** `IRowsetChange` + `IRowsetNotify`, `adLockOptimistic` по rowid. Новите редове отиват в края на keyset-а, изтритите остават маркирани до затваряне | Edit, AddNew и Delete от Janus GridEx и от код, в и извън транзакция. `adLockPessimistic` се понижава до optimistic |
+| 3 | **Server-side таблици с редакция:** `IRowsetChange` + `IRowsetUpdate`, `adLockOptimistic` по rowid. Новите редове отиват в края на keyset-а, изтритите се прескачат, а bookmark-ите им остават | Edit, AddNew и Delete от Janus GridEx и от код, в и извън транзакция. `adLockPessimistic` се понижава до optimistic |
 | 4 | **Views (server-side):** static snapshot в scratch базата, само за четене. Snapshot-ът е таблица с rowid 1..N, затова се чете с rowset-а от етап 2 без масив с ключове | `rs.Open "v", cn, , , adCmdTableDirect` с `adUseServer`. GridEx върху голямо view |
 | 5 | **Client-side (CCE), колкото е евтино:** forward-only rowset от етап 2 + `IColumnsRowset`. Без отделен client-side rowset и без разпознаване на SQL шаблони. Четенето, Sort, Filter, Find и Save идват от CCE наготово. Редакция през CCE се прави, само ако се свежда до параметризирани команди (`ICommandWithParameters`, rows affected от `sqlite3_changes()`). Тук се прави и trace на CCE срещу Jet | Задължително: `adUseClient` върху таблици и views (Sort, Filter, Find, Save, disconnected recordset). По възможност: `Update`, `UpdateBatch` и `Delete` върху таблици с откриване на конфликти |
-| 6 | По желание: CCE `AddNew` с rowid (`@@IDENTITY`) и Resync, `IRowsetUpdate` (server-side `adLockBatchOptimistic`), `IRowsetFind`, `IRowsetIndex` (Seek), `IDBSchemaRowset`, `WITHOUT ROWID` таблици, скролиращи курсори за произволни SELECT-и, редакция на views | |
+| 6 | По желание: CCE `AddNew` с rowid (`@@IDENTITY`) и Resync, `IRowsetResynch` (server-side `rs.Resync`), `IRowsetFind`, `IRowsetIndex` (Seek), `IDBSchemaRowset`, `WITHOUT ROWID` таблици, скролиращи курсори за произволни SELECT-и, редакция на views | |
 
 ---
 
@@ -226,6 +226,16 @@ sequenceDiagram
 - `SetBindingValue` има бърз път за I4, R8, DATE, CY, BOOL, I2, I8 и WSTR. Останалите типове минават през `IDataConvert`.
 - Производителност под cdb за 100 колони × 100k реда (`test_perf.db`, `run-tests.ps1 -Perf`): отваряне 0.10 s, обхождане на всички bookmark-и 0.05 s, 5000 случайни реда × 100 полета 0.78 s, пълно четене на всички полета 10.4 s (≈ 1 µs/поле). Private bytes ≈ 114 MB при `CacheSizeMB:=100`.
 - Janus GridEx не е автоматизиран. Тестът за производителност повтаря неговия модел на достъп (bookmark-и на блокове, четене по bookmark).
+
+## Резултати от етап 3 (server-side таблици с редакция)
+- При `adLockOptimistic`/`adLockPessimistic`/`adLockBatchOptimistic` ADO иска `IRowsetChange` и `IRowsetUpdate`. **Без `IRowsetUpdate` ADO вика `SetData` при всяко присвояване на поле** (по един accessor за колоната), а `AddNew` веднага вика `InsertRow` без стойности. Така NOT NULL колоните правят `AddNew` невъзможен, а `CancelUpdate` няма какво да отмени. Затова `IRowsetUpdate` е в етап 3, а не в 6.
+- С `IRowsetUpdate` промените стоят в паметта (`UcsOsqPending` по позиция в keyset-а: NEW/CHANGED/DELETED, стойности и маска на променените колони). `GetData` ги показва върху стойностите от таблицата. `rs.Update` вика `IRowsetUpdate::Update(1 ред)`, `UpdateBatch` вика `Update(0)` за всички, а `CancelUpdate`/`CancelBatch` викат `Undo`. Преди всяко местене ADO вика `GetRowStatus`.
+- Записът е `INSERT … RETURNING rowid`, `UPDATE … SET <само променените> WHERE rowid = ? RETURNING rowid` и `DELETE … WHERE rowid = ?`. UPDATE без ред значи, че редът е изтрит от друга връзка (`DB_E_DELETEDROW`). Новото rowid се записва в keyset-а, така че промяна на `INTEGER PRIMARY KEY` колоната запазва позицията на реда. Четенето напред в блок спира, когато ключовете не са възходящи.
+- Новите редове отиват в края на keyset-а (rowid 0, докато са pending). Изтритите през rowset-а се пазят в сортиран масив: навигацията, `RecordCount` и `AbsolutePosition` ги прескачат (rank = позиция − изтритите преди нея), а bookmark-ите на останалите редове не се променят. `GetRowsAt` от bookmark на изтрит ред тръгва от мястото между съседите му.
+- Грешка при запис (напр. UNIQUE) оставя реда pending и връща `DB_E_ERRORSOCCURRED` със статус на реда. Съобщението на SQLite остава в `IErrorInfo` и ADO го показва (`&H80040E21 UNIQUE constraint failed: u.name`).
+- `DBPROP_LOCKMODE = LM_SINGLEROW` кара ADO да отчита всеки lock type като pessimistic, затова остава `LM_NONE`. Тогава ADO отчита `adLockPessimistic` като `adLockBatchOptimistic`, но пак записва при `rs.Update`.
+- ADO не QI-ва `IConnectionPointContainer` и не иска `IRowsetNotify`. Събитията на Recordset-а (`WillChangeField` и т.н.) ги генерира самият ADO.
+- Immediate режимът (`IRowsetChange` без `IRowsetUpdate`) минава през същите pending записи и ги записва веднага. ADO винаги иска `IRowsetUpdate`, така че режимът е за други консуматори.
 
 ## Именуване
 - Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteDb`.

@@ -60,6 +60,13 @@ Private Type UcsOsqBlock
     State()                     As Byte
 End Type
 
+Private Type UcsOsqPending
+    Position                    As Long
+    Status                      As Long
+    Values()                    As Variant
+    Changed()                   As Boolean
+End Type
+
 Private m_pHeader                   As LongPtr
 Private m_oSession                  As cOsqSession
 Private m_oCommand                  As cOsqCommand
@@ -84,6 +91,13 @@ Private m_lNextKey                  As Long
 Private m_hStmt                     As LongPtr
 Private m_bHasRow                   As Boolean
 Private m_bEof                      As Boolean
+Private m_sRowid                    As String
+Private m_bUpdatable                As Boolean
+Private m_aDeleted()                As Long
+Private m_lDeletedCount             As Long
+Private m_bDeferred                 As Boolean
+Private m_aPending()                As UcsOsqPending
+Private m_lPendingCount             As Long
 
 '=========================================================================
 ' Error management
@@ -115,7 +129,7 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
     Dim hDb             As LongPtr
     Dim sType           As String
     Dim oRequested      As cOsqProperties
-    Dim sRowid          As String
+    Dim bWantChange     As Boolean
     Dim lFailed         As Long
     Dim hResult         As Long
 
@@ -127,15 +141,18 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
         frInitTable = DB_E_NOTABLE
         Exit Function
     End If
-    '--- scrolling needs a rowid, views and WITHOUT ROWID tables stream forward-only
+    '--- scrolling and changes need a rowid, views and WITHOUT ROWID tables stream forward-only
     Set oRequested = New cOsqProperties
     InitRowsetProps oRequested
     oRequested.frSetProperties lSetCount, lSetsPtr, ucsPsmRowset
+    bWantChange = (oRequested.frValue(ucsPsRowset, DBPROP_IRowsetChange) = True Or oRequested.frValue(ucsPsRowset, DBPROP_UPDATABILITY) <> 0)
     m_eMode = ucsRsmForward
-    If sType = "table" And pvNeedsScrolling(oRequested) Then
-        sRowid = pvGetRowidName(hDb)
-        If LenB(sRowid) <> 0 Then
+    If sType = "table" And (bWantChange Or pvNeedsScrolling(oRequested)) Then
+        m_sRowid = pvGetRowidName(hDb)
+        If LenB(m_sRowid) <> 0 Then
             m_eMode = ucsRsmKeyset
+            m_bUpdatable = bWantChange
+            m_bDeferred = bWantChange And oRequested.frValue(ucsPsRowset, DBPROP_IRowsetUpdate) = True
         End If
     End If
     pvFixProps
@@ -145,9 +162,9 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
         Exit Function
     End If
     If m_eMode = ucsRsmKeyset Then
-        m_hBlockStmt = SqlitePrepare(hDb, "SELECT " & sRowid & ", * FROM " & m_sTableSql & " WHERE " & sRowid & " BETWEEN ?1 AND ?2")
+        m_hBlockStmt = SqlitePrepare(hDb, "SELECT " & m_sRowid & ", * FROM " & m_sTableSql & " WHERE " & m_sRowid & " BETWEEN ?1 AND ?2")
         pvLoadColumns m_hBlockStmt, 1, SampleTable:=True
-        pvLoadKeys hDb, sRowid
+        pvLoadKeys hDb
         pvInitBlocks
     Else
         m_hStmt = SqlitePrepare(hDb, "SELECT * FROM " & m_sTableSql)
@@ -212,9 +229,13 @@ Friend Function frAddRefRows(ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr,
     frAddRefRows = pvGetResult(lGood, lBad)
 End Function
 
-Friend Function frGetData(ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr) As Long
+'--- also IRowsetUpdate.GetOriginalData when Original is set, i.e. without the pending changes
+Friend Function frGetData(ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr, Optional ByVal Original As Boolean) As Long
     Const FUNC_NAME     As String = "frGetData"
+    Dim lPend           As Long
+    Dim bNew            As Boolean
     Dim bLoaded         As Boolean
+    Dim vNull           As Variant
     Dim lIdx            As Long
     Dim uBinding        As DBBINDING
     Dim lStatus         As Long
@@ -226,28 +247,33 @@ Friend Function frGetData(ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByV
         frGetData = DB_E_BADROWHANDLE
         Exit Function
     End If
-    If Not m_oAccessors.frIsValid(hAccessor) Then
-        frGetData = DB_E_BADACCESSORHANDLE
+    frGetData = pvCheckAccessor(hAccessor, lDataPtr)
+    If frGetData < 0 Then
         Exit Function
     End If
-    If (m_oAccessors.frFlags(hAccessor) And DBACCESSOR_ROWDATA) = 0 Then
-        frGetData = DB_E_BADACCESSORTYPE
-        Exit Function
-    End If
-    If m_oAccessors.frBindingCount(hAccessor) = 0 Then
-        Exit Function
-    End If
-    If lDataPtr = 0 Then
-        frGetData = E_INVALIDARG
-        Exit Function
+    lPend = pvFindPending(m_aRows(hRow - 1).Position)
+    If lPend >= 0 Then
+        bNew = (m_aPending(lPend).Status = DBPENDINGSTATUS_NEW)
+        If m_aPending(lPend).Status = DBPENDINGSTATUS_DELETED And Not Original Then
+            frGetData = DB_E_DELETEDROW
+            Exit Function
+        End If
+        If Original Then
+            lPend = -1
+        End If
     End If
     '--- keyset values are read on the first column binding, bookmark-only accessors never touch the table
     bLoaded = (m_eMode <> ucsRsmKeyset)
+    vNull = Null
     With m_aRows(hRow - 1)
         For lIdx = 0 To m_oAccessors.frBindingCount(hAccessor) - 1
             m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
             If uBinding.iOrdinal = 0 Then
                 lStatus = SetBindingValue(uBinding, lDataPtr, CLng(.Position))
+            ElseIf pvHasPendingValue(lPend, uBinding.iOrdinal) Then
+                lStatus = SetBindingValue(uBinding, lDataPtr, m_aPending(lPend).Values(uBinding.iOrdinal - 1))
+            ElseIf bNew Then
+                lStatus = SetBindingValue(uBinding, lDataPtr, vNull)
             Else
                 If Not bLoaded Then
                     If Not pvLoadKeysetRow(hRow) Then
@@ -278,8 +304,9 @@ End Function
 
 Friend Function frGetNextRows(ByVal hReserved As LongPtr, ByVal lOffset As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frGetNextRows"
-    Dim lPos            As Long
+    Dim lRank           As Long
     Dim lObtained       As Long
+    Dim hRow            As LongPtr
 
     On Error GoTo EH
     If lObtainedPtr = 0 Or lRowsPtr = 0 Then
@@ -294,22 +321,25 @@ Friend Function frGetNextRows(ByVal hReserved As LongPtr, ByVal lOffset As LongP
     If lCount = 0 Then
         Exit Function
     End If
-    lPos = m_lFetchPos + lOffset
-    If lPos < 0 Then
+    '--- the fetch position is kept after a keyset position, so own deletes do not move it
+    lRank = m_lFetchPos - pvCountDeletedBefore(m_lFetchPos + 1) + lOffset
+    If lRank < 0 Then
         frGetNextRows = DB_E_BADSTARTPOSITION
         Exit Function
     End If
     If lCount > 0 Then
-        frGetNextRows = pvFetchKeyset(lPos + 1, lCount, lObtainedPtr, lRowsPtr)
-        lObtained = DerefPtr(lObtainedPtr)
-        m_lFetchPos = lPos + lObtained
+        frGetNextRows = pvFetchKeyset(lRank + 1, lCount, lObtainedPtr, lRowsPtr)
     Else
-        frGetNextRows = pvFetchKeyset(lPos, lCount, lObtainedPtr, lRowsPtr)
-        lObtained = DerefPtr(lObtainedPtr)
-        m_lFetchPos = lPos - lObtained
+        frGetNextRows = pvFetchKeyset(lRank, lCount, lObtainedPtr, lRowsPtr)
     End If
-    If m_lFetchPos > m_lKeyCount Then
+    lObtained = DerefPtr(lObtainedPtr)
+    If lObtained > 0 Then
+        hRow = DerefPtr(DerefPtr(lRowsPtr) + (lObtained - 1) * PTR_SIZE)
+        m_lFetchPos = m_aRows(hRow - 1).Position + IIf(lCount > 0, 0, -1)
+    ElseIf lCount > 0 Then
         m_lFetchPos = m_lKeyCount
+    Else
+        m_lFetchPos = 0
     End If
     Exit Function
 EH:
@@ -404,7 +434,7 @@ End Function
 
 Friend Function frGetRowsAt(ByVal hReserved1 As LongPtr, ByVal hReserved2 As LongPtr, ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lOffset As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frGetRowsAt"
-    Dim lPos            As Long
+    Dim lRank           As Long
 
     On Error GoTo EH
     If lObtainedPtr = 0 Or lRowsPtr = 0 Then
@@ -412,11 +442,11 @@ Friend Function frGetRowsAt(ByVal hReserved1 As LongPtr, ByVal hReserved2 As Lon
         Exit Function
     End If
     PokePtr lObtainedPtr, 0
-    frGetRowsAt = pvGetBookmarkPos(lSize, lBookmarkPtr, lPos)
+    frGetRowsAt = pvGetBookmarkRank(lSize, lBookmarkPtr, lOffset, lRank)
     If frGetRowsAt < 0 Or lCount = 0 Then
         Exit Function
     End If
-    frGetRowsAt = pvFetchKeyset(lPos + lOffset, lCount, lObtainedPtr, lRowsPtr)
+    frGetRowsAt = pvFetchKeyset(lRank, lCount, lObtainedPtr, lRowsPtr)
     Exit Function
 EH:
     frGetRowsAt = ComError(FUNC_NAME)
@@ -445,13 +475,13 @@ Friend Function frGetRowsByBookmark(ByVal hReserved As LongPtr, ByVal lCount As 
         lSize = DerefPtr(lSizesPtr + lIdx * PTR_SIZE)
         lStatus = DBROWSTATUS_E_INVALID
         If lSize = LNG_BOOKMARK_SIZE Then
-            If pvGetBookmarkPos(lSize, DerefPtr(lBookmarksPtr + lIdx * PTR_SIZE), lPos) = S_OK Then
+            If pvGetBookmarkPos(lSize, DerefPtr(lBookmarksPtr + lIdx * PTR_SIZE), lPos) <> S_OK Then
+                lStatus = DBROWSTATUS_E_INVALID
+            ElseIf pvIsDeletedPos(lPos) Then
+                lStatus = DBROWSTATUS_E_DELETED
+            Else
                 hRow = pvGetKeysetRow(lPos)
-                lStatus = m_aRows(hRow - 1).Status
-                If lStatus <> DBROWSTATUS_S_OK Then
-                    pvFreeRow hRow
-                    hRow = 0
-                End If
+                lStatus = DBROWSTATUS_S_OK
             End If
         End If
         PokePtr lRowsPtr + lIdx * PTR_SIZE, hRow
@@ -510,22 +540,22 @@ End Function
 '--- IRowsetScroll
 
 Friend Function frGetApproximatePosition(ByVal hReserved As LongPtr, ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lPositionPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
-    Dim lPos            As Long
+    Dim lRank           As Long
 
     If lSize <> 0 Then
-        frGetApproximatePosition = pvGetBookmarkPos(lSize, lBookmarkPtr, lPos)
+        frGetApproximatePosition = pvGetBookmarkRank(lSize, lBookmarkPtr, 0, lRank)
         If frGetApproximatePosition < 0 Then
             Exit Function
         End If
-        If lPos > m_lKeyCount Then
-            lPos = m_lKeyCount
+        If lRank > pvGetRowCount() Then
+            lRank = pvGetRowCount()
         End If
         If lPositionPtr <> 0 Then
-            PokePtr lPositionPtr, lPos
+            PokePtr lPositionPtr, lRank
         End If
     End If
     If lRowsPtr <> 0 Then
-        PokePtr lRowsPtr, m_lKeyCount
+        PokePtr lRowsPtr, pvGetRowCount()
     End If
 End Function
 
@@ -546,7 +576,7 @@ Friend Function frGetRowsAtRatio(ByVal hReserved1 As LongPtr, ByVal hReserved2 A
     If lCount = 0 Then
         Exit Function
     End If
-    lPos = Int(CDbl(lNumerator) * m_lKeyCount / lDenominator)
+    lPos = Int(CDbl(lNumerator) * pvGetRowCount() / lDenominator)
     If lCount > 0 Then
         lPos = lPos + 1
     End If
@@ -744,15 +774,248 @@ End Function
 '--- IRowsetChange
 
 Friend Function frDeleteRows(ByVal hReserved As LongPtr, ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lStatusPtr As LongPtr) As Long
-    frDeleteRows = E_NOTIMPL
+    Const FUNC_NAME     As String = "frDeleteRows"
+    Dim lIdx            As Long
+    Dim lStatus         As Long
+    Dim lGood           As Long
+    Dim lBad            As Long
+
+    On Error GoTo EH
+    If lCount = 0 Then
+        Exit Function
+    End If
+    If lRowsPtr = 0 Then
+        frDeleteRows = E_INVALIDARG
+        Exit Function
+    End If
+    For lIdx = 0 To lCount - 1
+        lStatus = pvDeleteRow(DerefPtr(lRowsPtr + lIdx * PTR_SIZE))
+        If lStatusPtr <> 0 Then
+            PokeLong lStatusPtr + lIdx * 4, lStatus
+        End If
+        If lStatus = DBROWSTATUS_S_OK Then
+            lGood = lGood + 1
+        Else
+            lBad = lBad + 1
+        End If
+    Next
+    frDeleteRows = pvGetResult(lGood, lBad)
+    Exit Function
+EH:
+    frDeleteRows = ComError(FUNC_NAME)
 End Function
 
 Friend Function frSetData(ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr) As Long
-    frSetData = E_NOTIMPL
+    Const FUNC_NAME     As String = "frSetData"
+    Dim lPos            As Long
+    Dim aOrdinals()     As Long
+    Dim aValues()       As Variant
+    Dim lCount          As Long
+    Dim lPend           As Long
+    Dim lIdx            As Long
+
+    On Error GoTo EH
+    If Not pvIsValidRow(hRow) Then
+        frSetData = DB_E_BADROWHANDLE
+        Exit Function
+    End If
+    frSetData = pvCheckAccessor(hAccessor, lDataPtr)
+    If frSetData < 0 Then
+        Exit Function
+    End If
+    lPos = m_aRows(hRow - 1).Position
+    If pvIsDeletedPos(lPos) Then
+        frSetData = DB_E_DELETEDROW
+        Exit Function
+    End If
+    lCount = pvReadBindings(hAccessor, lDataPtr, aOrdinals, aValues)
+    If lCount < 0 Then
+        frSetData = DB_E_ERRORSOCCURRED
+        Exit Function
+    End If
+    If lCount = 0 Then
+        Exit Function
+    End If
+    lPend = pvFindPending(lPos)
+    If lPend < 0 Then
+        lPend = pvAddPending(lPos, DBPENDINGSTATUS_CHANGED)
+    ElseIf m_aPending(lPend).Status = DBPENDINGSTATUS_DELETED Then
+        frSetData = DB_E_DELETEDROW
+        Exit Function
+    End If
+    For lIdx = 0 To lCount - 1
+        m_aPending(lPend).Values(aOrdinals(lIdx) - 1) = aValues(lIdx)
+        m_aPending(lPend).Changed(aOrdinals(lIdx) - 1) = True
+    Next
+    If Not m_bDeferred Then
+        pvApplyImmediate lPend
+    End If
+    Exit Function
+EH:
+    frSetData = ComError(FUNC_NAME)
 End Function
 
 Friend Function frInsertRow(ByVal hReserved As LongPtr, ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr, ByVal lRowPtr As LongPtr) As Long
-    frInsertRow = E_NOTIMPL
+    Const FUNC_NAME     As String = "frInsertRow"
+    Dim aOrdinals()     As Long
+    Dim aValues()       As Variant
+    Dim lCount          As Long
+    Dim lPos            As Long
+    Dim lPend           As Long
+    Dim lIdx            As Long
+
+    On Error GoTo EH
+    If lRowPtr <> 0 Then
+        PokePtr lRowPtr, 0
+    End If
+    frInsertRow = pvCheckAccessor(hAccessor, lDataPtr)
+    If frInsertRow < 0 Then
+        Exit Function
+    End If
+    lCount = pvReadBindings(hAccessor, lDataPtr, aOrdinals, aValues)
+    If lCount < 0 Then
+        frInsertRow = DB_E_ERRORSOCCURRED
+        Exit Function
+    End If
+    '--- new rows go to the end of the keyset, the rowid is known after the INSERT
+    If m_lKeyCount > UBound(m_aKeys) Then
+        ReDim Preserve m_aKeys(0 To 2 * m_lKeyCount - 1) As Currency
+    End If
+    m_aKeys(m_lKeyCount) = 0
+    m_lKeyCount = m_lKeyCount + 1
+    lPos = m_lKeyCount
+    lPend = pvAddPending(lPos, DBPENDINGSTATUS_NEW)
+    For lIdx = 0 To lCount - 1
+        m_aPending(lPend).Values(aOrdinals(lIdx) - 1) = aValues(lIdx)
+        m_aPending(lPend).Changed(aOrdinals(lIdx) - 1) = True
+    Next
+    If Not m_bDeferred Then
+        pvApplyImmediate lPend
+    End If
+    If lRowPtr <> 0 Then
+        PokePtr lRowPtr, pvGetKeysetRow(lPos)
+    End If
+    Exit Function
+EH:
+    frInsertRow = ComError(FUNC_NAME)
+End Function
+
+'--- IRowsetUpdate
+
+Friend Function frGetOriginalData(ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr) As Long
+    frGetOriginalData = frGetData(hRow, hAccessor, lDataPtr, Original:=True)
+End Function
+
+Friend Function frGetPendingRows(ByVal hReserved As LongPtr, ByVal lRowStatus As Long, ByVal lCountPtr As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lStatusPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frGetPendingRows"
+    Const PENDING_ALL   As Long = DBPENDINGSTATUS_NEW Or DBPENDINGSTATUS_CHANGED Or DBPENDINGSTATUS_DELETED
+    Dim lCount          As Long
+    Dim lIdx            As Long
+    Dim lRowArray       As LongPtr
+    Dim lStatusArray    As LongPtr
+    Dim lOut            As Long
+
+    On Error GoTo EH
+    pvClearOut lCountPtr, lRowsPtr, lStatusPtr
+    If (lRowStatus And Not PENDING_ALL) <> 0 Then
+        frGetPendingRows = E_INVALIDARG
+        Exit Function
+    End If
+    For lIdx = 0 To m_lPendingCount - 1
+        If (m_aPending(lIdx).Status And lRowStatus) <> 0 Then
+            lCount = lCount + 1
+        End If
+    Next
+    If lCount = 0 Then
+        frGetPendingRows = S_FALSE
+        Exit Function
+    End If
+    If lRowsPtr <> 0 Then
+        lRowArray = AllocMem(lCount * PTR_SIZE)
+    End If
+    If lStatusPtr <> 0 Then
+        lStatusArray = AllocMem(lCount * 4)
+    End If
+    For lIdx = 0 To m_lPendingCount - 1
+        If (m_aPending(lIdx).Status And lRowStatus) <> 0 Then
+            If lRowArray <> 0 Then
+                PokePtr lRowArray + lOut * PTR_SIZE, pvGetKeysetRow(m_aPending(lIdx).Position)
+            End If
+            If lStatusArray <> 0 Then
+                PokeLong lStatusArray + lOut * 4, m_aPending(lIdx).Status
+            End If
+            lOut = lOut + 1
+        End If
+    Next
+    If lCountPtr <> 0 Then
+        PokePtr lCountPtr, lCount
+    End If
+    If lRowsPtr <> 0 Then
+        PokePtr lRowsPtr, lRowArray
+    End If
+    If lStatusPtr <> 0 Then
+        PokePtr lStatusPtr, lStatusArray
+    End If
+    Exit Function
+EH:
+    frGetPendingRows = ComError(FUNC_NAME)
+End Function
+
+Friend Function frGetRowStatus(ByVal hReserved As LongPtr, ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lStatusPtr As LongPtr) As Long
+    Dim lIdx            As Long
+    Dim hRow            As LongPtr
+    Dim lStatus         As Long
+    Dim lPend           As Long
+    Dim lGood           As Long
+    Dim lBad            As Long
+
+    If lCount = 0 Then
+        Exit Function
+    End If
+    If lRowsPtr = 0 Or lStatusPtr = 0 Then
+        frGetRowStatus = E_INVALIDARG
+        Exit Function
+    End If
+    For lIdx = 0 To lCount - 1
+        hRow = DerefPtr(lRowsPtr + lIdx * PTR_SIZE)
+        lStatus = DBPENDINGSTATUS_INVALIDROW
+        If pvIsValidRow(hRow) Then
+            If Not pvIsDeletedPos(m_aRows(hRow - 1).Position) Then
+                lStatus = DBPENDINGSTATUS_UNCHANGED
+                lPend = pvFindPending(m_aRows(hRow - 1).Position)
+                If lPend >= 0 Then
+                    lStatus = m_aPending(lPend).Status
+                End If
+            End If
+        End If
+        PokeLong lStatusPtr + lIdx * 4, lStatus
+        If lStatus = DBPENDINGSTATUS_INVALIDROW Then
+            lBad = lBad + 1
+        Else
+            lGood = lGood + 1
+        End If
+    Next
+    frGetRowStatus = pvGetResult(lGood, lBad)
+End Function
+
+Friend Function frUndo(ByVal hReserved As LongPtr, ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lCountPtr As LongPtr, ByVal lRowsOutPtr As LongPtr, ByVal lStatusOutPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frUndo"
+
+    On Error GoTo EH
+    frUndo = pvProcessPending(lCount, lRowsPtr, lCountPtr, lRowsOutPtr, lStatusOutPtr, Undo:=True)
+    Exit Function
+EH:
+    frUndo = ComError(FUNC_NAME)
+End Function
+
+Friend Function frUpdate(ByVal hReserved As LongPtr, ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lCountPtr As LongPtr, ByVal lRowsOutPtr As LongPtr, ByVal lStatusOutPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frUpdate"
+
+    On Error GoTo EH
+    frUpdate = pvProcessPending(lCount, lRowsPtr, lCountPtr, lRowsOutPtr, lStatusOutPtr, Undo:=False)
+    Exit Function
+EH:
+    frUpdate = ComError(FUNC_NAME)
 End Function
 
 '--- IConnectionPointContainer
@@ -897,24 +1160,33 @@ Private Sub pvFixProps()
                 DBPROP_IRowsetIdentity, DBPROP_ORDEREDBOOKMARKS, DBPROP_QUICKRESTART, DBPROP_BOOKMARKSKIPPED)
             .frFix ucsPsRowset, vID, bKeyset
         Next
-        For Each vID In Array(DBPROP_IRowsetChange, DBPROP_IRowsetUpdate, DBPROP_IRowsetResynch, DBPROP_IRowsetRefresh, DBPROP_IRowsetFind, _
+        For Each vID In Array(DBPROP_IRowsetChange, DBPROP_OWNINSERT, DBPROP_OWNUPDATEDELETE, DBPROP_CHANGEINSERTEDROWS, DBPROP_REMOVEDELETED)
+            .frFix ucsPsRowset, vID, m_bUpdatable
+        Next
+        .frFix ucsPsRowset, DBPROP_IRowsetUpdate, m_bDeferred
+        For Each vID In Array(DBPROP_IRowsetResynch, DBPROP_IRowsetRefresh, DBPROP_IRowsetFind, _
                 DBPROP_IRowsetIndex, DBPROP_IRowsetView, DBPROP_IRowsetBookmark, DBPROP_IColumnsRowset, DBPROP_IConnectionPointContainer, _
                 DBPROP_ISequentialStream, DBPROP_IStream, DBPROP_IStorage, DBPROP_ILockBytes, DBPROP_IChapteredRowset, DBPROP_IMultipleResults, _
-                DBPROP_OTHERINSERT, DBPROP_LITERALBOOKMARKS, DBPROP_LITERALIDENTITY, DBPROP_CHANGEINSERTEDROWS, DBPROP_MAYWRITECOLUMN)
+                DBPROP_OTHERINSERT, DBPROP_LITERALBOOKMARKS, DBPROP_LITERALIDENTITY, DBPROP_MAYWRITECOLUMN)
             .frFix ucsPsRowset, vID, False
         Next
         For Each vID In Array(DBPROP_CANHOLDROWS, DBPROP_IMMOBILEROWS, DBPROP_SERVERCURSOR, DBPROP_IRowset, DBPROP_IAccessor, _
                 DBPROP_IColumnsInfo, DBPROP_IConvertType, DBPROP_IRowsetInfo, DBPROP_ISupportErrorInfo)
             .frFix ucsPsRowset, vID, True
         Next
-        .frFix ucsPsRowset, DBPROP_UPDATABILITY, 0&
+        .frFix ucsPsRowset, DBPROP_UPDATABILITY, IIf(m_bUpdatable, DBPROPVAL_UP_CHANGE Or DBPROPVAL_UP_DELETE Or DBPROPVAL_UP_INSERT, 0&)
         .frFix ucsPsRowset, DBPROP_BOOKMARKTYPE, CLng(DBPROPVAL_BMK_NUMERIC)
         .frFix ucsPsRowset, DBPROP_MAXOPENROWS, 0&
+        '--- LM_SINGLEROW makes ADO report every lock type as pessimistic
+        .frFix ucsPsRowset, DBPROP_LOCKMODE, CLng(DBPROPVAL_LM_NONE)
     End With
 End Sub
 
 Private Sub pvCreateHeader()
-    If m_eMode = ucsRsmKeyset Then
+    If m_bUpdatable Then
+        m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
+            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, IIf(m_bDeferred, ucsIfcRowsetUpdate, ucsIfcRowsetChange), ucsIfcSupportErrorInfo))
+    ElseIf m_eMode = ucsRsmKeyset Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
             ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcSupportErrorInfo))
     Else
@@ -970,12 +1242,12 @@ EH:
     RaiseError FUNC_NAME
 End Function
 
-Private Sub pvLoadKeys(ByVal hDb As LongPtr, sRowid As String)
+Private Sub pvLoadKeys(ByVal hDb As LongPtr)
     Const FUNC_NAME     As String = "pvLoadKeys"
     Dim hStmt           As LongPtr
 
     On Error GoTo EH
-    hStmt = SqlitePrepare(hDb, "SELECT " & sRowid & " FROM " & m_sTableSql & " ORDER BY " & sRowid)
+    hStmt = SqlitePrepare(hDb, "SELECT " & m_sRowid & " FROM " & m_sTableSql & " ORDER BY " & m_sRowid)
     ReDim m_aKeys(0 To 1023) As Currency
     m_lKeyCount = 0
     Do While SqliteStep(hDb, hStmt)
@@ -1062,8 +1334,9 @@ Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long)
         If lLast >= m_lKeyCount Then
             lLast = m_lKeyCount - 1
         End If
+        '--- a changed rowid can break the key order, the range scan needs it ascending
         For lKey = lFirst + 1 To lLast
-            If m_aBlocks(lSlot).State(lKey - lBase) <> ucsRwsNotLoaded Then
+            If m_aBlocks(lSlot).State(lKey - lBase) <> ucsRwsNotLoaded Or m_aKeys(lKey) <= m_aKeys(lKey - 1) Or pvIsPendingNew(lKey + 1) Then
                 lLast = lKey - 1
                 Exit For
             End If
@@ -1110,6 +1383,9 @@ Private Function pvLoadKeysetRow(ByVal hRow As LongPtr) As Boolean
     Dim lIdx            As Long
 
     lPos = m_aRows(hRow - 1).Position
+    If pvIsDeletedPos(lPos) Then
+        Exit Function
+    End If
     lSlot = m_aRows(hRow - 1).BlockSlot
     lIdx = (lPos - 1) Mod LNG_BLOCK_SIZE
     If lSlot < 0 Then
@@ -1128,19 +1404,23 @@ End Function
 Private Function pvGetKeysetRow(ByVal lPos As Long) As LongPtr
     pvGetKeysetRow = pvAllocRow(lPos, DBROWSTATUS_S_OK)
 End Function
-'--- fetches lCount rows starting at position lStart, backwards when lCount < 0
+
+'--- fetches lCount rows starting at rank lStart, backwards when lCount < 0
 Private Function pvFetchKeyset(ByVal lStart As Long, ByVal lCount As Long, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
     Dim lStep           As Long
     Dim lWanted         As Long
+    Dim lRows           As Long
     Dim lAvailable      As Long
     Dim lObtained       As Long
     Dim lArrayPtr       As LongPtr
+    Dim lPos            As Long
     Dim lIdx            As Long
 
     lStep = IIf(lCount < 0, -1, 1)
     lWanted = Abs(lCount)
-    If lStart >= 1 And lStart <= m_lKeyCount Then
-        lAvailable = IIf(lStep > 0, m_lKeyCount - lStart + 1, lStart)
+    lRows = pvGetRowCount()
+    If lStart >= 1 And lStart <= lRows Then
+        lAvailable = IIf(lStep > 0, lRows - lStart + 1, lStart)
     End If
     lObtained = IIf(lWanted < lAvailable, lWanted, lAvailable)
     If lObtained = 0 Then
@@ -1152,14 +1432,490 @@ Private Function pvFetchKeyset(ByVal lStart As Long, ByVal lCount As Long, ByVal
         lArrayPtr = AllocMem(lObtained * PTR_SIZE)
         PokePtr lRowsPtr, lArrayPtr
     End If
+    lPos = pvGetRankPos(lStart)
     For lIdx = 0 To lObtained - 1
-        PokePtr lArrayPtr + lIdx * PTR_SIZE, pvGetKeysetRow(lStart + lIdx * lStep)
+        If lIdx > 0 Then
+            lPos = lPos + lStep
+            Do While pvIsDeletedPos(lPos)
+                lPos = lPos + lStep
+            Loop
+        End If
+        PokePtr lArrayPtr + lIdx * PTR_SIZE, pvGetKeysetRow(lPos)
         PokePtr lObtainedPtr, lIdx + 1
     Next
     If lObtained < lWanted Then
         pvFetchKeyset = DB_S_ENDOFROWSET
     End If
 End Function
+
+'--- rows of the keyset not deleted through this rowset
+Private Function pvGetRowCount() As Long
+    pvGetRowCount = m_lKeyCount - m_lDeletedCount
+End Function
+
+'--- number of own deleted rows at keyset positions below lPos
+Private Function pvCountDeletedBefore(ByVal lPos As Long) As Long
+    Dim lLow            As Long
+    Dim lHigh           As Long
+    Dim lMid            As Long
+
+    lHigh = m_lDeletedCount
+    Do While lLow < lHigh
+        lMid = (lLow + lHigh) \ 2
+        If m_aDeleted(lMid) < lPos Then
+            lLow = lMid + 1
+        Else
+            lHigh = lMid
+        End If
+    Loop
+    pvCountDeletedBefore = lLow
+End Function
+
+Private Function pvIsDeletedPos(ByVal lPos As Long) As Boolean
+    Dim lIdx            As Long
+
+    If m_lDeletedCount = 0 Then
+        Exit Function
+    End If
+    lIdx = pvCountDeletedBefore(lPos)
+    If lIdx < m_lDeletedCount Then
+        pvIsDeletedPos = (m_aDeleted(lIdx) = lPos)
+    End If
+End Function
+
+Private Sub pvMarkDeleted(ByVal lPos As Long)
+    Dim lIdx            As Long
+    Dim lJdx            As Long
+
+    lIdx = pvCountDeletedBefore(lPos)
+    If m_lDeletedCount > UBound(m_aDeleted) Then
+        ReDim Preserve m_aDeleted(0 To 2 * m_lDeletedCount - 1) As Long
+    End If
+    For lJdx = m_lDeletedCount To lIdx + 1 Step -1
+        m_aDeleted(lJdx) = m_aDeleted(lJdx - 1)
+    Next
+    m_aDeleted(lIdx) = lPos
+    m_lDeletedCount = m_lDeletedCount + 1
+End Sub
+
+'--- keyset position of the row with rank lRank (1-based among rows not deleted), 0 when out of range
+Private Function pvGetRankPos(ByVal lRank As Long) As Long
+    Dim lIdx            As Long
+
+    If lRank < 1 Or lRank > pvGetRowCount() Then
+        Exit Function
+    End If
+    pvGetRankPos = lRank
+    For lIdx = 0 To m_lDeletedCount - 1
+        If m_aDeleted(lIdx) > pvGetRankPos Then
+            Exit For
+        End If
+        pvGetRankPos = pvGetRankPos + 1
+    Next
+End Function
+
+'--- rank of the row lOffset rows away from a bookmark, a deleted row sits between its neighbours
+Private Function pvGetBookmarkRank(ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lOffset As Long, lRank As Long) As Long
+    Dim lPos            As Long
+
+    pvGetBookmarkRank = pvGetBookmarkPos(lSize, lBookmarkPtr, lPos)
+    If pvGetBookmarkRank < 0 Then
+        Exit Function
+    End If
+    If lSize = 1 Then
+        If DerefByte(lBookmarkPtr) = DBBMK_FIRST Then
+            lRank = 1 + lOffset
+        Else
+            lRank = pvGetRowCount() + lOffset
+        End If
+    ElseIf pvIsDeletedPos(lPos) Then
+        lRank = lPos - 1 - pvCountDeletedBefore(lPos) + lOffset
+        If lOffset <= 0 Then
+            lRank = lRank + 1
+        End If
+    Else
+        lRank = lPos - pvCountDeletedBefore(lPos) + lOffset
+    End If
+End Function
+
+'--- forgets the cached values of the row at lPos, the next GetData reads it again
+Private Sub pvInvalidateRow(ByVal lPos As Long)
+    Dim lBlock          As Long
+    Dim lIdx            As Long
+
+    lBlock = (lPos - 1) \ LNG_BLOCK_SIZE
+    For lIdx = 0 To m_lBlockCount - 1
+        If m_aBlocks(lIdx).Number = lBlock Then
+            m_aBlocks(lIdx).State((lPos - 1) Mod LNG_BLOCK_SIZE) = ucsRwsNotLoaded
+            Exit For
+        End If
+    Next
+End Sub
+
+Private Function pvCheckAccessor(ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr) As Long
+    If Not m_oAccessors.frIsValid(hAccessor) Then
+        pvCheckAccessor = DB_E_BADACCESSORHANDLE
+    ElseIf (m_oAccessors.frFlags(hAccessor) And DBACCESSOR_ROWDATA) = 0 Then
+        pvCheckAccessor = DB_E_BADACCESSORTYPE
+    ElseIf m_oAccessors.frBindingCount(hAccessor) > 0 And lDataPtr = 0 Then
+        pvCheckAccessor = E_INVALIDARG
+    End If
+End Function
+
+'--- ordinals and values of the column bindings to write (ignored and default ones skipped), -1 when a value is bad
+Private Function pvReadBindings(ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr, aOrdinals() As Long, aValues() As Variant) As Long
+    Dim lBindCount      As Long
+    Dim lIdx            As Long
+    Dim uBinding        As DBBINDING
+    Dim lStatus         As Long
+    Dim lBad            As Long
+
+    lBindCount = m_oAccessors.frBindingCount(hAccessor)
+    If lBindCount = 0 Then
+        Exit Function
+    End If
+    ReDim aOrdinals(0 To lBindCount - 1) As Long
+    ReDim aValues(0 To lBindCount - 1) As Variant
+    For lIdx = 0 To lBindCount - 1
+        m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
+        lStatus = DBSTATUS_S_OK
+        If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
+            lStatus = DerefLong(lDataPtr + uBinding.obStatus)
+        End If
+        If uBinding.iOrdinal > 0 And lStatus <> DBSTATUS_S_IGNORE And lStatus <> DBSTATUS_S_DEFAULT Then
+            lStatus = GetBindingValue(uBinding, lDataPtr, aValues(pvReadBindings))
+            If lStatus = DBSTATUS_S_OK Then
+                aOrdinals(pvReadBindings) = uBinding.iOrdinal
+                pvReadBindings = pvReadBindings + 1
+            Else
+                If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
+                    PokeLong lDataPtr + uBinding.obStatus, lStatus
+                End If
+                lBad = lBad + 1
+            End If
+        End If
+    Next
+    If lBad > 0 Then
+        pvReadBindings = -1
+    End If
+End Function
+
+'--- runs an INSERT or UPDATE ... RETURNING rowid with the values bound in order, Empty when no row was written
+Private Function pvExecuteWrite(sSql As String, aValues() As Variant, ByVal lCount As Long, Optional Rowid As Variant) As Variant
+    Const FUNC_NAME     As String = "pvExecuteWrite"
+    Dim hDb             As LongPtr
+    Dim hStmt           As LongPtr
+    Dim lIdx            As Long
+    Dim lResult         As Long
+
+    On Error GoTo EH
+    hDb = m_oSession.frDbHandle
+    hStmt = SqlitePrepare(hDb, sSql)
+    For lIdx = 0 To lCount - 1
+        lResult = SqliteBindVariant(hStmt, lIdx + 1, aValues(lIdx))
+        If lResult <> SQLITE_OK Then
+            SqliteFinalize hStmt
+            On Error GoTo 0
+            Err.Raise SqliteGetHResult(lResult), , SqliteGetError(hDb, lResult)
+        End If
+    Next
+    If Not IsMissing(Rowid) Then
+        Call stub_sqlite3_bind_int64(hStmt, lCount + 1, CCur(Rowid))
+    End If
+    '--- all changes of a RETURNING statement are made on the first step
+    If SqliteStep(hDb, hStmt) Then
+        pvExecuteWrite = stub_sqlite3_column_int64(hStmt, 0)
+    End If
+    SqliteFinalize hStmt
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
+
+'--- marks the row of hRow for deletion (deleted at once in immediate mode), returns the DBROWSTATUS
+Private Function pvDeleteRow(ByVal hRow As LongPtr) As Long
+    Const FUNC_NAME     As String = "pvDeleteRow"
+    Dim lPos            As Long
+    Dim lPend           As Long
+
+    On Error GoTo EH
+    If Not pvIsValidRow(hRow) Then
+        pvDeleteRow = DBROWSTATUS_E_INVALID
+        Exit Function
+    End If
+    lPos = m_aRows(hRow - 1).Position
+    If pvIsDeletedPos(lPos) Then
+        pvDeleteRow = DBROWSTATUS_E_DELETED
+        Exit Function
+    End If
+    lPend = pvFindPending(lPos)
+    If lPend < 0 Then
+        lPend = pvAddPending(lPos, DBPENDINGSTATUS_DELETED)
+    ElseIf m_aPending(lPend).Status = DBPENDINGSTATUS_DELETED Then
+        pvDeleteRow = DBROWSTATUS_E_DELETED
+        Exit Function
+    ElseIf m_aPending(lPend).Status = DBPENDINGSTATUS_NEW Then
+        '--- a pending insert never reaches the table
+        pvDiscardPending lPend
+        Exit Function
+    Else
+        m_aPending(lPend).Status = DBPENDINGSTATUS_DELETED
+    End If
+    If Not m_bDeferred Then
+        pvApplyImmediate lPend
+    End If
+    Exit Function
+EH:
+    '--- the consumer gets DB_E_ERRORSOCCURRED, the SQLite message stays in IErrorInfo
+    pvDeleteRow = pvGetErrorRowStatus(ComError(FUNC_NAME))
+End Function
+
+'--- Update or Undo of the pending changes of lCount rows (all pending rows when 0)
+Private Function pvProcessPending(ByVal lCount As Long, ByVal lRowsPtr As LongPtr, ByVal lCountPtr As LongPtr, ByVal lRowsOutPtr As LongPtr, ByVal lStatusOutPtr As LongPtr, ByVal Undo As Boolean) As Long
+    Dim aRows()         As LongPtr
+    Dim aPos()          As Long
+    Dim lIdx            As Long
+    Dim lRowArray       As LongPtr
+    Dim lStatusArray    As LongPtr
+    Dim lStatus         As Long
+    Dim lPend           As Long
+    Dim lGood           As Long
+    Dim lBad            As Long
+
+    pvClearOut lCountPtr, lRowsOutPtr, lStatusOutPtr
+    If lCount > 0 And lRowsPtr = 0 Then
+        pvProcessPending = E_INVALIDARG
+        Exit Function
+    End If
+    '--- row handles to report (0 for rows that get a new handle) and their keyset positions
+    If lCount = 0 Then
+        lCount = m_lPendingCount
+    End If
+    If lCount = 0 Then
+        Exit Function
+    End If
+    ReDim aRows(0 To lCount - 1) As LongPtr
+    ReDim aPos(0 To lCount - 1) As Long
+    For lIdx = 0 To lCount - 1
+        If lRowsPtr = 0 Then
+            aPos(lIdx) = m_aPending(lIdx).Position
+        Else
+            aRows(lIdx) = DerefPtr(lRowsPtr + lIdx * PTR_SIZE)
+            If pvIsValidRow(aRows(lIdx)) Then
+                aPos(lIdx) = m_aRows(aRows(lIdx) - 1).Position
+            End If
+        End If
+    Next
+    If lRowsOutPtr <> 0 Then
+        lRowArray = AllocMem(lCount * PTR_SIZE)
+    End If
+    If lStatusOutPtr <> 0 Then
+        lStatusArray = AllocMem(lCount * 4)
+    End If
+    For lIdx = 0 To lCount - 1
+        lStatus = DBROWSTATUS_S_OK
+        If aPos(lIdx) = 0 Then
+            lStatus = DBROWSTATUS_E_INVALID
+        Else
+            lPend = pvFindPending(aPos(lIdx))
+            If lPend >= 0 Then
+                If Undo Then
+                    pvDiscardPending lPend
+                Else
+                    lStatus = pvUpdatePending(lPend)
+                End If
+            End If
+        End If
+        If lRowArray <> 0 Then
+            If aRows(lIdx) = 0 Then
+                aRows(lIdx) = pvGetKeysetRow(aPos(lIdx))
+            ElseIf lStatus <> DBROWSTATUS_E_INVALID Then
+                m_aRows(aRows(lIdx) - 1).RefCount = m_aRows(aRows(lIdx) - 1).RefCount + 1
+            End If
+            PokePtr lRowArray + lIdx * PTR_SIZE, aRows(lIdx)
+        End If
+        If lStatusArray <> 0 Then
+            PokeLong lStatusArray + lIdx * 4, lStatus
+        End If
+        If lStatus = DBROWSTATUS_S_OK Then
+            lGood = lGood + 1
+        Else
+            lBad = lBad + 1
+        End If
+    Next
+    If lCountPtr <> 0 Then
+        PokePtr lCountPtr, lCount
+    End If
+    If lRowsOutPtr <> 0 Then
+        PokePtr lRowsOutPtr, lRowArray
+    End If
+    If lStatusOutPtr <> 0 Then
+        PokePtr lStatusOutPtr, lStatusArray
+    End If
+    pvProcessPending = pvGetResult(lGood, lBad)
+End Function
+
+'--- writes one pending row, returns the DBROWSTATUS and keeps the SQLite message in IErrorInfo
+Private Function pvUpdatePending(ByVal lPend As Long) As Long
+    Const FUNC_NAME     As String = "pvUpdatePending"
+
+    On Error GoTo EH
+    pvApplyPending lPend
+    Exit Function
+EH:
+    pvUpdatePending = pvGetErrorRowStatus(ComError(FUNC_NAME))
+End Function
+
+'--- immediate mode writes at once, a failed write is discarded
+Private Sub pvApplyImmediate(ByVal lPend As Long)
+    Const FUNC_NAME     As String = "pvApplyImmediate"
+    Dim vErr            As Variant
+
+    On Error GoTo EH
+    pvApplyPending lPend
+    Exit Sub
+EH:
+    vErr = PushError
+    pvDiscardPending lPend
+    PopRaiseError vErr, STR_MODULE_NAME, FUNC_NAME
+End Sub
+
+'--- writes a pending row to the table and forgets it, raises on SQLite errors with the row still pending
+Private Sub pvApplyPending(ByVal lPend As Long)
+    Dim lPos            As Long
+    Dim aValues()       As Variant
+    Dim lCount          As Long
+    Dim sColumns        As String
+    Dim sParams         As String
+    Dim lCol            As Long
+    Dim sName           As String
+    Dim vRowid          As Variant
+
+    lPos = m_aPending(lPend).Position
+    If m_aPending(lPend).Status = DBPENDINGSTATUS_DELETED Then
+        '--- a row deleted by another connection is gone as well
+        vRowid = pvExecuteWrite("DELETE FROM " & m_sTableSql & " WHERE " & m_sRowid & " = ?1 RETURNING " & m_sRowid, aValues, 0, Rowid:=m_aKeys(lPos - 1))
+        pvMarkDeleted lPos
+        pvRemovePending lPend
+        Exit Sub
+    End If
+    ReDim aValues(0 To m_lColumnCount - 1) As Variant
+    For lCol = 0 To m_lColumnCount - 1
+        If m_aPending(lPend).Changed(lCol) Then
+            aValues(lCount) = m_aPending(lPend).Values(lCol)
+            lCount = lCount + 1
+            sName = QuoteIdentifier(m_aColumns(lCol).Name)
+            sColumns = sColumns & IIf(lCount > 1, ", ", vbNullString) & sName
+            sParams = sParams & IIf(lCount > 1, ", ", vbNullString) & IIf(m_aPending(lPend).Status = DBPENDINGSTATUS_NEW, vbNullString, sName & " = ") & "?" & lCount
+        End If
+    Next
+    If m_aPending(lPend).Status = DBPENDINGSTATUS_NEW Then
+        If lCount = 0 Then
+            vRowid = pvExecuteWrite("INSERT INTO " & m_sTableSql & " DEFAULT VALUES RETURNING " & m_sRowid, aValues, 0)
+        Else
+            vRowid = pvExecuteWrite("INSERT INTO " & m_sTableSql & " (" & sColumns & ") VALUES (" & sParams & ") RETURNING " & m_sRowid, aValues, lCount)
+        End If
+    ElseIf lCount > 0 Then
+        vRowid = pvExecuteWrite("UPDATE " & m_sTableSql & " SET " & sParams & " WHERE " & m_sRowid & " = ?" & (lCount + 1) & " RETURNING " & m_sRowid, aValues, lCount, Rowid:=m_aKeys(lPos - 1))
+        If IsEmpty(vRowid) Then
+            On Error GoTo 0
+            Err.Raise DB_E_DELETEDROW, , "The row was deleted by another connection"
+        End If
+    End If
+    '--- the row is read again on the next GetData, a changed rowid keeps its keyset position
+    If Not IsEmpty(vRowid) Then
+        m_aKeys(lPos - 1) = vRowid
+    End If
+    pvInvalidateRow lPos
+    pvRemovePending lPend
+End Sub
+
+Private Function pvAddPending(ByVal lPos As Long, ByVal lStatus As Long) As Long
+    If m_lPendingCount > UBound(m_aPending) Then
+        ReDim Preserve m_aPending(0 To 2 * m_lPendingCount - 1) As UcsOsqPending
+    End If
+    With m_aPending(m_lPendingCount)
+        .Position = lPos
+        .Status = lStatus
+        ReDim .Values(0 To m_lColumnCount - 1) As Variant
+        ReDim .Changed(0 To m_lColumnCount - 1) As Boolean
+    End With
+    pvAddPending = m_lPendingCount
+    m_lPendingCount = m_lPendingCount + 1
+End Function
+
+'--- forgets the pending changes of a row, a pending insert leaves a deleted row behind
+Private Sub pvDiscardPending(ByVal lPend As Long)
+    If m_aPending(lPend).Status = DBPENDINGSTATUS_NEW Then
+        pvMarkDeleted m_aPending(lPend).Position
+    End If
+    pvRemovePending lPend
+End Sub
+
+Private Sub pvRemovePending(ByVal lPend As Long)
+    m_lPendingCount = m_lPendingCount - 1
+    If lPend < m_lPendingCount Then
+        m_aPending(lPend) = m_aPending(m_lPendingCount)
+    End If
+    With m_aPending(m_lPendingCount)
+        .Position = 0
+        Erase .Values
+        Erase .Changed
+    End With
+End Sub
+
+Private Function pvFindPending(ByVal lPos As Long) As Long
+    Dim lIdx            As Long
+
+    For lIdx = 0 To m_lPendingCount - 1
+        If m_aPending(lIdx).Position = lPos Then
+            pvFindPending = lIdx
+            Exit Function
+        End If
+    Next
+    pvFindPending = -1
+End Function
+
+Private Function pvIsPendingNew(ByVal lPos As Long) As Boolean
+    Dim lPend           As Long
+
+    lPend = pvFindPending(lPos)
+    If lPend >= 0 Then
+        pvIsPendingNew = (m_aPending(lPend).Status = DBPENDINGSTATUS_NEW)
+    End If
+End Function
+
+Private Function pvHasPendingValue(ByVal lPend As Long, ByVal lOrdinal As Long) As Boolean
+    If lPend >= 0 Then
+        pvHasPendingValue = m_aPending(lPend).Changed(lOrdinal - 1)
+    End If
+End Function
+
+Private Function pvGetErrorRowStatus(ByVal hResult As Long) As Long
+    Select Case hResult
+    Case DB_E_INTEGRITYVIOLATION
+        pvGetErrorRowStatus = DBROWSTATUS_E_INTEGRITYVIOLATION
+    Case DB_SEC_E_PERMISSIONDENIED
+        pvGetErrorRowStatus = DBROWSTATUS_E_PERMISSIONDENIED
+    Case DB_E_DELETEDROW
+        pvGetErrorRowStatus = DBROWSTATUS_E_DELETED
+    Case Else
+        pvGetErrorRowStatus = DBROWSTATUS_E_FAIL
+    End Select
+End Function
+
+Private Sub pvClearOut(ByVal lCountPtr As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lStatusPtr As LongPtr)
+    If lCountPtr <> 0 Then
+        PokePtr lCountPtr, 0
+    End If
+    If lRowsPtr <> 0 Then
+        PokePtr lRowsPtr, 0
+    End If
+    If lStatusPtr <> 0 Then
+        PokePtr lStatusPtr, 0
+    End If
+End Sub
 
 Private Sub pvStartForward()
     m_bHasRow = SqliteStep(m_oSession.frDbHandle, m_hStmt)
@@ -1333,6 +2089,8 @@ Private Sub Class_Initialize()
     InitRowsetProps m_oProps
     Set m_oAccessors = New cOsqAccessors
     ReDim m_aRows(0 To 15) As UcsOsqRow
+    ReDim m_aDeleted(0 To 15) As Long
+    ReDim m_aPending(0 To 3) As UcsOsqPending
 End Sub
 
 Private Sub Class_Terminate()

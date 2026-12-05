@@ -53,6 +53,7 @@ Public Enum UcsOsqInterface
     ucsIfcRowsetInfo
     ucsIfcRowsetIdentity
     ucsIfcRowsetChange
+    ucsIfcRowsetUpdate
     ucsIfcConnectionPointContainer
     ucsIfcConnectionPoint
     [_ucsIfcMax]

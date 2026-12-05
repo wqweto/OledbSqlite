@@ -204,6 +204,7 @@ Friend Function frSetProperties( _
     Dim lPropPtr        As LongPtr
     Dim uProp           As DBPROP
     Dim lStatus         As Long
+    Dim vTrace          As Variant
     Dim lGood           As Long
     Dim lBad            As Long
 
@@ -237,7 +238,8 @@ Friend Function frSetProperties( _
             lStatus = pvSetProp(eSet, uProp, lPropPtr + m_lPropValueOffset, ReadOnlyMask)
             PokeLong lPropPtr + m_lPropStatusOffset, lStatus
             If TraceEnabled() Then
-                TraceLog "    SetProperty " & GetPropSetName(uSet.guidPropertySet) & "." & uProp.dwPropertyID & " -> status " & lStatus
+                Call VariantCopyFromPtr(vTrace, lPropPtr + m_lPropValueOffset)
+                TraceLog "    SetProperty " & GetPropSetName(uSet.guidPropertySet) & "." & uProp.dwPropertyID & "=" & vTrace & IIf(uProp.dwOptions = DBPROPOPTIONS_OPTIONAL, " (opt)", vbNullString) & " -> status " & lStatus
             End If
             If lStatus = DBPROPSTATUS_OK Then
                 lGood = lGood + 1

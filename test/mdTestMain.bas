@@ -24,6 +24,9 @@ Private Const STR_KEYSET_TABLE As String = "CREATE TABLE k (id INTEGER PRIMARY K
     "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1050) " & _
     "INSERT INTO k SELECT i, 'name ' || i, i * 1.25, date('2026-01-01', '+' || i || ' days'), i % 2, i * 4294967296, 'note ' || i, CAST(printf('%04d', i) AS BLOB), i / 4.0 FROM n;" & _
     "DELETE FROM k WHERE id % 100 = 0"
+Private Const STR_UPDATE_TABLE As String = "CREATE TABLE u (id INTEGER PRIMARY KEY, name VARCHAR(50) NOT NULL UNIQUE, amount MONEY, created DATE, flag BIT DEFAULT 1, note TEXT);" & _
+    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10) " & _
+    "INSERT INTO u SELECT i, 'name ' || i, i * 1.5, NULL, 0, 'note ' || i FROM n"
 
 Private Enum UcsTestTransOp
     ucsTrnBegin
@@ -57,6 +60,7 @@ Public Sub Main()
     TestBadPath
     TestKeyset
     TestForwardOnly
+    TestUpdate
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
     End If
@@ -469,6 +473,160 @@ EH:
     TestError FUNC_NAME
 End Sub
 
+Private Sub TestUpdate()
+    Const FUNC_NAME     As String = "TestUpdate"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim vBookmark       As Variant
+    Dim sError          As String
+    Dim lCount          As Long
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("update", STR_UPDATE_TABLE)
+    TraceLog "=== " & FUNC_NAME
+    Set cn = cSqliteDb.OpenConnection(sFile)
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseServer
+    rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    TraceLog "--- opened"
+    TestLog "  CursorType=" & rs.CursorType & ", LockType=" & rs.LockType
+    AssertEqual adLockOptimistic, rs.LockType, "LockType"
+    AssertTrue rs.Supports(adUpdate), "Supports(adUpdate)"
+    AssertTrue rs.Supports(adAddNew), "Supports(adAddNew)"
+    AssertTrue rs.Supports(adDelete), "Supports(adDelete)"
+    AssertEqual 10, rs.RecordCount, "RecordCount"
+    '--- edit
+    rs.MoveFirst
+    TraceLog "--- edit"
+    rs!Name.Value = "changed 1"
+    rs!amount.Value = 9.5
+    rs!created.Value = DateSerial(2026, 12, 5)
+    rs!note.Value = Null
+    rs.Update
+    TraceLog "--- edit done"
+    AssertEqual "changed 1", rs!Name.Value, "edited name"
+    AssertEqual "changed 1|9.5|2026-12-05 00:00:00|", pvQueryDb(sFile, "SELECT name || '|' || amount || '|' || created || '|' || ifnull(note, '') FROM u WHERE id = 1"), "edited row in db"
+    rs.MoveNext
+    AssertEqual 2, rs!id.Value, "next row after edit"
+    rs.MovePrevious
+    AssertEqual "changed 1", rs!Name.Value, "edited row read again"
+    AssertEqual CCur(9.5), rs!amount.Value, "edited amount read again"
+    AssertTrue IsNull(rs!note.Value), "edited note is Null"
+    '--- add new
+    TraceLog "--- addnew"
+    rs.AddNew
+    rs!Name.Value = "new 11"
+    rs!amount.Value = 11
+    rs.Update
+    TraceLog "--- addnew done"
+    AssertEqual 11, rs!id.Value, "new rowid"
+    AssertEqual True, rs!flag.Value, "default of new row"
+    AssertEqual 11, rs.RecordCount, "RecordCount after AddNew"
+    vBookmark = rs.Bookmark
+    rs.MoveFirst
+    rs.Bookmark = vBookmark
+    AssertEqual "new 11", rs!Name.Value, "new row by bookmark"
+    rs.AddNew Array("id", "name"), Array(100, "new 100")
+    AssertEqual 100, rs!id.Value, "explicit id"
+    rs.MoveLast
+    AssertEqual "new 100", rs!Name.Value, "last row is the newest"
+    AssertEqual "12", pvQueryDb(sFile, "SELECT count(*) FROM u"), "rows in db after AddNew"
+    '--- delete
+    TraceLog "--- delete"
+    rs.AbsolutePosition = 3
+    AssertEqual 3, rs!id.Value, "row to delete"
+    rs.Delete
+    TraceLog "--- delete done"
+    rs.MoveNext
+    AssertEqual 4, rs!id.Value, "row after the deleted one"
+    AssertEqual 3, rs.AbsolutePosition, "AbsolutePosition skips the deleted row"
+    rs.MovePrevious
+    AssertEqual 2, rs!id.Value, "row before the deleted one"
+    AssertEqual 11, rs.RecordCount, "RecordCount after Delete"
+    lCount = 0
+    rs.MoveFirst
+    Do While Not rs.EOF
+        lCount = lCount + 1
+        rs.MoveNext
+    Loop
+    AssertEqual 11, lCount, "rows scanned after Delete"
+    AssertEqual "11", pvQueryDb(sFile, "SELECT count(*) FROM u"), "rows in db after Delete"
+    '--- constraint violation
+    rs.MoveFirst
+    rs!Name.Value = "name 5"
+    sError = pvUpdateError(rs)
+    AssertTrue InStr(sError, "UNIQUE") > 0, "unique violation reported"
+    rs.CancelUpdate
+    AssertEqual "changed 1", rs!Name.Value, "row unchanged after CancelUpdate"
+    '--- rolled back edit
+    cn.BeginTrans
+    rs!Name.Value = "rolled back"
+    rs.Update
+    cn.RollbackTrans
+    AssertEqual "changed 1", pvQueryDb(sFile, "SELECT name FROM u WHERE id = 1"), "edit rolled back"
+    '--- new rowid through the INTEGER PRIMARY KEY column
+    rs.Close
+    rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    rs.AbsolutePosition = 2
+    rs!id.Value = 500
+    rs.Update
+    AssertEqual 500, rs!id.Value, "changed rowid"
+    rs.MoveFirst
+    rs.Move 1
+    AssertEqual "name 2", rs!Name.Value, "row with changed rowid keeps its position"
+    lCount = 0
+    rs.MoveFirst
+    Do While Not rs.EOF
+        lCount = lCount + 1
+        rs.MoveNext
+    Loop
+    AssertEqual 11, lCount, "rows scanned after rowid change"
+    rs.Close
+    '--- pessimistic is reported as batch by ADO but still writes on Update
+    rs.Open "u", cn, adOpenKeyset, adLockPessimistic, adCmdTableDirect
+    AssertEqual adLockBatchOptimistic, rs.LockType, "pessimistic LockType"
+    rs.MoveFirst
+    rs!amount.Value = 1.25
+    rs.Update
+    AssertEqual "1.25", pvQueryDb(sFile, "SELECT amount FROM u WHERE id = 1"), "pessimistic edit"
+    rs.Close
+    '--- batch updates
+    TraceLog "--- batch"
+    rs.Open "u", cn, adOpenKeyset, adLockBatchOptimistic, adCmdTableDirect
+    TestLog "  batch LockType=" & rs.LockType
+    AssertEqual adLockBatchOptimistic, rs.LockType, "batch LockType"
+    rs.MoveFirst
+    rs!Name.Value = "batch 1"
+    rs.Update
+    rs.MoveNext
+    rs!Name.Value = "batch 2"
+    rs.Update
+    rs.AddNew Array("name"), Array("batch new")
+    AssertEqual "changed 1", pvQueryDb(sFile, "SELECT name FROM u WHERE id = 1"), "batch edit still pending"
+    rs.UpdateBatch
+    TraceLog "--- batch done"
+    AssertEqual "batch 1|batch 2|1", pvQueryDb(sFile, "SELECT (SELECT name FROM u WHERE id = 1) || '|' || (SELECT name FROM u WHERE id = 4) || '|' || (SELECT count(*) FROM u WHERE name = 'batch new')"), "batch written"
+    rs.MoveFirst
+    rs!Name.Value = "cancelled"
+    rs.Update
+    rs.CancelBatch
+    rs.MoveFirst
+    AssertEqual "batch 1", rs!Name.Value, "CancelBatch restores the row"
+    AssertEqual "batch 1", pvQueryDb(sFile, "SELECT name FROM u WHERE id = 1"), "CancelBatch writes nothing"
+    rs.Close
+    '--- read-only stays read-only
+    rs.Open "u", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+    AssertEqual adLockReadOnly, rs.LockType, "read-only LockType"
+    AssertTrue Not rs.Supports(adUpdate), "read-only cannot update"
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
 '--- 100 columns x 100k rows walked like GridEx: bookmarks in blocks of 100, then random rows by bookmark
 Private Sub TestPerformance()
     Const FUNC_NAME     As String = "TestPerformance"
@@ -633,6 +791,15 @@ Private Function pvQueryDb(sFile As String, sSql As String) As String
 EH:
     pvQueryDb = "<error &H" & Hex$(Err.Number) & " " & Err.Description & ">"
     SqliteClose hDb
+End Function
+
+Private Function pvUpdateError(rs As ADODB.Recordset) As String
+    On Error GoTo EH
+    rs.Update
+    Exit Function
+EH:
+    pvUpdateError = "&H" & Hex$(Err.Number) & " " & Err.Description
+    TestLog "  expected error: " & pvUpdateError
 End Function
 
 Private Function pvExecuteError(cn As ADODB.Connection, sSql As String) As String

@@ -5,7 +5,8 @@ Attribute VB_Name = "mdOsqRowset"
 ' Vtable thunks of the rowset object (cOsqRowset)
 '
 ' IRowset, IRowsetLocate and IRowsetScroll share one vtable: a forward-only
-' rowset exposes it under IRowset only (ucsIfcRowset alias).
+' rowset exposes it under IRowset only (ucsIfcRowset alias). IRowsetChange
+' and IRowsetUpdate share one too, immediate mode exposes IRowsetChange only.
 '
 '=========================================================================
 Option Explicit
@@ -63,10 +64,16 @@ Public Sub RegisterRowsetVtables()
         pvAddr(AddressOf pvGetSpecification)
     ComRegisterInterface ucsIfcRowsetIdentity, STR_IID_IRowsetIdentity, "IRowsetIdentity", _
         pvAddr(AddressOf pvIsSameRow)
-    ComRegisterInterface ucsIfcRowsetChange, STR_IID_IRowsetChange, "IRowsetChange", _
+    ComRegisterInterface ucsIfcRowsetUpdate, STR_IID_IRowsetUpdate & "|" & STR_IID_IRowsetChange, "IRowsetUpdate", _
         pvAddr(AddressOf pvDeleteRows), _
         pvAddr(AddressOf pvSetData), _
-        pvAddr(AddressOf pvInsertRow)
+        pvAddr(AddressOf pvInsertRow), _
+        pvAddr(AddressOf pvGetOriginalData), _
+        pvAddr(AddressOf pvGetPendingRows), _
+        pvAddr(AddressOf pvGetRowStatus), _
+        pvAddr(AddressOf pvUndo), _
+        pvAddr(AddressOf pvUpdate)
+    ComRegisterAlias ucsIfcRowsetChange, ucsIfcRowsetUpdate, STR_IID_IRowsetChange, "IRowsetChange"
     ComRegisterInterface ucsIfcConnectionPointContainer, STR_IID_IConnectionPointContainer, "IConnectionPointContainer", _
         pvAddr(AddressOf pvEnumConnectionPoints), _
         pvAddr(AddressOf pvFindConnectionPoint)
@@ -385,6 +392,51 @@ Private Function pvInsertRow(ByVal This As LongPtr, ByVal hReserved As LongPtr, 
     Exit Function
 EH:
     pvInsertRow = ComThunkError(STR_MODULE_NAME, "pvInsertRow")
+End Function
+
+'=========================================================================
+' Interface IRowsetUpdate
+'=========================================================================
+
+Private Function pvGetOriginalData(ByVal This As LongPtr, ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal pData As LongPtr) As Long
+    On Error GoTo EH
+    pvGetOriginalData = ComTrace("IRowsetUpdate.GetOriginalData(row " & hRow & ", acc " & hAccessor & ")", pvGetOwner(This).frGetOriginalData(hRow, hAccessor, pData))
+    Exit Function
+EH:
+    pvGetOriginalData = ComThunkError(STR_MODULE_NAME, "pvGetOriginalData")
+End Function
+
+Private Function pvGetPendingRows(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal dwRowStatus As Long, ByVal pcPendingRows As LongPtr, ByVal prgPendingRows As LongPtr, ByVal prgPendingStatus As LongPtr) As Long
+    On Error GoTo EH
+    pvGetPendingRows = ComTrace("IRowsetUpdate.GetPendingRows(&H" & Hex$(dwRowStatus) & ")", _
+        pvGetOwner(This).frGetPendingRows(hReserved, dwRowStatus, pcPendingRows, prgPendingRows, prgPendingStatus))
+    Exit Function
+EH:
+    pvGetPendingRows = ComThunkError(STR_MODULE_NAME, "pvGetPendingRows")
+End Function
+
+Private Function pvGetRowStatus(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal cRows As LongPtr, ByVal rghRows As LongPtr, ByVal rgPendingStatus As LongPtr) As Long
+    On Error GoTo EH
+    pvGetRowStatus = ComTrace("IRowsetUpdate.GetRowStatus(" & cRows & ")", pvGetOwner(This).frGetRowStatus(hReserved, cRows, rghRows, rgPendingStatus))
+    Exit Function
+EH:
+    pvGetRowStatus = ComThunkError(STR_MODULE_NAME, "pvGetRowStatus")
+End Function
+
+Private Function pvUndo(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal cRows As LongPtr, ByVal rghRows As LongPtr, ByVal pcRowsUndone As LongPtr, ByVal prgRowsUndone As LongPtr, ByVal prgRowStatus As LongPtr) As Long
+    On Error GoTo EH
+    pvUndo = ComTrace("IRowsetUpdate.Undo(" & cRows & ")", pvGetOwner(This).frUndo(hReserved, cRows, rghRows, pcRowsUndone, prgRowsUndone, prgRowStatus))
+    Exit Function
+EH:
+    pvUndo = ComThunkError(STR_MODULE_NAME, "pvUndo")
+End Function
+
+Private Function pvUpdate(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal cRows As LongPtr, ByVal rghRows As LongPtr, ByVal pcRows As LongPtr, ByVal prgRows As LongPtr, ByVal prgRowStatus As LongPtr) As Long
+    On Error GoTo EH
+    pvUpdate = ComTrace("IRowsetUpdate.Update(" & cRows & ")", pvGetOwner(This).frUpdate(hReserved, cRows, rghRows, pcRows, prgRows, prgRowStatus))
+    Exit Function
+EH:
+    pvUpdate = ComThunkError(STR_MODULE_NAME, "pvUpdate")
 End Function
 
 '=========================================================================
