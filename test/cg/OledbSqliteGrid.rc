@@ -1,0 +1,2 @@
+// Rebuild OledbSqliteGrid.res with: rc OledbSqliteGrid.rc (run-grid.ps1 does it)
+1 24 "OledbSqliteGrid.manifest"

@@ -298,3 +298,17 @@ Connection string-ът се чете по правилата на OLE DB (`GetCo
   | contragents | client | 9,4 s | 3,7 s | 500 MB |
   | documents | server | 0,06 s | 6,8 s | 117 MB |
   | documents | client | 7,2 s | 2,7 s | 344 MB |
+
+### UI тест с GridEX (`test/cg`)
+- `test/cg/OledbSqliteGrid.vbp` е Standard EXE със същия код и форма `frmGridTest`, която зарежда `contragents` в GridEX 2000 (`GridEX20.ocx`). Колоните, ширините, надписите и видимостта са от `ctxContragents.ctl` на Dreem. Пропуснати са колоните с картинки и `ContactPhones`, която Dreem смята от три полета. Подредбата е по `Name`, а по желание има групиране по `DimValueName` и показване на всички колони.
+- Бързият филтър е като инструмента за име в Dreem: `Name` или `Code` започват с текста, `/` търси само по код, `|` разделя алтернативи, а „Части от думи“ изисква всяка дума да е някъде в полето. Прилага се като `rs.Filter` на клонинг на списъка, след което grid-ът се връзва наново (`HoldFields` и `ADORecordset`), както прави `cQuickFilterExtension`. Филтърът тръгва 300 ms след последния натиснат клавиш или веднага при Enter.
+- Манифестът (Common Controls 6, `dpiAware`, `asInvoker`) е вграден от `OledbSqliteGrid.res`, а `run-grid.ps1` го компилира от `.rc` с `RC.exe` от SDK v7.1A.
+- `test/cg/run-grid.ps1` компилира и пуска `bin\OledbSqliteGrid.exe /auto` под cdb. Зарежда client и server курсор, пуска няколко филтъра, връзва наново с всички колони и с групиране, и записва времената в `bin\gridtest.log`. `-Interactive` отваря формата без cdb. Скриптът задава `_NO_DEBUG_HEAP=1`, защото под дебъгер иначе се ползва debug heap-ът и client отварянето става 24 s вместо 9 s. Спира само при second-chance AV: декомпилираният GridEX20 има стотици first-chance AV под `On Error Resume Next` (например `.DataField`, когато няма вързан recordset, пише в незаделения `m_aADOFields`).
+- Времената за bind включват сортирането. GridEX го отлага чрез съобщение до себе си, затова тестът вика `RefreshSort` или `RefreshGroups` веднага. Проверено е, че редовете са подредени по `Name`. Измерено на 2026-12-05:
+
+  | Курсор | Отваряне | Bind (сортиране) | Филтър + bind |
+  | --- | --- | --- | --- |
+  | client | 9,3 s | 0,26 s | 0,05–0,12 s |
+  | server (keyset) | 0,02 s | 0,30 s | 2,2–2,5 s (4,4 s при 0 реда) |
+
+- При server курсор `rs.Filter` минава през всички 83 758 реда през провайдъра. Плаща се веднъж при `.Filter`, ако няма съвпадение, и още веднъж, когато GridEX обхожда филтрирания recordset. Сортирането е бързо, защото GridEX чете само `Name` по bookmark. Филтърът по сървърния курсор е кандидат за оптимизация.
