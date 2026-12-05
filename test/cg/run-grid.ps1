@@ -8,7 +8,8 @@ param(
 # Builds test\cg\OledbSqliteGrid.vbp (manifest embedded from OledbSqliteGrid.res) and runs
 # bin\OledbSqliteGrid.exe /auto under cdb: loads bin\test_meik.db contragents in GridEX with
 # client and server cursors, runs quick filters and writes the timings to bin\gridtest.log.
-# Breaks only on second chance AVs: decompiled GridEX20 code under On Error Resume Next hits handled ones.
+# Breaks only on second chance AVs: VB6 raises error 91 (method call on Nothing) as a first-chance AV,
+# GridEX20 hits hundreds of those under On Error Resume Next.
 # -Interactive starts the form without /auto and without cdb.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
