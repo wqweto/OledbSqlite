@@ -9,9 +9,11 @@ Option Explicit
 '--- Fundamental result codes (see doc\sqlite3.h for the full set)
 Public Const SQLITE_OK                      As Long = 0
 Public Const SQLITE_ERROR                   As Long = 1
+Public Const SQLITE_PERM                    As Long = 3
 Public Const SQLITE_BUSY                    As Long = 5
 Public Const SQLITE_LOCKED                  As Long = 6
 Public Const SQLITE_NOMEM                   As Long = 7
+Public Const SQLITE_READONLY                As Long = 8
 Public Const SQLITE_CONSTRAINT              As Long = 19
 Public Const SQLITE_MISUSE                  As Long = 21
 Public Const SQLITE_RANGE                   As Long = 25

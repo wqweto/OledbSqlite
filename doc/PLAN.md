@@ -191,7 +191,7 @@ sequenceDiagram
 ## Структура на проекта
 - `src/`: целият код на провайдъра (`cSqliteDb`, `cOsq*`, `mdOsq*`, `sqlite3win32*`).
 - `prj/OledbSqlite.vbp`: release DLL-ът. **Компилира се само от VB6 IDE с custom linker add-in-а** (`LinkBefore=replace_cobj.bat` заменя `.obj` файловете с `bin/cobj/*.cobj`). Изходът е в `bin/`, а `bin/OledbSqlite.cmp` е target-ът за binary compatibility.
-- `test/OledbSqliteTest.vbp` + `test/run-tests.ps1`: Standard EXE със същия код и тестовете. Компилира се headless с `VB6 /make` и PDB (`CodeViewDebugInfo`), вика `winsqlite3.dll` и е с Unattended execution, т.е. без MsgBox. `run-tests.ps1` спира процеса след `-TimeoutSec`. Резултатите са в `bin/testrun.log`, а с `-Trace` всяко OLE DB извикване отива в `bin/trace.log`.
+- `test/OledbSqliteTest.vbp` + `test/run-tests.ps1`: Standard EXE със същия код и тестовете. Компилира се headless с `VB6 /make` и PDB (`CodeViewDebugInfo`), вика `winsqlite3.dll` и е с Unattended execution, т.е. без MsgBox. `run-tests.ps1` винаги пуска EXE-то под `cdb.exe`: при access violation записва регистрите и стека в `bin/cdb.log` и връща код 4. Спира процеса след `-TimeoutSec`, а `-PageHeap` включва full page heap само за това пускане. Резултатите са в `bin/testrun.log`, а с `-Trace` всяко OLE DB извикване отива в `bin/trace.log`.
 - `typelib/`: OLE DB typelib-ът, само за компилация.
 - Всеки vtable thunk има error handler, който превръща VB грешката в HRESULT + `IErrorInfo`. Така грешка в провайдъра никога не стига до C кода на ADO и не показва диалог.
 
@@ -203,6 +203,17 @@ sequenceDiagram
 - `cn.Properties` показва всички наши DSO свойства с описанията им. `BeginTrans`/`RollbackTrans` минават през `ITransactionLocal`.
 - `rs.Open "t", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect` (server-side) вика `IOpenRowset::OpenRowset(IID_IUnknown)` с искани `IRowset`, `IColumnsRowset`, `IRowsetIndex`, `IRowsetCurrentIndex`, `OTHERUPDATEDELETE`, `OWNINSERT`, `OWNUPDATEDELETE`, `CANHOLDROWS`, `CANSCROLLBACKWARDS`, `IRowsetLocate`, `IRowsetChange`, `IRowsetUpdate`, `UPDATABILITY`, `IRowsetResynch`, `REMOVEDELETED`, `CANFETCHBACKWARDS` и `ISequentialStream`. После ADO QI-ва `IRowset` и `IRowsetInfo` (`GetProperties` за същите), `IRowsetChange`, `IRowsetUpdate`, `IRowsetLocate`, `IColumnsInfo` (`GetColumnInfo`) и `IAccessor`.
 - `cn.Execute` вика `IDBCreateCommand::CreateCommand(IID_ICommand)`, QI-ва `ICommandProperties`, `ICommandText`, `IConvertType`, `ICommandWithParameters` и `ICommandPrepare`, после `SetProperties(COMMANDTIMEOUT)`, `SetCommandText` и `Execute(IID_IUnknown)`.
+
+## Резултати от етап 1 (Connection)
+- `ICommand::Execute` изпълнява текста statement по statement (`prepare16_v2` с tail). Празните statement-и (`;;`, коментари) се прескачат. Rows affected е сумата от `sqlite3_changes()` само за statement-и, които са променили `total_changes()`, иначе DDL след DML ще отчете стария брой.
+- `riid = IID_NULL` (`adExecuteNoRecords`) изпълнява и SELECT-и, като изхвърля редовете. SELECT, от който се иска rowset, засега връща `E_NOTIMPL` (етап 2).
+- Параметри: ADO вика `SetParameterInfo` с имената по реда на `Append` и създава `DBACCESSOR_PARAMETERDATA` accessor с ordinal-и в същия ред. `MapParameterNames` не се вика. Затова при binding ако параметърът има име и то съществува в текста (`@x`, `:x`, `$x`, със или без префикс), се bind-ва по `sqlite3_bind_parameter_index`. Иначе е позиционно, като `?` се номерират през всички statement-и на текста. `Parameters.Refresh` минава през `GetParameterInfo`, което взема броя и имената от `bind_parameter_count`/`bind_parameter_name` с тип `DBTYPE_VARIANT`.
+- **ADO оставя `DBBINDING.pObject` неинициализиран**, когато типът не е `DBTYPE_IUNKNOWN`. Копирането му водеше до случаен crash (хванат с cdb + full page heap). Accessor-ът го нулира за всички други типове.
+- При `adCmdUnknown` и `DB_E_ERRORSINCOMMAND` ADO опитва още `exec <текст>` и `select * from <текст>` (като при SQL Server). При constraint грешки (`DB_E_INTEGRITYVIOLATION`) не опитва. Грешката, която стига до потребителя, е първата.
+- `adCurrency` с дробна част се записва като REAL, а цялата стойност като INTEGER. `adBigInt` пази пълните 64 бита. `adDate` се записва като текст `yyyy-mm-dd hh:nn:ss`. Празен string се записва като празен TEXT, а не NULL.
+- SQLite `READONLY`/`PERM` → `DB_SEC_E_PERMISSIONDENIED`, `CONSTRAINT` → `DB_E_INTEGRITYVIOLATION`, синтактични грешки → `DB_E_ERRORSINCOMMAND`. Съобщението е това на SQLite.
+- Вложен `BeginTrans` → `XACT_E_XTIONEXISTS`. `CommitTrans`/`RollbackTrans` без транзакция → `XACT_E_NOTRANSACTION`. `cn.Close` с отворена транзакция ADO сам отказва. При освобождаване на connection-а Session-ът прави ROLLBACK.
+
 ## Именуване
 - Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteDb`.
 - Вътрешните модули и класове имат префикс `mdOsq*`/`cOsq*` (напр. `mdOsqRowset.bas`, `mdOsqSession.bas`), за да не се борят с кода на EXE-то, когато се вграждат. Изключение са `sqlite3win32*` модулите от TC6.

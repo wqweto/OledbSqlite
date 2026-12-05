@@ -63,6 +63,10 @@ Friend Property Get frBindingCount(ByVal hAccessor As LongPtr) As Long
     frBindingCount = m_aAccessors(hAccessor - 1).Count
 End Property
 
+Friend Property Get frRowSize(ByVal hAccessor As LongPtr) As LongPtr
+    frRowSize = m_aAccessors(hAccessor - 1).RowSize
+End Property
+
 Friend Property Get frFlags(ByVal hAccessor As LongPtr) As Long
     frFlags = m_aAccessors(hAccessor - 1).Flags
 End Property
@@ -133,7 +137,10 @@ Friend Function frCreateAccessor( _
         For lIdx = 0 To lBindCount - 1
             Call CopyMemory(uAccessor.Bindings(lIdx), ByVal lBindingsPtr + lIdx * m_lBindingSize, m_lBindingSize)
             With uAccessor.Bindings(lIdx)
-                If .pObject <> 0 Then
+                '--- pObject is garbage for anything but DBTYPE_IUNKNOWN (ADO leaves it uninitialized)
+                If (.wType And Not DBTYPE_BYREF) <> DBTYPE_IUNKNOWN Then
+                    .pObject = 0
+                ElseIf .pObject <> 0 Then
                     Call CopyMemory(uAccessor.Objects(lIdx), ByVal .pObject, LenB(uAccessor.Objects(lIdx)))
                 End If
                 .pTypeInfo = 0

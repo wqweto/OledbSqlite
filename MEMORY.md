@@ -73,7 +73,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 ## Project Layout and Testing
 
 - `src/` provider code; `prj/OledbSqlite.vbp` release DLL, **built only by the user from the VB6 IDE** with the linker add-in (`bin/cobj/*.cobj`, binary compatibility against `bin/OledbSqlite.cmp`); never `/make` it.
-- `test/OledbSqliteTest.vbp` (Standard EXE with all of `src/` + tests, Unattended, PDB) built headless by `test/run-tests.ps1 [-Trace] [-NoBuild] [-TimeoutSec N]` against `winsqlite3.dll`; results in `bin/testrun.log`, OLE DB call trace in `bin/trace.log` (QI hits/misses, every method + HRESULT, AddRef/Release counts, object create/free).
+- `test/OledbSqliteTest.vbp` (Standard EXE with all of `src/` + tests, Unattended, PDB) built headless by `test/run-tests.ps1 [-Trace] [-NoBuild] [-PageHeap] [-TimeoutSec N]` against `winsqlite3.dll` and always run under `cdb.exe` (AV → stack in `bin/cdb.log`, exit 4); results in `bin/testrun.log`, OLE DB call trace in `bin/trace.log` (QI hits/misses, every method + HRESULT, AddRef/Release counts, object create/free).
 - Debugging hangs/crashes: `D:\TEMP\windbg\cdb.exe` (x64, use `.effmach x86`) + `gflags /p /enable OledbSqliteTest.exe /full` for page heap; disable it afterwards.
 
 ## Stage 0 Spike Results (2026-12-05)
@@ -83,3 +83,10 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 - `cn.Provider`/`cn.ConnectionString` fail for any `IPersist::GetClassID` result (ADO instantiates the CLSID); accepted limitation, `GetClassID` returns `E_NOTIMPL`.
 - Server-side `adCmdTableDirect` goes through `IOpenRowset::OpenRowset(IID_IUnknown)`; requested properties and the QI order are listed in `doc/PLAN.md` → Резултати от spike-а. `cn.Execute` creates a command via `IDBCreateCommand(IID_ICommand)`.
 - Remaining open question for stage 2: `DBTYPE_I8` (`adBigInt`) in VB6 `Field.Value` and GridEx.
+## Stage 1 Connection Results (2026-12-05)
+
+- `ICommand::Execute` runs multi-statement text via `prepare16_v2` tails; rows affected = sum of `changes()` only for statements that moved `total_changes()` (DDL keeps the stale count). `IID_NULL` (`adExecuteNoRecords`) discards rows; SELECT wanting a rowset is `E_NOTIMPL` until stage 2.
+- ADO parameters: `SetParameterInfo` carries the names in `Append` order and the PARAMETERDATA accessor uses those ordinals; `MapParameterNames` is never called. Named binding goes through `sqlite3_bind_parameter_index` (`@x`/`:x`/`$x`, prefix optional), else positional across all statements.
+- **ADO leaves `DBBINDING.pObject` uninitialized** for non-`DBTYPE_IUNKNOWN` bindings; the accessor zeroes it (dereferencing it was a random crash found with cdb + full page heap).
+- With `adCmdUnknown`, after `DB_E_ERRORSINCOMMAND` ADO retries the text as `exec X` and `select * from X`; not after constraint errors.
+- Error mapping: READONLY/PERM → `DB_SEC_E_PERMISSIONDENIED`, CONSTRAINT → `DB_E_INTEGRITYVIOLATION`, otherwise `DB_E_ERRORSINCOMMAND`, with the SQLite message.

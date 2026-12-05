@@ -1,23 +1,29 @@
 param(
     [switch]$Trace,
     [switch]$NoBuild,
-    [int]$TimeoutSec = 120
+    [switch]$PageHeap,
+    [int]$TimeoutSec = 120,
+    [string]$Cdb = 'D:\TEMP\windbg\cdb.exe'
 )
 # Builds test\OledbSqliteTest.vbp with VB6 /make (calls winsqlite3.dll, no custom linker)
-# and runs bin\OledbSqliteTest.exe; the results are in bin\testrun.log
+# and runs bin\OledbSqliteTest.exe under cdb: any access violation dumps registers and
+# the x86 stack to bin\cdb.log and fails the run. -PageHeap enables full page heap for
+# the run only. The test results are in bin\testrun.log
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 $vb6 = 'C:\Program Files (x86)\Microsoft Visual Studio\VB98\VB6.EXE'
-$exe = Join-Path $root 'bin\OledbSqliteTest.exe'
+$bin = Join-Path $root 'bin'
+$exe = Join-Path $bin 'OledbSqliteTest.exe'
+$gflags = Join-Path (Split-Path $Cdb -Parent) 'gflags.exe'
 if (-not $NoBuild) {
-    $buildLog = Join-Path $root 'bin\build.log'
+    $buildLog = Join-Path $bin 'build.log'
     if (Test-Path $buildLog) { Remove-Item $buildLog }
     if (Test-Path $exe) {
         # a killed test process can linger and lock the EXE: move it out of the way
         try { Remove-Item $exe } catch { Rename-Item $exe ("OledbSqliteTest.{0}.old" -f [DateTime]::Now.Ticks) }
     }
-    Get-ChildItem (Join-Path $root 'bin') -Filter '*.old' | ForEach-Object { try { Remove-Item $_.FullName } catch { } }
+    Get-ChildItem $bin -Filter '*.old' | ForEach-Object { try { Remove-Item $_.FullName } catch { } }
     $proc = Start-Process -FilePath $vb6 -ArgumentList '/make', "`"$root\test\OledbSqliteTest.vbp`"", '/out', "`"$buildLog`"" -Wait -PassThru
     Get-Content $buildLog | Where-Object { $_ -and $_ -notmatch 'can not be public' -and $_ -notmatch 'has been changed to private' }
     if (-not (Test-Path $exe)) {
@@ -25,20 +31,47 @@ if (-not $NoBuild) {
         exit 1
     }
 }
-$exeArgs = @()
-if ($Trace) { $exeArgs += '/trace' }
-$startArgs = @{ FilePath = $exe; PassThru = $true }
-if ($exeArgs.Count -gt 0) { $startArgs.ArgumentList = $exeArgs }
-$proc = Start-Process @startArgs
-if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
-    Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-    Get-Content (Join-Path $root 'bin\testrun.log')
+# first g skips the initial breakpoint, second the WOW64 one; on AV dump the x86 context and quit
+$script = Join-Path $bin 'cdb.script'
+$cdbLog = Join-Path $bin 'cdb.log'
+@'
+sxe -c ".effmach x86;.echo TEST-AV;r;kb 60;q" av
+sxe -c ".effmach x86;.echo TEST-SOV;kb 60;q" sov
+g
+g
+q
+'@ | Set-Content -Path $script -Encoding Ascii
+if (Test-Path $cdbLog) { Remove-Item $cdbLog }
+$testLog = Join-Path $bin 'testrun.log'
+if (Test-Path $testLog) { Remove-Item $testLog }
+$cdbArgs = "-y `"$bin;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`""
+if ($Trace) { $cdbArgs += ' /trace' }
+if ($PageHeap) { & $gflags /p /enable OledbSqliteTest.exe /full | Out-Null }
+try {
+    $proc = Start-Process -FilePath $Cdb -ArgumentList $cdbArgs -PassThru -WindowStyle Hidden
+    $hung = -not $proc.WaitForExit($TimeoutSec * 1000)
+    if ($hung) {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Get-Process OledbSqliteTest -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+}
+finally {
+    if ($PageHeap) { & $gflags /p /disable OledbSqliteTest.exe | Out-Null }
+}
+if (Test-Path $testLog) { Get-Content $testLog }
+if ($hung) {
     Write-Host "TEST RUN HUNG (killed after $TimeoutSec s)"
     exit 2
 }
-$log = Get-Content (Join-Path $root 'bin\testrun.log')
-$log
-$summary = $log | Select-String -Pattern '^Tests: (\d+), failed: (\d+)' | Select-Object -Last 1
+$crash = Select-String -Path $cdbLog -Pattern '^TEST-(AV|SOV)' -ErrorAction SilentlyContinue
+if ($crash) {
+    $lines = Get-Content $cdbLog
+    $start = [array]::IndexOf($lines, $crash[0].Line)
+    Write-Host 'TEST RUN CRASHED, see bin\cdb.log'
+    $lines | Select-Object -Skip $start -First 40
+    exit 4
+}
+$summary = Get-Content $testLog -ErrorAction SilentlyContinue | Select-String -Pattern '^Tests: (\d+), failed: (\d+)' | Select-Object -Last 1
 if (-not $summary) {
     Write-Host 'NO TEST SUMMARY'
     exit 3

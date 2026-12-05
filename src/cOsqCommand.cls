@@ -14,7 +14,7 @@ Attribute VB_Exposed = False
 '=========================================================================
 '
 ' OledbSqlite
-' OLE DB command object: executes SQL text
+' OLE DB command object: executes SQL text, binds parameters by ordinal
 '
 '=========================================================================
 Option Explicit
@@ -25,6 +25,17 @@ Private Const STR_MODULE_NAME As String = "cOsqCommand"
 ' Constants and member variables
 '=========================================================================
 
+Private Const ERR_NO_ROWSETS            As String = "Commands returning rows are not supported yet"
+
+Private Type UcsOsqParamInfo
+    Name                        As String
+    TypeName                    As String
+    Size                        As LongPtr
+    Flags                       As Long
+    Precision                   As Byte
+    Scale                       As Byte
+End Type
+
 Private m_pHeader                   As LongPtr
 Private m_oSession                  As cOsqSession
 Private m_oProps                    As cOsqProperties
@@ -32,6 +43,8 @@ Private m_oAccessors                As cOsqAccessors
 Private m_sText                     As String
 Private m_uDialect                  As VBGUID
 Private m_bPrepared                 As Boolean
+Private m_aParams()                 As UcsOsqParamInfo
+Private m_lParamCount               As Long
 
 '=========================================================================
 ' Error management
@@ -68,7 +81,56 @@ Friend Function frCancel() As Long
 End Function
 
 Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal lParamsPtr As LongPtr, ByVal lRowsAffectedPtr As LongPtr, ByVal lRowsetPtr As LongPtr) As Long
-    frExecute = E_NOTIMPL
+    Const FUNC_NAME     As String = "frExecute"
+    Dim uParams         As DBPARAMS
+    Dim uIid            As VBGUID
+    Dim uNullIid        As VBGUID
+    Dim bWantRows       As Boolean
+    Dim lSetIdx         As Long
+    Dim dblAffected     As Double
+
+    On Error GoTo EH
+    If lRowsetPtr <> 0 Then
+        PokePtr lRowsetPtr, 0
+    End If
+    If lRowsAffectedPtr <> 0 Then
+        PokePtr lRowsAffectedPtr, -1
+    End If
+    If lUnkOuter <> 0 Then
+        frExecute = DB_E_NOAGGREGATION
+        Exit Function
+    End If
+    If LenB(m_sText) = 0 Then
+        frExecute = DB_E_NOCOMMAND
+        Exit Function
+    End If
+    If lParamsPtr <> 0 Then
+        CopyMem VarPtr(uParams), lParamsPtr, LenB(uParams)
+        If uParams.cParamSets > 0 Then
+            If uParams.pData = 0 Or Not m_oAccessors.frIsValid(uParams.hAccessor) Then
+                frExecute = IIf(uParams.pData = 0, E_INVALIDARG, DB_E_BADACCESSORHANDLE)
+                Exit Function
+            End If
+            If (m_oAccessors.frFlags(uParams.hAccessor) And DBACCESSOR_PARAMETERDATA) = 0 Then
+                frExecute = DB_E_BADACCESSORTYPE
+                Exit Function
+            End If
+        End If
+    End If
+    '--- riid IID_NULL means the consumer discards any results
+    uIid = GuidFromPtr(riid)
+    bWantRows = (lRowsetPtr <> 0 And Not IsEqualGuid(uIid, uNullIid))
+    '--- every parameter set runs the whole text
+    For lSetIdx = 0 To IIf(uParams.cParamSets > 1, uParams.cParamSets - 1, 0)
+        dblAffected = dblAffected + pvExecuteText(uParams, lSetIdx, bWantRows)
+    Next
+    If lRowsAffectedPtr <> 0 Then
+        PokePtr lRowsAffectedPtr, dblAffected
+    End If
+    m_bPrepared = True
+    Exit Function
+EH:
+    frExecute = ComError(FUNC_NAME)
 End Function
 
 Friend Function frGetDBSession(ByVal riid As LongPtr, ByVal lSessionPtr As LongPtr) As Long
@@ -126,21 +188,227 @@ End Function
 '--- ICommandWithParameters
 
 Friend Function frGetParameterInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As LongPtr, ByVal lNamesBufferPtr As LongPtr) As Long
-    frGetParameterInfo = E_NOTIMPL
+    Const FUNC_NAME     As String = "frGetParameterInfo"
+    Dim lCount          As Long
+    Dim aNames()        As String
+    Dim lIdx            As Long
+    Dim sBuffer         As String
+    Dim aOffset()       As Long
+    Dim lBufferPtr      As LongPtr
+    Dim uInfo           As DBPARAMINFO
+    Dim lInfoSize       As Long
+    Dim lOutPtr         As LongPtr
+
+    On Error GoTo EH
+    If lCountPtr = 0 Or lInfoPtr = 0 Then
+        frGetParameterInfo = E_INVALIDARG
+        Exit Function
+    End If
+    PokePtr lCountPtr, 0
+    PokePtr lInfoPtr, 0
+    If lNamesBufferPtr <> 0 Then
+        PokePtr lNamesBufferPtr, 0
+    End If
+    If LenB(m_sText) = 0 Then
+        frGetParameterInfo = DB_E_NOCOMMAND
+        Exit Function
+    End If
+    '--- parameter info set by the consumer wins, else ask SQLite for the count and names
+    If m_lParamCount > 0 Then
+        lCount = m_lParamCount
+        ReDim aNames(0 To lCount - 1) As String
+        For lIdx = 0 To lCount - 1
+            aNames(lIdx) = m_aParams(lIdx).Name
+        Next
+    Else
+        lCount = pvGetStatementParams(aNames)
+    End If
+    If lCount = 0 Then
+        Exit Function
+    End If
+    ReDim aOffset(0 To lCount - 1) As Long
+    For lIdx = 0 To lCount - 1
+        aOffset(lIdx) = -1
+        If LenB(aNames(lIdx)) <> 0 Then
+            aOffset(lIdx) = Len(sBuffer)
+            sBuffer = sBuffer & aNames(lIdx) & vbNullChar
+        End If
+    Next
+    If LenB(sBuffer) <> 0 And lNamesBufferPtr <> 0 Then
+        lBufferPtr = AllocWStr(sBuffer)
+    End If
+    lInfoSize = LenB(uInfo)
+    lOutPtr = AllocMem(lCount * lInfoSize)
+    For lIdx = 0 To lCount - 1
+        uInfo.iOrdinal = lIdx + 1
+        uInfo.pwszName = 0
+        If lBufferPtr <> 0 And aOffset(lIdx) >= 0 Then
+            uInfo.pwszName = lBufferPtr + aOffset(lIdx) * 2
+        End If
+        If m_lParamCount > 0 Then
+            With m_aParams(lIdx)
+                uInfo.dwFlags = .Flags
+                uInfo.ulParamSize = .Size
+                uInfo.wType = GetTypeFromName(.TypeName)
+                uInfo.bPrecision = .Precision
+                uInfo.bScale = .Scale
+            End With
+        Else
+            uInfo.dwFlags = DBPARAMFLAGS_ISINPUT Or DBPARAMFLAGS_ISNULLABLE
+            uInfo.ulParamSize = -1
+            uInfo.wType = DBTYPE_VARIANT
+            uInfo.bPrecision = 0
+            uInfo.bScale = 0
+        End If
+        CopyMem lOutPtr + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize
+    Next
+    PokePtr lCountPtr, lCount
+    PokePtr lInfoPtr, lOutPtr
+    If lNamesBufferPtr <> 0 Then
+        PokePtr lNamesBufferPtr, lBufferPtr
+    End If
+    Exit Function
+EH:
+    frGetParameterInfo = ComError(FUNC_NAME)
 End Function
 
 Friend Function frMapParameterNames(ByVal lCount As LongPtr, ByVal lNamesPtr As LongPtr, ByVal lOrdinalsPtr As LongPtr) As Long
-    frMapParameterNames = E_NOTIMPL
+    Const FUNC_NAME     As String = "frMapParameterNames"
+    Dim aNames()        As String
+    Dim lParams         As Long
+    Dim lIdx            As Long
+    Dim sName           As String
+    Dim lJdx            As Long
+    Dim lOrdinal        As Long
+    Dim lGood           As Long
+    Dim lBad            As Long
+
+    On Error GoTo EH
+    If lCount = 0 Then
+        Exit Function
+    End If
+    If lNamesPtr = 0 Or lOrdinalsPtr = 0 Then
+        frMapParameterNames = E_INVALIDARG
+        Exit Function
+    End If
+    If LenB(m_sText) = 0 Then
+        frMapParameterNames = DB_E_NOCOMMAND
+        Exit Function
+    End If
+    If m_lParamCount > 0 Then
+        lParams = m_lParamCount
+        ReDim aNames(0 To lParams - 1) As String
+        For lIdx = 0 To lParams - 1
+            aNames(lIdx) = m_aParams(lIdx).Name
+        Next
+    Else
+        lParams = pvGetStatementParams(aNames)
+    End If
+    For lIdx = 0 To lCount - 1
+        sName = StrFromPtrW(DerefPtr(lNamesPtr + lIdx * PTR_SIZE))
+        lOrdinal = 0
+        For lJdx = 0 To lParams - 1
+            If LenB(aNames(lJdx)) <> 0 Then
+                If StrComp(aNames(lJdx), sName, vbTextCompare) = 0 Or StrComp(Mid$(aNames(lJdx), 2), sName, vbTextCompare) = 0 Then
+                    lOrdinal = lJdx + 1
+                    Exit For
+                End If
+            End If
+        Next
+        PokePtr lOrdinalsPtr + lIdx * PTR_SIZE, lOrdinal
+        If lOrdinal > 0 Then
+            lGood = lGood + 1
+        Else
+            lBad = lBad + 1
+        End If
+    Next
+    If lBad = 0 Then
+        frMapParameterNames = S_OK
+    ElseIf lGood = 0 Then
+        frMapParameterNames = DB_E_ERRORSOCCURRED
+    Else
+        frMapParameterNames = DB_S_ERRORSOCCURRED
+    End If
+    Exit Function
+EH:
+    frMapParameterNames = ComError(FUNC_NAME)
 End Function
 
 Friend Function frSetParameterInfo(ByVal lCount As LongPtr, ByVal lOrdinalsPtr As LongPtr, ByVal lBindInfoPtr As LongPtr) As Long
-    frSetParameterInfo = E_NOTIMPL
+    Const FUNC_NAME     As String = "frSetParameterInfo"
+    Dim uBindInfo       As DBPARAMBINDINFO
+    Dim lBindInfoSize   As Long
+    Dim lIdx            As Long
+    Dim lOrdinal        As Long
+
+    On Error GoTo EH
+    If lCount = 0 Then
+        Erase m_aParams
+        m_lParamCount = 0
+        Exit Function
+    End If
+    If lOrdinalsPtr = 0 Then
+        frSetParameterInfo = E_INVALIDARG
+        Exit Function
+    End If
+    If lBindInfoPtr = 0 Then
+        '--- discards the info of the listed ordinals
+        For lIdx = 0 To lCount - 1
+            lOrdinal = DerefPtr(lOrdinalsPtr + lIdx * PTR_SIZE)
+            If lOrdinal >= 1 And lOrdinal <= m_lParamCount Then
+                m_aParams(lOrdinal - 1).TypeName = vbNullString
+            End If
+        Next
+        Exit Function
+    End If
+    lBindInfoSize = LenB(uBindInfo)
+    For lIdx = 0 To lCount - 1
+        lOrdinal = DerefPtr(lOrdinalsPtr + lIdx * PTR_SIZE)
+        If lOrdinal < 1 Then
+            frSetParameterInfo = DB_E_BADORDINAL
+            Exit Function
+        End If
+        If lOrdinal > m_lParamCount Then
+            ReDim Preserve m_aParams(0 To lOrdinal - 1) As UcsOsqParamInfo
+            m_lParamCount = lOrdinal
+        End If
+        CopyMem VarPtr(uBindInfo), lBindInfoPtr + lIdx * lBindInfoSize, lBindInfoSize
+        With m_aParams(lOrdinal - 1)
+            .TypeName = StrFromPtrW(uBindInfo.pwszDataSourceType)
+            .Name = StrFromPtrW(uBindInfo.pwszName)
+            .Size = uBindInfo.ulParamSize
+            .Flags = uBindInfo.dwFlags
+            .Precision = uBindInfo.bPrecision
+            .Scale = uBindInfo.bScale
+        End With
+    Next
+    Exit Function
+EH:
+    frSetParameterInfo = ComError(FUNC_NAME)
 End Function
 
 '--- ICommandPrepare
 
 Friend Function frPrepare(ByVal lExpectedRuns As Long) As Long
-    frPrepare = E_NOTIMPL
+    Const FUNC_NAME     As String = "frPrepare"
+    Dim lPos            As Long
+    Dim hStmt           As LongPtr
+
+    On Error GoTo EH
+    If LenB(m_sText) = 0 Then
+        frPrepare = DB_E_NOCOMMAND
+        Exit Function
+    End If
+    '--- only validates the syntax, statements are compiled again on Execute
+    Do While lPos < Len(m_sText)
+        hStmt = SqlitePrepare(m_oSession.frDbHandle, m_sText, lPos)
+        SqliteFinalize hStmt
+    Loop
+    m_bPrepared = True
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    frPrepare = ComError(FUNC_NAME)
 End Function
 
 Friend Function frUnprepare() As Long
@@ -163,6 +431,138 @@ End Function
 
 Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As LongPtr, ByVal lColumnsPtr As LongPtr) As Long
     frMapColumnIDs = E_NOTIMPL
+End Function
+
+Private Function pvExecuteText(uParams As DBPARAMS, ByVal lSetIdx As Long, ByVal bWantRows As Boolean) As Double
+    Const FUNC_NAME     As String = "pvExecuteText"
+    Dim hDb             As LongPtr
+    Dim lPos            As Long
+    Dim hStmt           As LongPtr
+    Dim lStmtParams     As Long
+    Dim lParamBase      As Long
+    Dim lTotalChanges   As Long
+
+    On Error GoTo EH
+    hDb = m_oSession.frDbHandle
+    Do While lPos < Len(m_sText)
+        '--- NULL statement handle for empty statements (stray semicolons, comments)
+        hStmt = SqlitePrepare(hDb, m_sText, lPos)
+        If hStmt <> 0 Then
+            '--- ? placeholders are numbered across all the statements of the text
+            lStmtParams = stub_sqlite3_bind_parameter_count(hStmt)
+            If lStmtParams > 0 And uParams.cParamSets > 0 Then
+                pvBindParams hStmt, uParams, lSetIdx, lParamBase, lStmtParams
+            End If
+            lParamBase = lParamBase + lStmtParams
+            If stub_sqlite3_column_count(hStmt) > 0 And bWantRows Then
+                On Error GoTo 0
+                Err.Raise E_NOTIMPL, , ERR_NO_ROWSETS
+            End If
+            lTotalChanges = SqliteGetTotalChanges(hDb)
+            Do While SqliteStep(hDb, hStmt)
+            Loop
+            '--- changes() keeps the count of the last DML so DDL must not add it again
+            If stub_sqlite3_stmt_readonly(hStmt) = 0 And SqliteGetTotalChanges(hDb) <> lTotalChanges Then
+                pvExecuteText = pvExecuteText + SqliteGetChanges(hDb)
+            End If
+            SqliteFinalize hStmt
+        End If
+    Loop
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    PopRaiseError PushError, STR_MODULE_NAME, FUNC_NAME
+End Function
+
+Private Sub pvBindParams(ByVal hStmt As LongPtr, uParams As DBPARAMS, ByVal lSetIdx As Long, ByVal lParamBase As Long, ByVal lStmtParams As Long)
+    Dim lRowPtr         As LongPtr
+    Dim lIdx            As Long
+    Dim uBinding        As DBBINDING
+    Dim lStmtIndex      As Long
+    Dim lStatus         As Long
+    Dim vValue          As Variant
+    Dim lResult         As Long
+
+    lRowPtr = uParams.pData + lSetIdx * m_oAccessors.frRowSize(uParams.hAccessor)
+    For lIdx = 0 To m_oAccessors.frBindingCount(uParams.hAccessor) - 1
+        m_oAccessors.frGetBinding uParams.hAccessor, lIdx, uBinding
+        '--- a parameter named in SetParameterInfo binds to the same name in the text, else by position
+        lStmtIndex = 0
+        If uBinding.iOrdinal <= m_lParamCount Then
+            lStmtIndex = pvGetNamedIndex(hStmt, m_aParams(uBinding.iOrdinal - 1).Name)
+        End If
+        If lStmtIndex = 0 And uBinding.iOrdinal > lParamBase And uBinding.iOrdinal <= lParamBase + lStmtParams Then
+            lStmtIndex = uBinding.iOrdinal - lParamBase
+        End If
+        If lStmtIndex > 0 And (uBinding.eParamIO And DBPARAMIO_INPUT) <> 0 Then
+            lStatus = GetBindingValue(uBinding, lRowPtr, vValue)
+            If lStatus <> DBSTATUS_S_OK Then
+                If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
+                    PokeLong lRowPtr + uBinding.obStatus, lStatus
+                End If
+                On Error GoTo 0
+                Err.Raise DB_E_ERRORSOCCURRED, , "Cannot convert the value of parameter " & uBinding.iOrdinal
+            End If
+            lResult = SqliteBindVariant(hStmt, lStmtIndex, vValue)
+            If lResult <> SQLITE_OK Then
+                On Error GoTo 0
+                Err.Raise SqliteGetHResult(lResult), , SqliteGetError(m_oSession.frDbHandle, lResult)
+            End If
+        End If
+    Next
+End Sub
+
+Private Function pvGetNamedIndex(ByVal hStmt As LongPtr, sName As String) As Long
+    Dim baName()        As Byte
+    Dim vPrefix         As Variant
+
+    If LenB(sName) = 0 Then
+        Exit Function
+    End If
+    '--- consumer names may omit the prefix used in the text (@name, :name, $name)
+    If InStr("@:$?", Left$(sName, 1)) > 0 Then
+        baName = ToUtf8Array(sName)
+        pvGetNamedIndex = stub_sqlite3_bind_parameter_index(hStmt, VarPtr(baName(0)))
+        Exit Function
+    End If
+    For Each vPrefix In Array("@", ":", "$")
+        baName = ToUtf8Array(vPrefix & sName)
+        pvGetNamedIndex = stub_sqlite3_bind_parameter_index(hStmt, VarPtr(baName(0)))
+        If pvGetNamedIndex > 0 Then
+            Exit Function
+        End If
+    Next
+End Function
+
+Private Function pvGetStatementParams(aNames() As String) As Long
+    Const FUNC_NAME     As String = "pvGetStatementParams"
+    Dim hDb             As LongPtr
+    Dim lPos            As Long
+    Dim hStmt           As LongPtr
+    Dim lCount          As Long
+    Dim lIdx            As Long
+
+    On Error GoTo EH
+    hDb = m_oSession.frDbHandle
+    ReDim aNames(0 To 0) As String
+    Do While lPos < Len(m_sText)
+        hStmt = SqlitePrepare(hDb, m_sText, lPos)
+        If hStmt <> 0 Then
+            lCount = stub_sqlite3_bind_parameter_count(hStmt)
+            If lCount > 0 Then
+                ReDim Preserve aNames(0 To pvGetStatementParams + lCount - 1) As String
+                For lIdx = 1 To lCount
+                    aNames(pvGetStatementParams + lIdx - 1) = StrFromPtrUtf8(stub_sqlite3_bind_parameter_name(hStmt, lIdx))
+                Next
+                pvGetStatementParams = pvGetStatementParams + lCount
+            End If
+            SqliteFinalize hStmt
+        End If
+    Loop
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    PopRaiseError PushError, STR_MODULE_NAME, FUNC_NAME
 End Function
 
 '=========================================================================

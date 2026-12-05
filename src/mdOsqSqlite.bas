@@ -117,6 +117,8 @@ Public Function SqliteGetHResult(ByVal lResult As Long) As Long
         SqliteGetHResult = DB_E_OBJECTOPEN
     Case SQLITE_NOMEM
         SqliteGetHResult = E_OUTOFMEMORY
+    Case SQLITE_PERM, SQLITE_READONLY
+        SqliteGetHResult = DB_SEC_E_PERMISSIONDENIED
     Case Else
         SqliteGetHResult = DB_E_ERRORSINCOMMAND
     End Select
@@ -227,6 +229,10 @@ Public Function SqliteGetChanges(ByVal hDb As LongPtr) As Double
     SqliteGetChanges = stub_sqlite3_changes(hDb)
 End Function
 
+Public Function SqliteGetTotalChanges(ByVal hDb As LongPtr) As Long
+    SqliteGetTotalChanges = stub_sqlite3_total_changes(hDb)
+End Function
+
 Public Function SqliteGetVersion() As String
     SqliteGetVersion = StrFromPtrUtf8(stub_sqlite3_libversion())
 End Function
@@ -240,3 +246,60 @@ Public Sub SqliteSetTempDirectory(sPath As String)
 
     Call stub_sqlite3_win32_set_directory16(SQLITE_WIN32_TEMP_DIRECTORY_TYPE, StrPtr(sPath))
 End Sub
+
+Public Function SqliteBindVariant(ByVal hStmt As LongPtr, ByVal lIndex As Long, vValue As Variant) As Long
+    Const VT_I8         As Long = 20
+    Dim cyValue         As Currency
+    Dim sText           As String
+    Dim baBuf()         As Byte
+
+    '--- text and blobs are bound SQLITE_TRANSIENT so SQLite copies them
+    Select Case VarType(vValue)
+    Case vbNull, vbEmpty
+        SqliteBindVariant = stub_sqlite3_bind_null(hStmt, lIndex)
+    Case vbBoolean
+        SqliteBindVariant = stub_sqlite3_bind_int(hStmt, lIndex, IIf(vValue, 1, 0))
+    Case vbByte, vbInteger, vbLong
+        SqliteBindVariant = stub_sqlite3_bind_int(hStmt, lIndex, CLng(vValue))
+    Case vbCurrency, vbDecimal
+        If vValue = Int(vValue) And Abs(vValue) < 9.2E+18 Then
+            SqliteBindVariant = pvBindInt64(hStmt, lIndex, CDec(vValue))
+        Else
+            SqliteBindVariant = stub_sqlite3_bind_double(hStmt, lIndex, CDbl(vValue))
+        End If
+    Case VT_I8
+        '--- VB6 cannot touch a VT_I8 variant, its raw 8 bytes are the int64 (Currency bits)
+        CopyMem VarPtr(cyValue), VarPtr(vValue) + 8, 8
+        SqliteBindVariant = stub_sqlite3_bind_int64(hStmt, lIndex, cyValue)
+    Case vbDate
+        sText = Format$(vValue, "yyyy-mm-dd hh:nn:ss")
+        SqliteBindVariant = stub_sqlite3_bind_text16(hStmt, lIndex, StrPtr(sText), LenB(sText), SQLITE_TRANSIENT)
+    Case vbSingle, vbDouble
+        SqliteBindVariant = stub_sqlite3_bind_double(hStmt, lIndex, CDbl(vValue))
+    Case vbByte + vbArray
+        baBuf = vValue
+        If UBound(baBuf) >= LBound(baBuf) Then
+            SqliteBindVariant = stub_sqlite3_bind_blob(hStmt, lIndex, VarPtr(baBuf(LBound(baBuf))), UBound(baBuf) - LBound(baBuf) + 1, SQLITE_TRANSIENT)
+        Else
+            SqliteBindVariant = stub_sqlite3_bind_zeroblob(hStmt, lIndex, 0)
+        End If
+    Case Else
+        sText = CStr(vValue)
+        If LenB(sText) = 0 Then
+            '--- a NULL text pointer would bind SQL NULL instead of an empty string
+            sText = vbNullChar
+            SqliteBindVariant = stub_sqlite3_bind_text16(hStmt, lIndex, StrPtr(sText), 0, SQLITE_TRANSIENT)
+        Else
+            SqliteBindVariant = stub_sqlite3_bind_text16(hStmt, lIndex, StrPtr(sText), LenB(sText), SQLITE_TRANSIENT)
+        End If
+    End Select
+End Function
+
+Private Function pvBindInt64(ByVal hStmt As LongPtr, ByVal lIndex As Long, vValue As Variant) As Long
+#If Win64 Then
+    pvBindInt64 = stub_sqlite3_bind_int64(hStmt, lIndex, CLngLng(vValue))
+#Else
+    '--- the x86 declare types the int64 as Currency (raw bits = value * 10000)
+    pvBindInt64 = stub_sqlite3_bind_int64(hStmt, lIndex, CCur(vValue / 10000))
+#End If
+End Function
