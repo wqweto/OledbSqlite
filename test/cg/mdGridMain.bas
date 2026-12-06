@@ -3,7 +3,8 @@ Attribute VB_Name = "mdGridMain"
 '
 ' OledbSqlite
 ' GridEX test startup: /auto loads both cursor locations, runs a few quick
-' filters, writes bin\gridtest.log and quits unless /stay is given
+' filters, writes bin\gridtest.log and quits unless /stay is given, /meik
+' loads the contragents of bin\test_meik.db instead of bin\test_alda.db
 '
 '=========================================================================
 Option Explicit
@@ -21,19 +22,25 @@ Private Declare Sub InitCommonControls Lib "comctl32" ()
 
 Public Sub Main()
     Dim bAuto           As Boolean
+    Dim sDbFile         As String
     Dim oForm           As frmGridTest
 
     InitCommonControls
     bAuto = InStr(1, Command$, "/auto", vbTextCompare) > 0
+    If InStr(1, Command$, "/meik", vbTextCompare) > 0 Then
+        sDbFile = App.Path & "\test_meik.db"
+    Else
+        sDbFile = App.Path & "\test_alda.db"
+    End If
     Set oForm = New frmGridTest
     If bAuto Then
-        oForm.frInit App.Path & "\test_meik.db", App.Path & "\gridtest.log"
+        oForm.frInit sDbFile, App.Path & "\gridtest.log"
         oForm.frRunAuto ServerOnly:=(InStr(1, Command$, "/server", vbTextCompare) > 0)
         If InStr(1, Command$, "/stay", vbTextCompare) = 0 Then
             Unload oForm
         End If
     Else
-        oForm.frInit App.Path & "\test_meik.db", vbNullString
+        oForm.frInit sDbFile, vbNullString
         oForm.Show
     End If
 End Sub

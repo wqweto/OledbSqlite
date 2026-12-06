@@ -20,16 +20,16 @@ Begin VB.Form frmGridTest
    Begin VB.OptionButton optClient 
       Caption         =   "Client"
       Height          =   312
-      Left            =   4020
-      TabIndex        =   3
+      Left            =   4920
+      TabIndex        =   4
       Top             =   84
       Width           =   900
    End
    Begin VB.OptionButton optServer 
       Caption         =   "Server"
       Height          =   312
-      Left            =   4920
-      TabIndex        =   4
+      Left            =   4020
+      TabIndex        =   3
       Top             =   84
       Value           =   -1  'True
       Width           =   900
@@ -48,6 +48,7 @@ Begin VB.Form frmGridTest
       Left            =   7500
       TabIndex        =   6
       Top             =   84
+      Value           =   1  'Checked
       Width           =   1260
    End
    Begin VB.CommandButton cmdLoad 
@@ -58,6 +59,14 @@ Begin VB.Form frmGridTest
       TabIndex        =   7
       Top             =   72
       Width           =   1200
+   End
+   Begin VB.ComboBox cboDb
+      Height          =   312
+      Left            =   10200
+      Style           =   2  'Dropdown List
+      TabIndex        =   9
+      Top             =   84
+      Width           =   1000
    End
    Begin GridEX20.GridEX geList 
       Height          =   6000
@@ -138,8 +147,12 @@ Private Declare Function IsWindowVisible Lib "user32" (ByVal hWnd As LongPtr) As
 Private Const STR_TABLE_NAME            As String = "contragents"
 Private Const STR_FIELD_NAME            As String = "Name"
 Private Const STR_FIELD_CODE            As String = "Code"
+Private Const STR_FIELD_ID              As String = "ID"
 Private Const STR_TAG_VISIBLE           As String = "visible"
 Private Const STR_FIELD_GROUP           As String = "DimValueName"
+Private Const STR_FIELD_TYPE            As String = "CgTypeName"
+Private Const STR_DB_MEIK               As String = "Meik"
+Private Const STR_DB_ALDA               As String = "Alda"
 Private Const LNG_MARGIN                As Long = 84
 
 Private m_oFactory                  As cSqliteFactory
@@ -156,6 +169,8 @@ Private m_sLoadStatus               As String
 '=========================================================================
 
 Friend Sub frInit(sDbFile As String, sLogFile As String)
+    Dim lIdx            As Long
+
     m_sDbFile = sDbFile
     m_sLogFile = sLogFile
     If LenB(m_sLogFile) <> 0 Then
@@ -164,6 +179,13 @@ Friend Sub frInit(sDbFile As String, sLogFile As String)
         End If
     End If
     Set m_oFactory = New cSqliteFactory
+    cboDb.AddItem STR_DB_ALDA
+    cboDb.AddItem STR_DB_MEIK
+    For lIdx = 0 To cboDb.ListCount - 1
+        If StrComp(pvGetDbFile(cboDb.List(lIdx)), m_sDbFile, vbTextCompare) = 0 Then
+            cboDb.ListIndex = lIdx
+        End If
+    Next
     labStatus.Caption = m_sDbFile
 End Sub
 
@@ -175,6 +197,11 @@ Friend Sub frRunAuto(Optional ByVal ServerOnly As Boolean)
 
     On Error GoTo EH
     m_bAuto = True
+    '--- the timings are taken without the groups and sort keys the form opens with
+    geList.Groups.Clear
+    geList.SortKeys.Clear
+    chkGroup.Value = vbUnchecked
+    geList.GroupByBoxVisible = False
     Show
     DoEvents
     pvLog "window visible " & (IsWindowVisible(hWnd) <> 0)
@@ -221,12 +248,13 @@ Private Sub pvLoad()
 
     On Error GoTo EH
     Screen.MousePointer = vbHourglass
-    Set geList.ADORecordset = Nothing
-    Set m_oBound = Nothing
+    '--- the grid paints once when the rows, groups and scroll position are in place
+    geList.Redraw = False
+    pvUnbindGrid
     Set m_oList = Nothing
     If m_oConn Is Nothing Then
         dblStart = pvGetTimer()
-        Set m_oConn = m_oFactory.SqliteOpenConnection("Data Source=""" & m_sDbFile & """;Mode=Read")
+        Set m_oConn = m_oFactory.SqliteOpenConnection("Data Source=""" & m_sDbFile & """")
         pvLog "connect " & pvFormatSeconds(pvGetTimer() - dblStart)
     End If
     '--- open
@@ -234,14 +262,15 @@ Private Sub pvLoad()
     Set m_oList = New ADODB.Recordset
     If optServer.Value Then
         m_oList.CursorLocation = adUseServer
-        m_oList.Open STR_TABLE_NAME, m_oConn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+        m_oList.Open STR_TABLE_NAME, m_oConn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
     Else
         m_oList.CursorLocation = adUseClient
         m_oList.Open "SELECT * FROM " & STR_TABLE_NAME, m_oConn, adOpenStatic, adLockBatchOptimistic, adCmdText
     End If
     dblOpen = pvGetTimer() - dblStart
+    '--- the server cursor writes each edited row on Update, the client one would keep edits until an UpdateBatch
+    geList.AllowEdit = optServer.Value
     '--- bind
-    pvInitColumns
     dblStart = pvGetTimer()
     pvBindGrid m_oList
     dblBind = pvGetTimer() - dblStart
@@ -255,6 +284,7 @@ Private Sub pvLoad()
         pvApplyFilter
     End If
 QH:
+    geList.Redraw = True
     Screen.MousePointer = vbDefault
     Exit Sub
 EH:
@@ -265,11 +295,17 @@ End Sub
 '--- filters a clone of the list and rebinds the grid as Dreem's quick filter does
 Private Sub pvApplyFilter()
     Const FUNC_NAME     As String = "pvApplyFilter"
+    Dim bRedraw         As Boolean
+    Dim lAbove          As Long
+    Dim sId             As String
     Dim sFilter         As String
     Dim dblStart        As Double
     Dim oRs             As ADODB.Recordset
     Dim dblFilter       As Double
+    Dim vBookmark       As Variant
+    Dim lLeftCol        As Long
     Dim dblBind         As Double
+    Dim lRow            As Long
     Dim sStatus         As String
 
     On Error GoTo EH
@@ -277,23 +313,48 @@ Private Sub pvApplyFilter()
         Exit Sub
     End If
     Screen.MousePointer = vbHourglass
+    bRedraw = geList.Redraw
+    geList.Redraw = False
+    sId = pvGetCurrentId(lAbove)
     sFilter = pvBuildFilter(txtFilter.Text, UseMatch:=optServer.Value)
     dblStart = pvGetTimer()
     If LenB(sFilter) = 0 Then
         Set oRs = m_oList
     Else
-        Set oRs = m_oList.Clone(adLockReadOnly)
+        Set oRs = m_oList.Clone()
         oRs.Filter = sFilter
     End If
     dblFilter = pvGetTimer() - dblStart
+    '--- the current row stays current with as many rows above it when the filter keeps it
+    If LenB(sId) <> 0 And Not (oRs.BOF And oRs.EOF) Then
+        oRs.Find STR_FIELD_ID & " = '" & Replace(sId, "'", "''") & "'", Start:=adBookmarkFirst
+        If Not oRs.EOF Then
+            vBookmark = oRs.Bookmark
+        End If
+        oRs.MoveFirst
+    End If
     dblStart = pvGetTimer()
+    '--- the grid scrolls back to the first column on a rebind
+    lLeftCol = geList.LeftCol
     pvBindGrid oRs
+    If lLeftCol > 0 And lLeftCol <= geList.Columns.Count Then
+        geList.LeftCol = lLeftCol
+    End If
+    If Not IsEmpty(vBookmark) Then
+        geList.MoveToBookmark vBookmark
+        lRow = geList.Row - lAbove
+        If lRow < 1 Then
+            lRow = 1
+        End If
+        geList.FirstItem = lRow
+    End If
     dblBind = pvGetTimer() - dblStart
     sStatus = pvGetCursorName() & " filter '" & txtFilter.Text & "': " & _
         oRs.RecordCount & " rows, filter " & pvFormatSeconds(dblFilter) & ", bind " & pvFormatSeconds(dblBind) & ", grid rows " & geList.RowCount & ", Filter = " & IIf(LenB(sFilter) <> 0, sFilter, "(none)")
     labStatus.Caption = m_sLoadStatus & " | " & sStatus
     pvLog sStatus
 QH:
+    geList.Redraw = bRedraw
     Screen.MousePointer = vbDefault
     Exit Sub
 EH:
@@ -314,6 +375,7 @@ Private Sub pvRebind(sReason As String)
         Exit Sub
     End If
     Screen.MousePointer = vbHourglass
+    geList.Redraw = False
     Set oRs = m_oBound
     dblStart = pvGetTimer()
     pvBindGrid oRs
@@ -321,6 +383,7 @@ Private Sub pvRebind(sReason As String)
     labStatus.Caption = m_sLoadStatus & " | " & sStatus
     pvLog sStatus
 QH:
+    geList.Redraw = True
     Screen.MousePointer = vbDefault
     Exit Sub
 EH:
@@ -361,6 +424,41 @@ EH:
     Resume QH
 End Sub
 
+'--- ID of the current record of the grid and the number of rows shown above it, empty on a group row
+Private Function pvGetCurrentId(lAbove As Long) As String
+    Dim lRow            As Long
+    Dim oRs             As ADODB.Recordset
+
+    lAbove = 0
+    If m_oBound Is Nothing Then
+        Exit Function
+    End If
+    lRow = geList.Row
+    If lRow < 1 Then
+        Exit Function
+    End If
+    If geList.IsGroupItem(lRow) Then
+        Exit Function
+    End If
+    Set oRs = m_oBound.Clone(adLockReadOnly)
+    oRs.Bookmark = geList.RowBookmark(geList.RowIndex(lRow))
+    pvGetCurrentId = oRs.Fields(STR_FIELD_ID).Value & vbNullString
+    lAbove = lRow - geList.FirstItem
+    If lAbove < 0 Then
+        lAbove = 0
+    End If
+End Function
+
+'--- releases the bound recordset, the columns, groups and sort keys stay for the next pvBindGrid
+Private Sub pvUnbindGrid()
+    With geList
+        .HoldSortSettings = True
+        .HoldFields
+        Set .ADORecordset = Nothing
+    End With
+    Set m_oBound = Nothing
+End Sub
+
 '--- HoldSortSettings has to be set before each Set ADORecordset or the grid drops its groups and sort keys
 Private Sub pvBindGrid(oRs As ADODB.Recordset)
     With geList
@@ -376,6 +474,10 @@ Private Sub pvBindGrid(oRs As ADODB.Recordset)
             .LoadEntireRecordset
         End If
         .Refresh
+        '--- grouping scrolls the current row to the top, the header of its group stays above it
+        If .Groups.Count > 0 Then
+            .FirstItem = 1
+        End If
     End With
     Set m_oBound = oRs
 End Sub
@@ -447,6 +549,9 @@ Private Sub pvInitColumns()
     pvAddColumn "RequiredInvDoc", 800, "Данъчен документ"
     With geList
         .GroupByBoxVisible = (chkGroup.Value = vbChecked)
+        '--- the form opens grouped by type and sorted by name, loads keep the groups and sort keys of the user
+        .Groups.Add .Columns(STR_FIELD_TYPE).Index, jgexSortAscending
+        .SortKeys.Add .Columns(STR_FIELD_NAME).Index, jgexSortAscending
     End With
 End Sub
 
@@ -461,10 +566,11 @@ Private Sub pvAddColumn( _
             Optional Format As String)
     Dim oCol            As JSColumn
 
+    '--- cells edit when AllowEdit is on, that is on the server cursor
     If CheckBox Then
-        Set oCol = geList.Columns.Add(sCaption, jgexCheckBox, jgexEditNone, sField)
+        Set oCol = geList.Columns.Add(sCaption, jgexCheckBox, jgexEditCheckBox, sField)
     Else
-        Set oCol = geList.Columns.Add(sCaption, jgexText, jgexEditNone, sField)
+        Set oCol = geList.Columns.Add(sCaption, jgexText, jgexEditTextBox, sField)
     End If
     With oCol
         .DataField = sField
@@ -501,14 +607,17 @@ Private Function pvBuildFilter(ByVal sText As String, Optional ByVal UseMatch As
     Next
 End Function
 
-'--- a word starting with * gives Field LIKE '*aaa*' OR Field LIKE '*bbb*', else with UseMatch the words become
-'--- FTS prefixes as in Field LIKE 'MATCH(aaa* bbb*)' (AND, OR and NOT stay operators), else Field LIKE 'aaa bbb*'
+'--- with a word starting with * or without UseMatch all words are in one field as in (Name LIKE '*aaa*' AND
+'--- Name LIKE '*bbb*') OR (Code LIKE '*aaa*' AND Code LIKE '*bbb*'), else the words become FTS prefixes matched in
+'--- each text column as in Name LIKE 'MATCH(*: aaa* bbb*)', in a single field as in Code LIKE 'MATCH(aaa*)'
+'--- (AND, OR and NOT stay operators)
 Private Function pvBuildAltFilter(sText As String, vFields As Variant, ByVal UseMatch As Boolean) As String
     Dim vWord           As Variant
     Dim bContains       As Boolean
     Dim sTerm           As String
     Dim vField          As Variant
     Dim sQuery          As String
+    Dim sGroup          As String
 
     If LenB(sText) = 0 Then
         Exit Function
@@ -518,22 +627,27 @@ Private Function pvBuildAltFilter(sText As String, vFields As Variant, ByVal Use
             bContains = True
         End If
     Next
-    If bContains Then
-        For Each vWord In Split(sText, " ")
-            sTerm = vWord
-            Do While Left$(sTerm, 1) = "*"
-                sTerm = Mid$(sTerm, 2)
-            Loop
-            Do While Right$(sTerm, 1) = "*"
-                sTerm = Left$(sTerm, Len(sTerm) - 1)
-            Loop
-            If LenB(sTerm) <> 0 Then
-                For Each vField In vFields
-                    pvBuildAltFilter = pvJoinOr(pvBuildAltFilter, vField & " LIKE '*" & Replace(sTerm, "'", "''") & "*'")
-                Next
+    If bContains Or Not UseMatch Then
+        For Each vField In vFields
+            sGroup = vbNullString
+            For Each vWord In Split(sText, " ")
+                sTerm = vWord
+                Do While Left$(sTerm, 1) = "*"
+                    sTerm = Mid$(sTerm, 2)
+                Loop
+                Do While Right$(sTerm, 1) = "*"
+                    sTerm = Left$(sTerm, Len(sTerm) - 1)
+                Loop
+                If LenB(sTerm) <> 0 Then
+                    sGroup = sGroup & IIf(LenB(sGroup) <> 0, " AND ", vbNullString) & vField & " LIKE '*" & Replace(sTerm, "'", "''") & "*'"
+                End If
+            Next
+            If InStr(sGroup, " AND ") > 0 Then
+                sGroup = "(" & sGroup & ")"
             End If
+            pvBuildAltFilter = pvJoinOr(pvBuildAltFilter, sGroup)
         Next
-    ElseIf UseMatch Then
+    Else
         For Each vWord In Split(sText, " ")
             sTerm = vWord
             Select Case sTerm
@@ -547,13 +661,10 @@ Private Function pvBuildAltFilter(sText As String, vFields As Variant, ByVal Use
                 sQuery = sQuery & IIf(LenB(sQuery) <> 0, " ", vbNullString) & sTerm
             End If
         Next
-        For Each vField In vFields
-            pvBuildAltFilter = pvJoinOr(pvBuildAltFilter, vField & " LIKE 'MATCH(" & Replace(sQuery, "'", "''") & ")'")
-        Next
-    Else
-        For Each vField In vFields
-            pvBuildAltFilter = pvJoinOr(pvBuildAltFilter, vField & " LIKE '" & Replace(sText, "'", "''") & "*'")
-        Next
+        If UBound(vFields) > 0 Then
+            sQuery = "*: " & sQuery
+        End If
+        pvBuildAltFilter = vFields(0) & " LIKE 'MATCH(" & Replace(sQuery, "'", "''") & ")'"
     End If
 End Function
 
@@ -623,6 +734,11 @@ Private Sub pvLog(sText As String)
     Close #lFile
 End Sub
 
+'--- bin\test_xxx.db holding the contragents of database sName
+Private Function pvGetDbFile(sName As String) As String
+    pvGetDbFile = App.Path & "\test_" & LCase$(sName) & ".db"
+End Function
+
 Private Sub pvShowError(sFunction As String)
     Dim sMessage        As String
 
@@ -634,6 +750,21 @@ End Sub
 '=========================================================================
 ' Control events
 '=========================================================================
+
+Private Sub cboDb_Click()
+    Dim sDbFile         As String
+
+    sDbFile = pvGetDbFile(cboDb.Text)
+    If m_bAuto Or StrComp(sDbFile, m_sDbFile, vbTextCompare) = 0 Then
+        Exit Sub
+    End If
+    '--- the list is loaded again from a new connection to the other database
+    m_sDbFile = sDbFile
+    pvUnbindGrid
+    Set m_oList = Nothing
+    Set m_oConn = Nothing
+    pvLoad
+End Sub
 
 Private Sub cmdLoad_Click()
     pvLoad
@@ -670,6 +801,10 @@ End Sub
 '=========================================================================
 ' Base class events
 '=========================================================================
+
+Private Sub Form_Load()
+    pvInitColumns
+End Sub
 
 Private Sub Form_Activate()
     If m_bAuto Or Not m_oList Is Nothing Then
