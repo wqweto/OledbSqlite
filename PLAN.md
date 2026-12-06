@@ -1,108 +1,108 @@
-# SQLite → ADODB без регистриран провайдър (план v4)
+# SQLite → ADODB without a registered provider (plan v4)
 
-## Цел
+## Goal
 
 ```vb
-Set cn = SqliteOpenConnection("Data Source=x.db;CacheSizeMB=100")   ' обикновен ADODB.Connection
+Set cn = SqliteOpenConnection("Data Source=x.db;CacheSizeMB=100")   ' an ordinary ADODB.Connection
 
-rs.CursorLocation = adUseServer                         ' или adUseClient, по избор на потребителя
+rs.CursorLocation = adUseServer                         ' or adUseClient, the user's choice
 rs.Open "Customers", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
-Set GridEX1.ADORecordset = rs                           ' GridEx се връзва само така
+Set GridEX1.ADORecordset = rs                           ' the only way GridEx binds
 ```
 
-- `SqliteOpenConnection` на GlobalMultiUse класа `cSqliteFactory` (методът не може да се казва `Open`, защото е ключова дума във VB6) приема само connection string и връща **истински `ADODB.Connection`**, създаден с `ADOConnectionConstruction15.WrapDSOandSession` върху наши lightweight DataSource и Session обекти. Без регистрация: ADO е системен компонент, а нашите обекти не се създават с `CoCreateInstance`.
-- Първоначално рекордсетите се отварят само с **`adCmdTableDirect`** върху **таблици** и **views**.
-- **`adUseServer`**: курсор с ограничена памет (`RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, grid binding).
-- **`adUseClient`**: стандартният CCE на ADO върху наш forward-only rowset. Паметта тук е по избор на потребителя, защото CCE кешира всичко.
-- SQLite се вгражда по схемата от **TC6**: при разработка се ползва `winsqlite3.dll`, а release build-ът е статично свързан. Вижте по-долу.
+- `SqliteOpenConnection` of the GlobalMultiUse class `cSqliteFactory` (the method cannot be called `Open`, a VB6 keyword) takes only a connection string and returns a **real `ADODB.Connection`**, created with `ADOConnectionConstruction15.WrapDSOandSession` over our own lightweight DataSource and Session objects. No registration: ADO is a system component and our objects are never created through `CoCreateInstance`.
+- At first recordsets are opened only with **`adCmdTableDirect`** over **tables** and **views**.
+- **`adUseServer`**: a cursor with bounded memory (`RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, grid binding).
+- **`adUseClient`**: ADO's standard CCE over our forward-only rowset. Memory is the user's choice here, because the CCE caches everything.
+- SQLite is embedded the way **TC6** does it: development uses `winsqlite3.dll`, the release build links it statically. See below.
 
 ---
 
-## SQLite binding (като в TC6)
+## SQLite binding (as in TC6)
 
-Източник: `C:\Work\Temp\TC6` (`src\sqlite3win32stubs.bas`, `src\sqlite3win32helper.bas`, `src\replace_cobj.bat`, `cobj\*.cobj`, `TC6SQLite.vbp`).
+Source: `C:\Work\Temp\TC6` (`src\sqlite3win32stubs.bas`, `src\sqlite3win32helper.bas`, `src\replace_cobj.bat`, `cobj\*.cobj`, `TC6SQLite.vbp`).
 
-| Режим | Как работи | SQLite |
+| Mode | How it works | SQLite |
 |---|---|---|
-| **IDE / headless `VB6 /make`** | `sqlite3win32stubs.bas` съдържа `Public Function/Sub stub_sqlite3_Xxx` обвивки около `Private Declare ... Lib "winsqlite3" Alias "sqlite3_Xxx"` (stdcall функции, без cdecl/variadic, като във VBSQLite). `sqlite3win32helper.bas` съдържа константите | `winsqlite3.dll` на Windows (10+, версията се меня с update-ите) |
-| **Release (VB6 IDE + custom linker add-in, или `prj\build-dll.ps1`)** | Във `.vbp`: `[VBCompiler] LinkBefore=replace_cobj.bat`. Преди линкване `.obj` файловете на двата модула се заменят с готовите `cobj\*.cobj`. Символите `stub_sqlite3_*` сочат към вградения SQLite | **3.53.4** с FTS5, статично свързан. Не зависи от `winsqlite3.dll` |
+| **IDE / headless `VB6 /make`** | `sqlite3win32stubs.bas` holds `Public Function/Sub stub_sqlite3_Xxx` wrappers around `Private Declare ... Lib "winsqlite3" Alias "sqlite3_Xxx"` (stdcall functions, no cdecl/variadic, as in VBSQLite). `sqlite3win32helper.bas` holds the constants | Windows' `winsqlite3.dll` (10+, the version changes with updates) |
+| **Release (VB6 IDE + custom linker add-in, or `prj\build-dll.ps1`)** | In the `.vbp`: `[VBCompiler] LinkBefore=replace_cobj.bat`. Before linking, the `.obj` files of the two modules are replaced with the prebuilt `cobj\*.cobj`. The `stub_sqlite3_*` symbols point into the embedded SQLite | **3.53.4** with FTS5, statically linked. Does not need `winsqlite3.dll` |
 
-Обвивките са нужни, защото VB6 вика `Declare` през `DllFunctionCall` в модула, който го вика, а не през модула с декларацията. С обикновени `Public Declare` (до 2026-12-06) замененият `sqlite3win32stubs.obj` не се ползваше и всеки „статичен“ build пак зареждаше winsqlite3.dll. Cobj-ът дефинира naked jump-ове `?stub_sqlite3_X@sqlite3win32stubs@@AAGXXZ`, затова модулът може да съдържа само stub-овете от `sqlite3win32stubs.cpp` на VBSQLite (`DECLFUNC`), иначе LNK2001. Статичен build се проверява по заредените модули (без winsqlite3.dll): низът `winsqlite3` остава в Declare таблицата на VB и в двата build-а.
+The wrappers are needed because VB6 calls a `Declare` through `DllFunctionCall` in the calling module, not through the module that declares it. With plain `Public Declare` stubs (until 2026-12-06) the replaced `sqlite3win32stubs.obj` was never used and every "static" build still loaded winsqlite3.dll. The cobj defines naked jumps `?stub_sqlite3_X@sqlite3win32stubs@@AAGXXZ`, so the module may only hold the stubs listed in VBSQLite's `sqlite3win32stubs.cpp` (`DECLFUNC`), otherwise LNK2001. A static build is checked by its loaded modules (no winsqlite3.dll): the string `winsqlite3` stays in VB's Declare table in both builds.
 
-`cobj\build.bat` строи `.cobj` файловете от изходния код на VBSQLite (`Lib`): stub-овете с VC98, а helper-а с Visual C++ 2015 (v140) през `cobj\osq_sqlite3.c` (`/MD /Zl /GS- /arch:IA32`, `SQLITE_OMIT_SEH`, shim-ове за CRT функциите), така че линкерът на VB6 го свързва с MSVCRT на VC98. Два пъти по-бърз е от VC98 build. Build-ът е с `ENABLE_COLUMN_METADATA`, `THREADSAFE`, FTS3/4/5, RTREE, math functions, `OMIT_DEPRECATED` и `OMIT_AUTOINIT` (`SqliteOpen` вика `sqlite3_initialize`). Има всички функции, които ни трябват: `column_table_name`, `column_origin_name`, `column_decltype16`, `table_column_metadata`, `soft_heap_limit64`, `changes64`, `last_insert_rowid`, `libversion_number`, `win32_set_directory16`.
+`cobj\build.bat` builds the `.cobj` files from VBSQLite's source (`Lib`): the stubs with VC98, the helper with Visual C++ 2015 (v140) through `cobj\osq_sqlite3.c` (`/MD /Zl /GS- /arch:IA32`, `SQLITE_OMIT_SEH`, shims for CRT functions), so the VB6 linker links it against the VC98 MSVCRT. It runs twice as fast as a VC98 build. The build has `ENABLE_COLUMN_METADATA`, `THREADSAFE`, FTS3/4/5, RTREE, math functions, `OMIT_DEPRECATED` and `OMIT_AUTOINIT` (`SqliteOpen` calls `sqlite3_initialize`). It has every function we need: `column_table_name`, `column_origin_name`, `column_decltype16`, `table_column_metadata`, `soft_heap_limit64`, `changes64`, `last_insert_rowid`, `libversion_number`, `win32_set_directory16`.
 
-Какво следва за нас:
-- **Копирахме** `sqlite3win32stubs.bas` (после с обвивките по-горе), `sqlite3win32helper.bas`, `replace_cobj.bat` и `cobj\` и добавихме `[VBCompiler]` секцията в нашия `.vbp`. Сега `.cobj` файловете се строят от `cobj\build.bat`. UTF-8 helper-ите (`ToUtf8Array`/`FromUtf8Array`) идват от `mdGlobals.bas` на TC6 или се преписват. Може да се ползват `*16` вариантите (UTF-16) за имена и текст, за да избегнем конверсиите.
-- **Разрешени са само декларираните `stub_sqlite3_*` функции.** Нов `Declare` с друго име или достъп до data символ (напр. `sqlite3_temp_directory`) ще работи с winsqlite3, но няма да има символ в вградения build.
-- **Temp директория:** `stub_sqlite3_win32_set_directory16(SQLITE_WIN32_TEMP_DIRECTORY_TYPE, path)`, а не `sqlite3_temp_directory` или `PRAGMA temp_store_directory` (последната липсва при `OMIT_DEPRECATED`).
-- **Версията на двигателя може да се различава** между разработка (winsqlite3, сега 3.53.4) и release (cobj, сега също 3.53.4). Нови SQL възможности се проверяват и с двата.
-- **Тестове в два режима**, както в TC6: срещу winsqlite3 и с `run-tests.ps1 -Cobj` срещу вградения SQLite (helper cobj-ът се линква в `cobj\winsqlite3.dll` и се копира до тестовото EXE).
-- **Release се компилира от VB6 IDE с заредения add-in или с `prj\build-dll.ps1`.** Headless `/make` прескача `LinkBefore`, затова скриптът сам заменя обектите преди LINK и прави `bin\OledbSqlite-static.dll` (cobj) и `bin\OledbSqlite.dll` (winsqlite3, регистрираният).
-- **Вграждането става в проекта, който съдържа двата модула.** В отделна ActiveX DLL (основен вариант) SQLite е вграден статично (reg-free манифест, проверено). Ако модулите се включат директно в EXE-то на приложението, то ползва `winsqlite3.dll` без add-in и без регистрация.
-- **Не са нужни `#If Win64`.** Декларациите вече са съвместими с VB6 x86 и twinBASIC x64 (`Currency` за int64 при x86, enum shim за `LongPtr`).
-- **x64 (twinBASIC) е за по-късно, след етап 5.** Кодът още отсега ползва `LongPtr` за всеки указател и handle и не разчита на x86 размери на структурите. Typelib-ът засега е само x86, а win64 вариант се прави заедно с x64 build-а.
+What follows for us:
+- **We copied** `sqlite3win32stubs.bas` (later with the wrappers above), `sqlite3win32helper.bas`, `replace_cobj.bat` and `cobj\`, and added the `[VBCompiler]` section to our `.vbp`. The `.cobj` files are now built by `cobj\build.bat`. The UTF-8 helpers (`ToUtf8Array`/`FromUtf8Array`) come from TC6's `mdGlobals.bas` or are rewritten. The `*16` (UTF-16) variants can be used for names and text to avoid conversions.
+- **Only the declared `stub_sqlite3_*` functions are allowed.** A new `Declare` with another name, or access to a data symbol (e.g. `sqlite3_temp_directory`), works with winsqlite3 but has no symbol in the embedded build.
+- **Temp directory:** `stub_sqlite3_win32_set_directory16(SQLITE_WIN32_TEMP_DIRECTORY_TYPE, path)`, not `sqlite3_temp_directory` or `PRAGMA temp_store_directory` (the latter is missing under `OMIT_DEPRECATED`).
+- **The engine version may differ** between development (winsqlite3, now 3.53.4) and release (cobj, now 3.53.4 too). New SQL features are checked with both.
+- **Tests run in two modes**, as in TC6: on winsqlite3, and with `run-tests.ps1 -Cobj` on the embedded SQLite (the helper cobj is linked into `cobj\winsqlite3.dll` and copied next to the test EXE).
+- **The release is built from the VB6 IDE with the add-in loaded, or with `prj\build-dll.ps1`.** Headless `/make` skips `LinkBefore`, so the script swaps the objects itself before LINK and produces `bin\OledbSqlite-static.dll` (cobj) and `bin\OledbSqlite.dll` (winsqlite3, the registered one).
+- **Embedding happens in the project that contains the two modules.** In a separate ActiveX DLL (the main case) SQLite is linked statically (reg-free manifest, verified). If the modules go straight into the application's EXE, it uses `winsqlite3.dll` with no add-in and no registration.
+- **No `#If Win64` needed.** The declares are already compatible with VB6 x86 and twinBASIC x64 (`Currency` for int64 on x86, an enum shim for `LongPtr`).
+- **x64 (twinBASIC) comes later, after stage 5.** The code already uses `LongPtr` for every pointer and handle and does not rely on x86 struct sizes. The typelib is x86 only for now; a win64 variant comes with the x64 build.
 
 ---
 
-## Решения
+## Decisions
 
-### Пакетиране: един изходен код, два начина да се ползва
-| Начин | SQLite | Регистрация |
+### Packaging: one source, two ways to use it
+| Way | SQLite | Registration |
 |---|---|---|
-| **Отделна ActiveX DLL** (основният случай) | release от IDE с linker add-in или `prj\build-dll.ps1` → вграден 3.53.4 с FTS5 | reg-free манифест за публичните класове (`cSqliteFactory`), пример в `README.md` |
-| **Вграден в EXE** (`.bas`/`.cls` се добавят в проекта на приложението) | `winsqlite3.dll` (Windows 10+), без add-in | няма |
+| **Separate ActiveX DLL** (the main case) | release from the IDE with the linker add-in or `prj\build-dll.ps1` → embedded 3.53.4 with FTS5 | reg-free manifest for the public classes (`cSqliteFactory`), example in `README.md` |
+| **Embedded in the EXE** (the `.bas`/`.cls` files are added to the application's project) | `winsqlite3.dll` (Windows 10+), no add-in | none |
 
-Изисквания към кода, за да работи и по двата начина:
-- Всички OLE DB обекти са lightweight (`.bas` vtable) или непублични класове. Публичен е само factory класът.
-- Typelib-ът с OLE DB интерфейсите се ползва **само при компилация**. Не се разпространява и не се регистрира, защото няма marshalling между апартаменти.
-- Кодът не зависи от нищо, което има само в DLL (`Sub Main`, инициализация при зареждане). Инициализацията става мързеливо в `SqliteOpenConnection`.
-- Имената на модулите и публичните символи имат префикс на проекта, за да не се борят с кода на приложението. Модулите `sqlite3win32*` може вече да са в EXE-то от TC6 и тогава са общи.
-- Тестовете вървят в двата режима: срещу изходния код (winsqlite3) и срещу release DLL (вграден SQLite).
+What the code needs to work both ways:
+- All OLE DB objects are lightweight (`.bas` vtables) or non-public classes. Only the factory class is public.
+- The typelib with the OLE DB interfaces is **compile time only**. It is neither shipped nor registered, since there is no marshalling between apartments.
+- The code depends on nothing that only a DLL has (`Sub Main`, initialization on load). Initialization happens lazily in `SqliteOpenConnection`.
+- Module names and public symbols carry the project prefix so they do not clash with the application's code. The `sqlite3win32*` modules may already be in the EXE from TC6 and are then shared.
+- Tests run in both modes: against the source (winsqlite3) and against the release DLL (embedded SQLite).
 
-### Типове (по декларирания тип на колоната, датите като в RC6/TC6)
-| Деклариран тип (подниз, без значение главни/малки) | ADO / DBTYPE | Забележка |
+### Types (by the column's declared type, dates as in RC6/TC6)
+| Declared type (substring, case-insensitive) | ADO / DBTYPE | Note |
 |---|---|---|
-| `BIGINT`, `BIGINTEGER`, `INT64`, `INT8`, `UNSIGNED BIG INT` | `adBigInt` / `DBTYPE_I8` | Стандартният OLE DB тип (като `bigint` в SQL Server). Какво получава VB6 в `Field.Value` (Decimal или VT_I8) и как го показва GridEx се проверява в spike-а |
-| `INTEGER`, `INT`, `MEDIUMINT` | `adInteger` / `DBTYPE_I4` | Стойност извън обхвата дава `DBSTATUS_E_DATAOVERFLOW`. Риск: `INTEGER PRIMARY KEY` с rowid > 2³¹ |
+| `BIGINT`, `BIGINTEGER`, `INT64`, `INT8`, `UNSIGNED BIG INT` | `adBigInt` / `DBTYPE_I8` | The standard OLE DB type (as SQL Server's `bigint`). What VB6 gets in `Field.Value` (Decimal or VT_I8) and how GridEx shows it was checked in the spike |
+| `INTEGER`, `INT`, `MEDIUMINT` | `adInteger` / `DBTYPE_I4` | A value out of range gives `DBSTATUS_E_DATAOVERFLOW`. Risk: `INTEGER PRIMARY KEY` with rowid > 2³¹ |
 | `SMALLINT`, `INT2` / `TINYINT` | `adSmallInt` / `adUnsignedTinyInt` | |
-| `BIT`, `BOOL` | `adBoolean` | Като в RC6: стойност >= 1 е True |
+| `BIT`, `BOOL` | `adBoolean` | As in RC6: a value >= 1 is True |
 | `REAL`, `FLOAT`, `DOUBLE` | `adDouble` | |
 | `MONEY`, `CURRENCY` | `adCurrency` | |
-| `DECIMAL`, `NUMERIC` | `adDouble` | SQLite ги пази като REAL или INTEGER |
-| съдържа `DATE` или `TIME` | `adDate` / `DBTYPE_DATE` | **Като в RC6.** Четене: ISO текст се парсва, число се тълкува като **VB date serial** (не julian), невалиден текст става NULL. Запис: ISO текст `yyyy-mm-dd hh:nn:ss` (като `GetDateString`/`BindVariant` в TC6) |
-| `UNIQUEIDENTIFIER`, `GUID` | `adGUID` / `DBTYPE_GUID` (16) | Проверява се преди останалите. Пази се като 16-байтов BLOB в реда на `binary(16)` в SQL Server (Data1–3 little-endian, като .NET `Guid.ToByteArray()`), стойността в кеша е `{XXXXXXXX-…}`. GUID текст от стари бази се чете. Записът, ключовете на `Seek` и параметрите `adGUID` стават BLOB. Filter: `=`/`<>` → `col IN (?blob, ?'{UPPER}')`, диапазоните сравняват BLOB-ове, `LIKE` → `osq_guid_str(col) GLOB`. SQL функции `osq_guid(x)` и `osq_guid_str(x)` |
+| `DECIMAL`, `NUMERIC` | `adDouble` | SQLite stores them as REAL or INTEGER |
+| contains `DATE` or `TIME` | `adDate` / `DBTYPE_DATE` | **As in RC6.** Read: ISO text is parsed, a number is a **VB date serial** (not julian), invalid text becomes NULL. Write: ISO text `yyyy-mm-dd hh:nn:ss` (as `GetDateString`/`BindVariant` in TC6) |
+| `UNIQUEIDENTIFIER`, `GUID` | `adGUID` / `DBTYPE_GUID` (16) | Checked before the others. Stored as a 16-byte BLOB in SQL Server's `binary(16)` order (Data1–3 little-endian, as .NET `Guid.ToByteArray()`), the cached value is `{XXXXXXXX-…}`. GUID text of older databases is still read. Writes, `Seek` keys and `adGUID` parameters become BLOBs. Filter: `=`/`<>` → `col IN (?blob, ?'{UPPER}')`, ranges compare BLOBs, `LIKE` → `osq_guid_str(col) GLOB`. SQL functions `osq_guid(x)` and `osq_guid_str(x)` |
 | `CHAR(n)`, `VARCHAR(n)`, `NVARCHAR(n)` | `adVarWChar(n)` | |
-| `TEXT`, `CLOB` без размер | `adLongVarWChar` (memo) | С опция `TextColumnSize:=N` става фиксиран `adVarWChar(N)` |
+| `TEXT`, `CLOB` without size | `adLongVarWChar` (memo) | With the `TextColumnSize:=N` option it becomes a fixed `adVarWChar(N)` |
 | `BLOB` | `adLongVarBinary` | |
-| без деклариран тип (често при views) | по първия не-NULL ред, fallback `adVarWChar` | |
+| no declared type (common in views) | from the first non-NULL row, fallback `adVarWChar` | |
 
 ### Grid: Janus GridEx
-Тестовият и целевият grid е **Janus GridEx 2000**, build-ът от `C:\Work\Temp\DecompiledGridEX20` (клон `main`). Поведението е установено от кода му:
-- Връзва се **само** със `Set GridEX1.ADORecordset = rs` (тогава `DataMode` става `jgexADO`). Няма `DataSource`/OLE DB път.
-- Изисква `rs.Supports(adBookmark)` и `adMovePrevious`.
-- Обхожда bookmark-ите на блокове по 100 (`CacheSize = 100`, `MoveFirst`/`MoveNext`), после връща `CacheSize = 1`. Таймерът на RecordNavigator минава така през всички редове на заден план.
-- Видимите редове чете с позициониране по `Bookmark` и чете всички полета на реда. След `rs.Bookmark = x` прочита `rs.Bookmark` обратно и очаква **същата стойност**.
-- Не ползва `RecordCount`, `AbsolutePosition`, `Sort`, `Filter`, `Resync` и ADO събития.
-- Sort, групиране, Find, `MoveLast`, печат и запис на нов ред минават през `LoadEntireRecordset` плюс позициониране по bookmark за всеки ред.
-- Редакция: `Field.Value = …` и `Update` за всеки ред, `AddNew`, `Delete adAffectCurrent`. След `Update` прави `rs.Bookmark = rs.Bookmark`, а при `DB_E_DELETEDROW`/`DB_E_BADBOOKMARK` презарежда всичко.
-- Капан: Rebind отваря наново през connection string-а, а нашият `cn.ConnectionString` не работи (вижте резултатите от spike-а).
+The test and target grid is **Janus GridEx 2000**, the build from `C:\Work\Temp\DecompiledGridEX20` (branch `main`). Its behavior was established from its code:
+- It binds **only** with `Set GridEX1.ADORecordset = rs` (then `DataMode` becomes `jgexADO`). There is no `DataSource`/OLE DB path.
+- It requires `rs.Supports(adBookmark)` and `adMovePrevious`.
+- It walks the bookmarks in blocks of 100 (`CacheSize = 100`, `MoveFirst`/`MoveNext`), then sets `CacheSize = 1` back. The RecordNavigator timer goes through all rows this way in the background.
+- It reads the visible rows by positioning on `Bookmark` and reads every field of the row. After `rs.Bookmark = x` it reads `rs.Bookmark` back and expects **the same value**.
+- It does not use `RecordCount`, `AbsolutePosition`, `Sort`, `Filter`, `Resync` or ADO events.
+- Sort, grouping, Find, `MoveLast`, printing and saving a new row go through `LoadEntireRecordset` plus a bookmark seek for every row.
+- Editing: `Field.Value = …` and `Update` per row, `AddNew`, `Delete adAffectCurrent`. After `Update` it does `rs.Bookmark = rs.Bookmark`, and on `DB_E_DELETEDROW`/`DB_E_BADBOOKMARK` it reloads everything.
+- Trap: Rebind reopens through the connection string, and our `cn.ConnectionString` does not work (see the spike results).
 
-Изводи за нас:
-- Bookmark-ите трябва да са стабилни (rowid или позиция в keyset-а), а `GetRowsAt`/`GetRowsByBookmark` да са евтини.
-- LRU кешът трябва да зарежда последователни блокове от keyset-а наведнъж (prefetch), защото обхождането е последователно.
-- Sort/Filter по server курсор се изпълняват в SQLite през `IRowsetView` (`IViewFilter` става WHERE, `IViewSort` става ORDER BY), иначе ADO чете всички редове. Виж „UI тест с GridEX (`test/cg`)“.
+What follows for us:
+- Bookmarks must be stable (rowid or keyset position), and `GetRowsAt`/`GetRowsByBookmark` must be cheap.
+- The LRU cache must load consecutive keyset blocks at once (prefetch), because the walk is sequential.
+- Sort/Filter on a server cursor run in SQLite through `IRowsetView` (`IViewFilter` becomes WHERE, `IViewSort` becomes ORDER BY), otherwise ADO reads every row. See "UI test with GridEX (`test/cg`)".
 
 ---
 
-## Как ADO стига до нас
+## How ADO reaches us
 
 ```mermaid
 sequenceDiagram
   participant App
   participant F as cSqliteFactory
   participant ADO as ADODB.Connection / Recordset
-  participant S as Session (наш)
-  participant R as Rowset (наш)
+  participant S as Session (ours)
+  participant R as Rowset (ours)
   App->>F: SqliteOpenConnection("Data Source=x.db;CacheSizeMB=100")
   F->>F: sqlite3_open_v2, PRAGMA cache_size, temp_store=FILE
   F->>ADO: New Connection + WrapDSOandSession(DSO, Session)
@@ -110,230 +110,232 @@ sequenceDiagram
   App->>ADO: rs.Open "t", cn, ..., adCmdTableDirect
   ADO->>S: IOpenRowset::OpenRowset("t", requested props)
   alt adUseServer
-    S->>R: keyset (таблица) или snapshot (view)
+    S->>R: keyset (table) or snapshot (view)
   else adUseClient
-    S->>R: forward-only rowset, CCE чете всичко
+    S->>R: forward-only rowset, CCE reads everything
   end
   R-->>ADO: IRowset
 ```
 
-Командите (`cn.Execute`, а при `adUseClient` и генерираните от CCE `UPDATE`/`INSERT`/`DELETE`/`SELECT … WHERE key=?`) минават през нашия **Command** обект. Той подава SQL-а директно на `sqlite3_prepare`, т.е. **произволен SQL**. Резултатите от команди с редове са **forward-only, само за четене**. Скролиращите курсори са само за `adCmdTableDirect` (в етап 6 SELECT-ите с искано скролиране стават статичен snapshot).
+Commands (`cn.Execute`, and with `adUseClient` the CCE-generated `UPDATE`/`INSERT`/`DELETE`/`SELECT … WHERE key=?`) go through our **Command** object. It passes the SQL straight to `sqlite3_prepare`, i.e. **arbitrary SQL**. Command results with rows are **forward-only, read-only**. Scrolling cursors are only for `adCmdTableDirect` (in stage 6 SELECTs that ask for scrolling become a static snapshot).
 
 ---
 
-## Курсори
+## Cursors
 
-| | Таблица (с rowid) | View |
+| | Table (with rowid) | View |
 |---|---|---|
-| **`adUseServer`** | **Keyset:** масив с rowid-та в паметта (8 B/ред, т.е. ~800 KB за 100k). Редовете се четат с `SELECT * FROM t WHERE rowid=?` + малък LRU кеш. Може да се редактира | **Static snapshot:** `INSERT INTO temp.osq_snapshot_N SELECT * FROM v` в `temp` схемата на диска със собствен `cache_size`, rowid = 1..N. Само за четене |
-| **`adUseClient`** | Forward-only rowset + метаданни за CCE (базова таблица, ключ = rowid/PK). Може да се редактира през CCE | Forward-only rowset. Само за четене (или чрез CCE, ако колоните водят до една базова таблица, което е по-късно) |
+| **`adUseServer`** | **Keyset:** an in-memory array of rowids (8 B/row, i.e. ~800 KB for 100k). Rows are read with `SELECT * FROM t WHERE rowid=?` + a small LRU cache. Updatable | **Static snapshot:** `INSERT INTO temp.osq_snapshot_N SELECT * FROM v` in the on-disk `temp` schema with its own `cache_size`, rowid = 1..N. Read-only |
+| **`adUseClient`** | Forward-only rowset + metadata for the CCE (base table, key = rowid/PK). Updatable through the CCE | Forward-only rowset. Read-only (or through the CCE when the columns lead to a single base table, later) |
 
-Мапване на ADO `CursorType` при `adUseServer`:
-- `adOpenForwardOnly` → поточен `sqlite3_step`.
-- `adOpenStatic`, `adOpenKeyset` и `adOpenDynamic` → keyset за таблици, snapshot за views. ADO отчита реално получения тип.
+ADO `CursorType` mapping with `adUseServer`:
+- `adOpenForwardOnly` → streaming `sqlite3_step`.
+- `adOpenStatic`, `adOpenKeyset` and `adOpenDynamic` → keyset for tables, snapshot for views. ADO reports the type actually obtained.
 
 `LockType`:
-- `ReadOnly` и `Optimistic` (записва при `rs.Update`, по rowid).
-- `Pessimistic` → понижава се до optimistic. ADO го отчита като `adLockBatchOptimistic`, но пак записва при `rs.Update`.
-- `BatchOptimistic` при server-side става през `IRowsetUpdate` (`UpdateBatch`/`CancelBatch`). При client-side го поема CCE.
+- `ReadOnly` and `Optimistic` (writes on `rs.Update`, by rowid).
+- `Pessimistic` → downgraded to optimistic. ADO reports it as `adLockBatchOptimistic` but still writes on `rs.Update`.
+- `BatchOptimistic` server-side goes through `IRowsetUpdate` (`UpdateBatch`/`CancelBatch`). Client-side the CCE handles it.
 
-### Памет
-| Ключ в connection string-а на `SqliteOpenConnection` | Значение |
+### Memory
+| Key in the connection string of `SqliteOpenConnection` | Meaning |
 |---|---|
-| `CacheSizeMB` | `PRAGMA main.cache_size`, page cache на основната база. `PRAGMA temp.cache_size` (snapshot-ите и temp таблиците) е винаги 20% от него |
-| `TempDirectory` | `sqlite3_win32_set_directory16` (по подразбиране `%TEMP%`) |
-| `RowCacheRows` | LRU кеш на провайдъра (около 1000 реда) |
-| `Data Source` (`Database`, `Filename`), `Mode=Read` | файлът и отваряне само за четене |
-| `BusyTimeoutMs`, `TextColumnSize` | `sqlite3_busy_timeout` и размер на TEXT колоните без дължина |
-| `JournalMode` | `PRAGMA journal_mode` (`WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `OFF`) само при връзка за запис. Без ключа файлът остава в режима си. WAL се пази във файла: commit-ът не чака отворените четения, а те виждат своя snapshot. Не е по подразбиране, защото променя чуждия файл и не работи по мрежов дял и на read-only носител |
+| `CacheSizeMB` | `PRAGMA main.cache_size`, page cache of the main database. `PRAGMA temp.cache_size` (snapshots and temp tables) is always 20% of it |
+| `TempDirectory` | `sqlite3_win32_set_directory16` (default `%TEMP%`) |
+| `RowCacheRows` | the provider's LRU cache (about 1000 rows) |
+| `Data Source` (`Database`, `Filename`), `Mode=Read` | the file, and opening it read-only |
+| `BusyTimeoutMs`, `TextColumnSize` | `sqlite3_busy_timeout` and the size of TEXT columns without a length |
+| `JournalMode` | `PRAGMA journal_mode` (`WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `OFF`) on read/write connections only. Without the key the file keeps its mode. WAL is stored in the file: a commit does not wait for open readers, and they see their snapshot. Not the default, because it changes the user's file and does not work on network shares or read-only media |
 
-Connection string-ът се чете по правилата на OLE DB (`GetConnStrOption` в `mdOsqGlobals`): ключовете не различават главни и малки букви, при повторение печели последният, стойностите могат да са в `"` или `'` (нужно е при `;` или интервали в края), а удвоена кавичка вътре е буквална. Така работят и Jet, и SQLOLEDB; само предварителният разбор на ADO за `Provider=` не пази `;` в единични кавички.
+The connection string is parsed by OLE DB rules (`GetConnStrOption` in `mdOsqGlobals`): keys are case-insensitive, the last of repeated keys wins, values may be quoted with `"` or `'` (needed for `;` or trailing spaces), and a doubled quote inside is a literal one. Jet and SQLOLEDB work the same way; only ADO's own pre-parse for `Provider=` does not keep `;` inside single quotes.
 
-При server-side таблици паметта е ≈ `CacheSizeMB` + масивът с ключове + LRU кешът, независимо от размера на таблицата.
+For server-side tables memory is ≈ `CacheSizeMB` + the key array + the LRU cache, regardless of the table size.
 
 ---
 
-## Интерфейси
+## Interfaces
 
-| Обект | Задължителни | По-късно |
+| Object | Required | Later |
 |---|---|---|
-| **DataSource** | `IDBInitialize`, `IDBProperties` (DATASOURCEINFO: име и версия на провайдъра, DBMS, свойства за `cn.Properties`), `IDBInfo` (кавички за идентификатори, ключови думи), `IDBCreateSession`, `IPersist` (`GetClassID` връща `E_NOTIMPL`) | `IDBDataSourceAdmin` |
-| **Session** | `IGetDataSource`, **`IOpenRowset`** (DBID → `[main.]table`/`view`), `ISessionProperties`, `IDBCreateCommand`, **`ITransactionLocal`** (`BEGIN`/`COMMIT`/`ROLLBACK`, вложените → `SAVEPOINT`) | `IDBSchemaRowset` (`OpenSchema`) |
-| **Command** | `ICommand`, `ICommandText`, `ICommandProperties`, `ICommandWithParameters`, `IAccessor`, `IColumnsInfo`, `IConvertType`, rows affected от `sqlite3_changes()` | `ICommandPrepare`, `IMultipleResults` |
-| **Rowset (общо)** | `IRowset`, `IAccessor`, `IColumnsInfo`, `IRowsetInfo`, `IConvertType`, **`IColumnsRowset`** (BASETABLENAME, BASECOLUMNNAME, KEYCOLUMN, ISAUTOINCREMENT, които CCE ползва) | |
-| **Rowset (scroll)** | **`IRowsetLocate`**, **`IRowsetScroll`**, `IRowsetExactScroll`, `IRowsetIdentity` | `IRowsetFind`, `IRowsetIndex` (`rs.Index`/`rs.Seek`, естествено при `adCmdTableDirect`), `IRowsetView` + `IChapteredRowset` (готови, за keyset), `IConnectionPointContainer` + `IRowsetNotify` (ADO не ги иска) |
-| **Rowset (промени)** | **`IRowsetChange`** + **`IRowsetUpdate`** (без него ADO пише всяко поле веднага) | `IRowsetResynch` |
-| Общо | `ISupportErrorInfo` + error records (msdaer) за `cn.Errors` | |
+| **DataSource** | `IDBInitialize`, `IDBProperties` (DATASOURCEINFO: provider name and version, DBMS, properties for `cn.Properties`), `IDBInfo` (identifier quoting, keywords), `IDBCreateSession`, `IPersist` (`GetClassID` returns `E_NOTIMPL`) | `IDBDataSourceAdmin` |
+| **Session** | `IGetDataSource`, **`IOpenRowset`** (DBID → `[main.]table`/`view`), `ISessionProperties`, `IDBCreateCommand`, **`ITransactionLocal`** (`BEGIN`/`COMMIT`/`ROLLBACK`, nested → `SAVEPOINT`) | `IDBSchemaRowset` (`OpenSchema`) |
+| **Command** | `ICommand`, `ICommandText`, `ICommandProperties`, `ICommandWithParameters`, `IAccessor`, `IColumnsInfo`, `IConvertType`, rows affected from `sqlite3_changes()` | `ICommandPrepare`, `IMultipleResults` |
+| **Rowset (common)** | `IRowset`, `IAccessor`, `IColumnsInfo`, `IRowsetInfo`, `IConvertType`, **`IColumnsRowset`** (BASETABLENAME, BASECOLUMNNAME, KEYCOLUMN, ISAUTOINCREMENT, used by the CCE) | |
+| **Rowset (scroll)** | **`IRowsetLocate`**, **`IRowsetScroll`**, `IRowsetExactScroll`, `IRowsetIdentity` | `IRowsetFind`, `IRowsetIndex` (`rs.Index`/`rs.Seek`, natural with `adCmdTableDirect`), `IRowsetView` + `IChapteredRowset` (done, for keysets), `IConnectionPointContainer` + `IRowsetNotify` (ADO does not ask for them) |
+| **Rowset (changes)** | **`IRowsetChange`** + **`IRowsetUpdate`** (without it ADO writes every field at once) | `IRowsetResynch` |
+| Common | `ISupportErrorInfo` + error records (msdaer) for `cn.Errors` | |
 
-Конверсиите между типове се правят с `IDataConvert` (msdadc). Типовете на колоните идват от декларирания тип на таблицата или view-то (`sqlite3_column_decltype`).
+Type conversions are done with `IDataConvert` (msdadc). Column types come from the declared type of the table or view (`sqlite3_column_decltype`).
 
-### Специфично за CCE (`adUseClient` с редакция)
-- Метаданните от `IColumnsRowset` казват на CCE коя е базовата таблица и кой е ключът (rowid като скрита ключова колона или PK).
-- CCE генерира параметризирани `UPDATE … WHERE key=? [AND col=?]`. При 0 засегнати реда това е конфликт.
-- Новото rowid след `AddNew` CCE иска със `SELECT @@IDENTITY`. Command-ът заменя точно този текст с `SELECT last_insert_rowid()`, без друго разпознаване на SQL (виж етап 5).
-
----
-
-## Етапи
-
-Редът е: server-side таблици (четене, после редакция), views, накрая client-side. Всеки етап стъпва на кода от предишния и не въвежда нов вид rowset, освен ако не е неизбежно.
-
-| 0 | **Spike:** копиране на SQLite binding-а от TC6 (stubs, helper, cobj, `LinkBefore`), рамка за lightweight COM обекти върху `typelib/OledbSqliteHelper.tlb` (готов). Минимални DSO/Session с **trace** на всяко извикване при `WrapDSOandSession` и `rs.Open … adCmdTableDirect` с `adUseServer`. **Референтен trace с Jet/ACE** за същото и за Janus GridEx, вързан към server-side recordset | Знаем какво вика ADO при server-side курсор и как GridEx чете от него. Потвърдено е, че `WrapDSOandSession` работи с наши обекти |
-| 1 | **Connection:** `SqliteOpenConnection`, pragma-ите, DSO/Session свойствата, транзакциите, Command за SQL без резултат (`cn.Execute "UPDATE …"`) | `cn.Properties`, `BeginTrans`/`CommitTrans`/`RollbackTrans`, `cn.Execute` |
-| 2 | **Server-side таблици, само за четене:** keyset rowset, `IRowsetLocate`/`IRowsetScroll`/`IRowsetIdentity`, LRU, типовете през `IDataConvert`. `adOpenForwardOnly` като поточен rowset върху `sqlite3_step`, който етап 5 ползва наготово | `RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, forward-only четене. Janus GridEx върху 100 колони × 100k реда с памет ≈ бюджета |
-| 3 | **Server-side таблици с редакция:** `IRowsetChange` + `IRowsetUpdate`, `adLockOptimistic` по rowid. Новите редове отиват в края на keyset-а, изтритите се прескачат, а bookmark-ите им остават | Edit, AddNew и Delete от Janus GridEx и от код, в и извън транзакция. `adLockPessimistic` се понижава до optimistic |
-| 4 | **Views (server-side):** static snapshot в `temp` схемата, само за четене. Snapshot-ът е таблица с rowid 1..N, затова се чете с rowset-а от етап 2 без масив с ключове | `rs.Open "v", cn, , , adCmdTableDirect` с `adUseServer`. GridEx върху голямо view |
-| 5 | **Client-side (CCE), колкото е евтино:** forward-only rowset от етап 2 + `IColumnsRowset`. Без отделен client-side rowset и без разпознаване на SQL шаблони. Четенето, Sort, Filter, Find и Save идват от CCE наготово. Редакция през CCE се прави, само ако се свежда до параметризирани команди (`ICommandWithParameters`, rows affected от `sqlite3_changes()`). Тук се прави и trace на CCE срещу Jet | Задължително: `adUseClient` върху таблици и views (Sort, Filter, Find, Save, disconnected recordset). По възможност: `Update`, `UpdateBatch` и `Delete` върху таблици с откриване на конфликти |
-| 6 | По желание: CCE Resync (готово), `IRowsetResynch` (server-side `rs.Resync`, готово), `IRowsetFind` (не е нужен, ADO `Find` работи и без него), `IRowsetIndex` (Seek, готово), `IDBSchemaRowset` (готово), `WITHOUT ROWID` таблици (готово, server-side само за четене), скролиращи курсори за произволни SELECT-и (готово), редакция на views (client-side работи през базовата таблица, server-side snapshot-ът остава само за четене) | |
+### CCE specifics (`adUseClient` with updates)
+- The `IColumnsRowset` metadata tells the CCE which table is the base table and which column is the key (rowid as a hidden key column, or the PK).
+- The CCE generates parameterized `UPDATE … WHERE key=? [AND col=?]`. 0 affected rows is a conflict.
+- The CCE asks for the new rowid after `AddNew` with `SELECT @@IDENTITY`. The Command replaces exactly that text with `SELECT last_insert_rowid()`, with no other SQL recognition (see stage 5).
 
 ---
 
-## Рискове
-- **`WrapDSOandSession` с чужди обекти:** документиран е, но ще се ползва нестандартно. Spike-ът трябва да покаже какво очаква ADO от DSO (инициализирано състояние, кои свойства).
-- **CCE + `adCmdTableDirect`:** дали CCE отваря през `IOpenRowset` или преобразува в `SELECT * FROM t` през Command. И двата пътя водят до forward-only rowset-а от етап 2, така че не е нужно разпознаване на шаблони. Проверява се с trace срещу Jet в етап 5.
-- **VB6 lightweight обекти:** success HRESULT-и, out параметри при грешка, reference counting на HROW-овете, reentrancy при `IRowsetNotify`.
-- **Snapshot на голямо view:** отнема време при отваряне и място на диска колкото резултата.
+## Stages
 
-## Структура на проекта
-- `README.md` (описание на английски, примери, reg-free манифест), `LICENSE` (MIT), този `PLAN.md` и `MEMORY.md` (бележки за работата).
-- `src/`: целият код на провайдъра (`cSqliteFactory`, `cOsq*`, `mdOsq*`, `sqlite3win32*`).
-- `prj/OledbSqlite.vbp`: release DLL-ът. Компилира се от VB6 IDE с custom linker add-in-а (`LinkBefore=replace_cobj.bat` заменя `.obj` файловете с `cobj/*.cobj`; add-in-ът пуска bat файла от целевата папка, затова той е в `bin/` и взема обектите от `../cobj/`) или headless с `prj/build-dll.ps1`. Изходът е в `bin/`, а `bin/OledbSqlite.cmp` е target-ът за binary compatibility (CLSID `{29F2F761-9B59-4B08-B466-F35DA47AA1F2}`, LIBID `{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}`).
-- `cobj/`: готовите `.cobj` файлове на вградения SQLite и `build.bat` + `osq_sqlite3.c`, които ги строят наново (вж. по-горе).
-- `test/export-ucsdb.ps1` и `test/convert-guids.ps1`: тестовите данни (вж. „Тестови данни“). `test/cg/build-grid.ps1` и `run-grid.ps1`: GridEX демото.
-- `test/OledbSqliteTest.vbp` + `test/run-tests.ps1`: Standard EXE със същия код и тестовете. Компилира се headless с `VB6 /make` и PDB (`CodeViewDebugInfo`), вика `winsqlite3.dll` и е с Unattended execution, т.е. без MsgBox. `run-tests.ps1` винаги пуска EXE-то под `cdb.exe`: при access violation записва регистрите и стека в `bin/cdb.log` и връща код 4. Спира процеса след `-TimeoutSec`, а `-PageHeap` включва full page heap само за това пускане. Резултатите са в `bin/testrun.log`, а с `-Trace` всяко OLE DB извикване отива в `bin/trace.log`.
-- `typelib/`: OLE DB typelib-ът, само за компилация.
-- Всеки vtable thunk има error handler, който превръща VB грешката в HRESULT + `IErrorInfo`. Така грешка в провайдъра никога не стига до C кода на ADO и не показва диалог.
+The order is: server-side tables (read, then update), views, client-side last. Each stage builds on the code of the previous one and introduces no new kind of rowset unless unavoidable.
 
-## Резултати от spike-а (етап 0)
-- `WrapDSOandSession` работи с нашите lightweight DSO/Session. ADO QI-ва session-а за `ISessionProperties` и `IRow`/`IRowChange` (няма ги), чете DBINIT/DATASOURCEINFO свойства и после **записва `DBPROP_INIT_TIMEOUT` и `DBPROP_INIT_OLEDBSERVICES`** (−5, т.е. pooling).
-- **ADO поема референциите**, подадени на `WrapDSOandSession`, без `AddRef`. Ако ги освободим след това, Session-ът се освобождава под ADO и `cn.Close` чете освободена памет (`CConnection::_Close`, хванато с full page heap + cdb). Видимият симптом беше случайно увисване в `RtlpFreeHeap` при изход от процеса. Затова `SqliteOpenConnection` не освобождава указателите след успешен `WrapDSOandSession`.
-- DBINIT свойствата остават записваеми и след `Initialize` (стойностите важат за следващия `Initialize`), така че `WrapDSOandSession` връща `S_OK`.
-- `cn.Provider` и `cn.ConnectionString` дават грешка при всеки вариант на `IPersist::GetClassID`. С CLSID ADO се опитва да създаде провайдъра (`CoCreateInstance`), което без регистрация не става. Приемаме го като ограничение, а евентуална HKCU регистрация е за етап 6.
-- `cn.Properties` показва всички наши DSO свойства с описанията им. `BeginTrans`/`RollbackTrans` минават през `ITransactionLocal`.
-- `rs.Open "t", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect` (server-side) вика `IOpenRowset::OpenRowset(IID_IUnknown)` с искани `IRowset`, `IColumnsRowset`, `IRowsetIndex`, `IRowsetCurrentIndex`, `OTHERUPDATEDELETE`, `OWNINSERT`, `OWNUPDATEDELETE`, `CANHOLDROWS`, `CANSCROLLBACKWARDS`, `IRowsetLocate`, `IRowsetChange`, `IRowsetUpdate`, `UPDATABILITY`, `IRowsetResynch`, `REMOVEDELETED`, `CANFETCHBACKWARDS` и `ISequentialStream`. После ADO QI-ва `IRowset` и `IRowsetInfo` (`GetProperties` за същите), `IRowsetChange`, `IRowsetUpdate`, `IRowsetLocate`, `IColumnsInfo` (`GetColumnInfo`) и `IAccessor`.
-- `cn.Execute` вика `IDBCreateCommand::CreateCommand(IID_ICommand)`, QI-ва `ICommandProperties`, `ICommandText`, `IConvertType`, `ICommandWithParameters` и `ICommandPrepare`, после `SetProperties(COMMANDTIMEOUT)`, `SetCommandText` и `Execute(IID_IUnknown)`.
+| Stage | Work | Readiness criterion |
+|---|---|---|
+| 0 | **Spike:** copy the SQLite binding from TC6 (stubs, helper, cobj, `LinkBefore`), a framework for lightweight COM objects over `typelib/OledbSqliteHelper.tlb` (done). Minimal DSO/Session with a **trace** of every call during `WrapDSOandSession` and `rs.Open … adCmdTableDirect` with `adUseServer`. **Reference trace with Jet/ACE** for the same, and for Janus GridEx bound to a server-side recordset | We know what ADO calls for a server-side cursor and how GridEx reads from it. Confirmed that `WrapDSOandSession` works with our objects |
+| 1 | **Connection:** `SqliteOpenConnection`, the pragmas, DSO/Session properties, transactions, Command for SQL without results (`cn.Execute "UPDATE …"`) | `cn.Properties`, `BeginTrans`/`CommitTrans`/`RollbackTrans`, `cn.Execute` |
+| 2 | **Server-side tables, read-only:** keyset rowset, `IRowsetLocate`/`IRowsetScroll`/`IRowsetIdentity`, LRU, types through `IDataConvert`. `adOpenForwardOnly` as a streaming rowset over `sqlite3_step`, which stage 5 reuses as is | `RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, forward-only reads. Janus GridEx over 100 columns × 100k rows with memory ≈ the budget |
+| 3 | **Server-side tables with updates:** `IRowsetChange` + `IRowsetUpdate`, `adLockOptimistic` by rowid. New rows go to the end of the keyset, deleted ones are skipped and keep their bookmarks | Edit, AddNew and Delete from Janus GridEx and from code, inside and outside a transaction. `adLockPessimistic` is downgraded to optimistic |
+| 4 | **Views (server-side):** static snapshot in the `temp` schema, read-only. The snapshot is a table with rowid 1..N, so it is read with the stage 2 rowset without a key array | `rs.Open "v", cn, , , adCmdTableDirect` with `adUseServer`. GridEx over a large view |
+| 5 | **Client-side (CCE), as far as it is cheap:** the stage 2 forward-only rowset + `IColumnsRowset`. No separate client-side rowset and no SQL pattern recognition. Reading, Sort, Filter, Find and Save come from the CCE for free. Updates through the CCE only if they reduce to parameterized commands (`ICommandWithParameters`, rows affected from `sqlite3_changes()`). A CCE trace against Jet is done here too | Must: `adUseClient` over tables and views (Sort, Filter, Find, Save, disconnected recordset). If possible: `Update`, `UpdateBatch` and `Delete` on tables with conflict detection |
+| 6 | Optional: CCE Resync (done), `IRowsetResynch` (server-side `rs.Resync`, done), `IRowsetFind` (not needed, ADO `Find` works without it), `IRowsetIndex` (Seek, done), `IDBSchemaRowset` (done), `WITHOUT ROWID` tables (done, server-side read-only), scrolling cursors for arbitrary SELECTs (done), updating views (client-side works through the base table, the server-side snapshot stays read-only) | |
 
-## Резултати от етап 1 (Connection)
-- `ICommand::Execute` изпълнява текста statement по statement (`prepare16_v2` с tail). Празните statement-и (`;;`, коментари) се прескачат. Rows affected е сумата от `sqlite3_changes()` само за statement-и, които са променили `total_changes()`, иначе DDL след DML ще отчете стария брой.
-- `riid = IID_NULL` (`adExecuteNoRecords`) изпълнява и SELECT-и, като изхвърля редовете. Ако от последния statement се иска rowset, той се връща като forward-only rowset от етап 2.
-- Параметри: ADO вика `SetParameterInfo` с имената по реда на `Append` и създава `DBACCESSOR_PARAMETERDATA` accessor с ordinal-и в същия ред. `MapParameterNames` не се вика. Затова при binding ако параметърът има име и то съществува в текста (`@x`, `:x`, `$x`, със или без префикс), се bind-ва по `sqlite3_bind_parameter_index`. Иначе е позиционно, като `?` се номерират през всички statement-и на текста. `Parameters.Refresh` минава през `GetParameterInfo`, което взема броя и имената от `bind_parameter_count`/`bind_parameter_name` с тип `DBTYPE_VARIANT`.
-- **ADO оставя `DBBINDING.pObject` неинициализиран**, когато типът не е `DBTYPE_IUNKNOWN`. Копирането му водеше до случаен crash (хванат с cdb + full page heap). Accessor-ът го нулира за всички други типове.
-- При `adCmdUnknown` и `DB_E_ERRORSINCOMMAND` ADO опитва още `exec <текст>` и `select * from <текст>` (като при SQL Server). При constraint грешки (`DB_E_INTEGRITYVIOLATION`) не опитва. Грешката, която стига до потребителя, е първата.
-- `adCurrency` с дробна част се записва като REAL, а цялата стойност като INTEGER. `adBigInt` пази пълните 64 бита. `adDate` се записва като текст `yyyy-mm-dd hh:nn:ss`. Празен string се записва като празен TEXT, а не NULL.
-- SQLite `READONLY`/`PERM` → `DB_SEC_E_PERMISSIONDENIED`, `CONSTRAINT` → `DB_E_INTEGRITYVIOLATION`, синтактични грешки → `DB_E_ERRORSINCOMMAND`. Съобщението е това на SQLite.
-- Вложен `BeginTrans` → `XACT_E_XTIONEXISTS`. `CommitTrans`/`RollbackTrans` без транзакция → `XACT_E_NOTRANSACTION`. `cn.Close` с отворена транзакция ADO сам отказва. При освобождаване на connection-а Session-ът прави ROLLBACK.
+---
 
-## Резултати от етап 2 (server-side таблици, само за четене)
-- `adCmdTableDirect`, при който ADO иска скролиране или bookmark-и (всичко освен `adOpenForwardOnly`), дава keyset rowset: `SELECT rowid FROM t ORDER BY rowid` в масив от `Currency` (8 B/ред), а редовете се четат с `SELECT rowid, * FROM t WHERE rowid BETWEEN ?1 AND ?2` в блокове по 100 реда с LRU. Блоковете, към които има живи HROW-ове, не се изхвърлят. Ако всички са заети, кешът расте.
-- Bookmark-ът е позицията в keyset-а (I4, от 1). `DBBMK_FIRST`/`DBBMK_LAST` са 1 байт. Колона 0 е bookmark колоната (`DBCOLUMNFLAGS_ISBOOKMARK`).
-- **ADO създава отделен accessor за всяка колона** и вика `GetData` за колоната чак когато се чете `Field.Value`. Затова редът се зарежда от SQLite при първия `GetData` за колона > 0, а не в `GetRowsAt`. При последователно четене (следващият ред е непосредствено след предишния) се зарежда до края на блока, иначе само един ред. Без това `Move*` и обхождането на bookmark-ите бяха 100 пъти по-бавни.
-- **`RecordCount` QI-ва `IRowsetExactScroll`** (`{0C733A7F-…}`). Без него ADO обхожда всички bookmark-и с `GetRowsAt(…, 64)` (5 s за 100k реда). `AbsolutePosition` чете чрез `GetRowsAt(DBBMK_FIRST, n-1, 1)`, а `CacheSize` N става `GetRowsAt(bmk, 1, N)`.
-- При първия `OpenRowset` ADO иска `IRowsetResynch`/`ISequentialStream` като REQUIRED. Връщаме `DB_E_ERRORSOCCURRED` и ADO опитва отново с OPTIONAL. Свойствата на rowset-а са фиксирани според режима (`cOsqProperties.frFix`).
-- Ред, изтрит от друга връзка след построяването на keyset-а, дава `DB_E_DELETEDROW` при четене на поле.
-- `adOpenForwardOnly` и SELECT през Command дават поточен rowset върху `sqlite3_step` (първият ред е вече стъпнат, за да се вземат типовете на колоните без декларация).
-- VB6 вижда `adBigInt` (`DBTYPE_I8`) като Decimal (`VarType` 14). Колони без декларация на тип (изрази) се определят по първата не-NULL стойност в таблицата или по първия ред на SELECT-а, а целите числа стават I8.
-- `SetBindingValue` има бърз път за I4, R8, DATE, CY, BOOL, I2, I8 и WSTR. Останалите типове минават през `IDataConvert`.
-- Производителност под cdb за 100 колони × 100k реда (`test_perf.db`, `run-tests.ps1 -Perf`): отваряне 0.10 s, обхождане на всички bookmark-и 0.05 s, 5000 случайни реда × 100 полета 0.78 s, пълно четене на всички полета 10.4 s (≈ 1 µs/поле). Private bytes ≈ 114 MB при `CacheSizeMB:=100`.
-- Janus GridEx не е автоматизиран. Тестът за производителност повтаря неговия модел на достъп (bookmark-и на блокове, четене по bookmark).
+## Risks
+- **`WrapDSOandSession` with foreign objects:** documented, but used in a non-standard way. The spike has to show what ADO expects from the DSO (initialized state, which properties).
+- **CCE + `adCmdTableDirect`:** whether the CCE opens through `IOpenRowset` or turns it into `SELECT * FROM t` through a Command. Both paths lead to the stage 2 forward-only rowset, so no pattern recognition is needed. Checked with a trace against Jet in stage 5.
+- **VB6 lightweight objects:** success HRESULTs, out parameters on errors, reference counting of HROWs, reentrancy with `IRowsetNotify`.
+- **Snapshot of a large view:** takes time to open and as much disk space as the result.
 
-## Резултати от етап 3 (server-side таблици с редакция)
-- При `adLockOptimistic`/`adLockPessimistic`/`adLockBatchOptimistic` ADO иска `IRowsetChange` и `IRowsetUpdate`. **Без `IRowsetUpdate` ADO вика `SetData` при всяко присвояване на поле** (по един accessor за колоната), а `AddNew` веднага вика `InsertRow` без стойности. Така NOT NULL колоните правят `AddNew` невъзможен, а `CancelUpdate` няма какво да отмени. Затова `IRowsetUpdate` е в етап 3, а не в 6.
-- С `IRowsetUpdate` промените стоят в паметта (`UcsOsqPending` по позиция в keyset-а: NEW/CHANGED/DELETED, стойности и маска на променените колони). `GetData` ги показва върху стойностите от таблицата. `rs.Update` вика `IRowsetUpdate::Update(1 ред)`, `UpdateBatch` вика `Update(0)` за всички, а `CancelUpdate`/`CancelBatch` викат `Undo`. Преди всяко местене ADO вика `GetRowStatus`.
-- Записът е `INSERT … RETURNING rowid`, `UPDATE … SET <само променените> WHERE rowid = ? RETURNING rowid` и `DELETE … WHERE rowid = ?`. UPDATE без ред значи, че редът е изтрит от друга връзка (`DB_E_DELETEDROW`). Новото rowid се записва в keyset-а, така че промяна на `INTEGER PRIMARY KEY` колоната запазва позицията на реда. Четенето напред в блок спира, когато ключовете не са възходящи.
-- Новите редове отиват в края на keyset-а (rowid 0, докато са pending). Изтритите през rowset-а се пазят в сортиран масив: навигацията, `RecordCount` и `AbsolutePosition` ги прескачат (rank = позиция − изтритите преди нея), а bookmark-ите на останалите редове не се променят. `GetRowsAt` от bookmark на изтрит ред тръгва от мястото между съседите му.
-- Грешка при запис (напр. UNIQUE) оставя реда pending и връща `DB_E_ERRORSOCCURRED` със статус на реда. Съобщението на SQLite остава в `IErrorInfo` и ADO го показва (`&H80040E21 UNIQUE constraint failed: u.name`).
-- `DBPROP_LOCKMODE = LM_SINGLEROW` кара ADO да отчита всеки lock type като pessimistic, затова остава `LM_NONE`. Тогава ADO отчита `adLockPessimistic` като `adLockBatchOptimistic`, но пак записва при `rs.Update`.
-- ADO не QI-ва `IConnectionPointContainer` и не иска `IRowsetNotify`. Събитията на Recordset-а (`WillChangeField` и т.н.) ги генерира самият ADO.
-- Immediate режимът (`IRowsetChange` без `IRowsetUpdate`) минава през същите pending записи и ги записва веднага. ADO винаги иска `IRowsetUpdate`, така че режимът е за други консуматори.
+## Project layout
+- `README.md` (overview, examples, reg-free manifest), `LICENSE` (MIT), this `PLAN.md` and `MEMORY.md` (working notes).
+- `src/`: all provider code (`cSqliteFactory`, `cOsq*`, `mdOsq*`, `sqlite3win32*`).
+- `prj/OledbSqlite.vbp`: the release DLL. Built from the VB6 IDE with the custom linker add-in (`LinkBefore=replace_cobj.bat` replaces the `.obj` files with `cobj/*.cobj`; the add-in runs the batch file from the target folder, so it lives in `bin/` and takes the objects from `../cobj/`) or headless with `prj/build-dll.ps1`. The output goes to `bin/`, and `bin/OledbSqlite.cmp` is the binary compatibility target (CLSID `{29F2F761-9B59-4B08-B466-F35DA47AA1F2}`, LIBID `{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}`).
+- `cobj/`: the prebuilt `.cobj` files of the embedded SQLite and `build.bat` + `osq_sqlite3.c` that rebuild them (see above).
+- `test/export-ucsdb.ps1`: the test data (see "Test data"). `test/cg/build-grid.ps1` and `run-grid.ps1`: the GridEX demo.
+- `test/OledbSqliteTest.vbp` + `test/run-tests.ps1`: a Standard EXE with the same code and the tests. Built headless with `VB6 /make` and a PDB (`CodeViewDebugInfo`), calls `winsqlite3.dll`, with Unattended execution, i.e. no MsgBox. `run-tests.ps1` always runs the EXE under `cdb.exe`: on an access violation it writes the registers and the stack to `bin/cdb.log` and returns code 4. It kills the process after `-TimeoutSec`, and `-PageHeap` enables full page heap for that run only. Results go to `bin/testrun.log`, and with `-Trace` every OLE DB call goes to `bin/trace.log`.
+- `typelib/`: the OLE DB typelib, compile time only.
+- Every vtable thunk has an error handler that turns the VB error into an HRESULT + `IErrorInfo`. So an error in the provider never reaches ADO's C code and never shows a dialog.
 
-## Резултати от етап 4 (views, server-side)
-- View с искано скролиране или bookmark-и (всичко освен `adOpenForwardOnly`) се копира в `temp."osq_snapshot_<адрес>"` със същите имена на колони и декларирани типове (`CREATE TABLE` + `INSERT … SELECT * FROM v`). После се чете с keyset кода от етап 2: типовете идват от декларациите, а колоните без тип се определят по първата не-NULL стойност в snapshot-а. Редът на view-то се запазва (rowid 1..N).
-- Вместо отделна scratch база (`ATTACH ''`) се ползва `temp` схемата. Тя е на диск (`temp_store = FILE`), има свой `cache_size` (20% от `CacheSizeMB`) и остава записваема и при read-only връзка. Масивът с ключове остава (8 B/ред), за да няма отделен код за snapshot-а.
-- Snapshot-ът се трие в `Class_Terminate` на rowset-а (`rs.Close`). `rs.Requery` освобождава rowset-а и вика пак `OpenRowset`, т.е. взема нов snapshot. Промени в таблиците след отварянето не се виждат.
-- View-тата са само за четене. При `adLockOptimistic` ADO получава `adLockReadOnly`. `adOpenForwardOnly` чете view-то поточно без snapshot.
-- Snapshot на view върху 100 колони × 100k реда се отваря за 0.49 s под cdb, а паметта остава ≈ 115 MB.
-- Ако snapshot-ът е създаден в транзакция, която после се отмени с `RollbackTrans`, temp таблицата изчезва и четенето на нови редове дава грешка.
-- Колоните на rowset с редакция имат `DBCOLUMNFLAGS_WRITE` (`Field.Attributes` с `adFldUpdatable`).
+## Spike results (stage 0)
+- `WrapDSOandSession` works with our lightweight DSO/Session. ADO QIs the session for `ISessionProperties` and `IRow`/`IRowChange` (absent), reads DBINIT/DATASOURCEINFO properties and then **writes `DBPROP_INIT_TIMEOUT` and `DBPROP_INIT_OLEDBSERVICES`** (−5, i.e. pooling).
+- **ADO takes over the references** passed to `WrapDSOandSession` without `AddRef`. If we release them afterwards, the Session is freed under ADO and `cn.Close` reads freed memory (`CConnection::_Close`, caught with full page heap + cdb). The visible symptom was a random hang in `RtlpFreeHeap` on process exit. So `SqliteOpenConnection` does not release the pointers after a successful `WrapDSOandSession`.
+- DBINIT properties stay writable after `Initialize` (the values apply to the next `Initialize`), so `WrapDSOandSession` returns `S_OK`.
+- `cn.Provider` and `cn.ConnectionString` fail with every variant of `IPersist::GetClassID`. With a CLSID ADO tries to create the provider (`CoCreateInstance`), which cannot work without registration. Accepted as a limitation; a possible HKCU registration belongs to stage 6.
+- `cn.Properties` shows all our DSO properties with their descriptions. `BeginTrans`/`RollbackTrans` go through `ITransactionLocal`.
+- `rs.Open "t", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect` (server-side) calls `IOpenRowset::OpenRowset(IID_IUnknown)` requesting `IRowset`, `IColumnsRowset`, `IRowsetIndex`, `IRowsetCurrentIndex`, `OTHERUPDATEDELETE`, `OWNINSERT`, `OWNUPDATEDELETE`, `CANHOLDROWS`, `CANSCROLLBACKWARDS`, `IRowsetLocate`, `IRowsetChange`, `IRowsetUpdate`, `UPDATABILITY`, `IRowsetResynch`, `REMOVEDELETED`, `CANFETCHBACKWARDS` and `ISequentialStream`. Then ADO QIs `IRowset` and `IRowsetInfo` (`GetProperties` for the same), `IRowsetChange`, `IRowsetUpdate`, `IRowsetLocate`, `IColumnsInfo` (`GetColumnInfo`) and `IAccessor`.
+- `cn.Execute` calls `IDBCreateCommand::CreateCommand(IID_ICommand)`, QIs `ICommandProperties`, `ICommandText`, `IConvertType`, `ICommandWithParameters` and `ICommandPrepare`, then `SetProperties(COMMANDTIMEOUT)`, `SetCommandText` and `Execute(IID_IUnknown)`.
 
-## Резултати от етап 5 (client-side, CCE)
-- При `adUseClient` и `adCmdTableDirect` CCE (msadce) отваря таблицата през `IOpenRowset` като forward-only rowset (искa `DBPROP_UNIQUEROWS`) и го прочита целия с `GetNextRows(0, 1)`. После QI-ва `IColumnsRowset`, вика `GetAvailableColumns` и `GetColumnsRowset` с 6 незадължителни колони. Чете и DATASOURCEINFO свойства и `GetLiteralInfo`. Sort, Filter, Find, Save (XML) и disconnected recordset работят само с forward-only rowset-а.
-- Columns rowset-ът е статичен forward-only rowset в паметта (`cOsqRowset.frInitStatic`) с 11-те задължителни колони + `BASECATALOGNAME`, `BASESCHEMANAME`, `BASETABLENAME`, `BASECOLUMNNAME`, `KEYCOLUMN`, `ISAUTOINCREMENT`. Колоните му имат DBID `DBCIDGUID`/`GUID_PROPID`. Произходът на всяка колона идва от `sqlite3_column_origin_name16`/`table_name16`/`database_name16` + `sqlite3_table_column_metadata` (PK). Единичен `INTEGER PRIMARY KEY` (rowid) се отбелязва като `ISAUTOINCREMENT`.
-- Колоните с базова колона имат `DBCOLUMNFLAGS_WRITEUNKNOWN` (като при SQLOLEDB), а ключовите имат `DBCOLUMNFLAGS_KEYCOLUMN`.
-- CCE пише през Command с параметри: `UPDATE "main"."u" SET "name"=? WHERE "id"=? AND "name"=?`, `INSERT INTO "main"."u" ("name","amount") VALUES (?,?)` + `SELECT @@IDENTITY` (когато има `ISAUTOINCREMENT`), `DELETE FROM "main"."u" WHERE "id"=?`. 0 засегнати реда е конфликт: „Row cannot be located for updating…“. `SELECT @@IDENTITY` се заменя в `SetCommandText` със `SELECT last_insert_rowid() AS "@@IDENTITY"`, така че новият ред веднага има id.
-- SELECT с join през Command също се редактира: CCE пише само в таблицата, чиито колони са променени. View се редактира през базовата таблица по същия начин, защото произходът на колоните му сочи нея.
-- **Таблица без PK:** CCE слага в WHERE само старите стойности (`WHERE "qty"=?`) и при дублирани стойности обновява повече редове. Затова forward-only rowset върху таблица без ключова колона добавя накрая скрита колона `rowid` (`SELECT *, rowid FROM t`, `KEYCOLUMN`) и `DBPROP_HIDDENCOLUMNS = 1`. CCE генерира `UPDATE "main"."np" SET "qty"=? WHERE "qty"=? AND "rowid"=?`.
-- **Как msadce брои скритите колони** (`rsAdjustColumnsInfo`): ако последната колона от `GetColumnInfo` няма DBID с GUID `DBCOL_SPECIALCOL`, CCE добавя `DBPROP_HIDDENCOLUMNS` към върнатия брой и чете след края на масива (crash в `DBFIELD::dfFillColumnInfo`). Затова скритата колона се връща в `GetColumnInfo` с DBID `DBCOL_SPECIALCOL`/`DBKIND_GUID_NAME`. Така CCE не я брои втори път, а ADO (и server-side) не я показва във `Fields`.
-- CCE на ADO не вика `IRowsetChange`/`IRowsetUpdate` на нашия rowset. Всичко минава през `ICommandWithParameters`, а rows affected идва от `sqlite3_changes()`.
+## Stage 1 results (Connection)
+- `ICommand::Execute` runs the text statement by statement (`prepare16_v2` with tail). Empty statements (`;;`, comments) are skipped. Rows affected is the sum of `sqlite3_changes()` only for statements that changed `total_changes()`, otherwise DDL after DML would report the old count.
+- `riid = IID_NULL` (`adExecuteNoRecords`) runs SELECTs too and discards the rows. If a rowset is asked for from the last statement, it comes back as the stage 2 forward-only rowset.
+- Parameters: ADO calls `SetParameterInfo` with the names in `Append` order and creates a `DBACCESSOR_PARAMETERDATA` accessor with ordinals in the same order. `MapParameterNames` is never called. So on binding, a parameter whose name exists in the text (`@x`, `:x`, `$x`, with or without the prefix) binds through `sqlite3_bind_parameter_index`. Otherwise it is positional, with `?` numbered across all statements of the text. `Parameters.Refresh` goes through `GetParameterInfo`, which takes the count and names from `bind_parameter_count`/`bind_parameter_name` with type `DBTYPE_VARIANT`.
+- **ADO leaves `DBBINDING.pObject` uninitialized** when the type is not `DBTYPE_IUNKNOWN`. Copying it caused a random crash (caught with cdb + full page heap). The accessor zeroes it for every other type.
+- With `adCmdUnknown` and `DB_E_ERRORSINCOMMAND` ADO also tries `exec <text>` and `select * from <text>` (as for SQL Server). It does not retry on constraint errors (`DB_E_INTEGRITYVIOLATION`). The error the user gets is the first one.
+- `adCurrency` with a fraction is stored as REAL, a whole value as INTEGER. `adBigInt` keeps all 64 bits. `adDate` is stored as text `yyyy-mm-dd hh:nn:ss`. An empty string is stored as empty TEXT, not NULL.
+- SQLite `READONLY`/`PERM` → `DB_SEC_E_PERMISSIONDENIED`, `CONSTRAINT` → `DB_E_INTEGRITYVIOLATION`, syntax errors → `DB_E_ERRORSINCOMMAND`. The message is SQLite's.
+- Nested `BeginTrans` → `XACT_E_XTIONEXISTS`. `CommitTrans`/`RollbackTrans` without a transaction → `XACT_E_NOTRANSACTION`. ADO itself refuses `cn.Close` with an open transaction. When the connection is released the Session does a ROLLBACK.
 
-## Резултати от етап 6 (допълнения)
-- **Дълги колони като storage object:** CCE първо опитва да свърже `ISLONG` колоните (TEXT, BLOB без размер) като `DBTYPE_IUNKNOWN` (`ISequentialStream`, части VALUE|STATUS), а при отказ минава на `WSTR|BYREF`. При `rs.Resync` обаче изпълнява `SELECT <колоните> FROM "main"."u" WHERE "id"=?` през Command и свързва дългите колони само като `DBTYPE_IUNKNOWN` с VALUE|LENGTH|STATUS. Без поддръжка това дава „Multiple-step operation generated errors“. Сега accessor-ът приема `DBTYPE_IUNKNOWN` (с `IID_ISequentialStream` или `IID_IUnknown`) за WSTR и BYTES колони, а `GetData` връща `cOsqStream`: read-only `ISequentialStream` върху копие на стойността (текстът като UTF-16), с дължина в байтове. CCE чете по 512 байта, докато не получи по-малко. `Write` връща `STG_E_ACCESSDENIED`. `DBPROP_ISequentialStream` остава False, за да не променя server-side поведението на ADO.
-- **`IRowsetResynch` (server-side `rs.Resync`):** keyset rowset-ите го имат. `ResynchRows` маха pending промените на реда, забравя кешираните му стойности и го чете отново (`DBROWSTATUS_E_DELETED`, ако го няма, `E_NEWLYINSERTED` за още незаписан нов ред). Без редове означава всички редове с живи HROW-ове. `GetVisibleData` чете реда директно от таблицата, без да пипа кеша. Така работи `Field.UnderlyingValue`. `rs.Resync … adResyncUnderlyingValues` ADO отказва за server-side курсор (`adErrFeatureNotAvailable`), след като е извикал `GetVisibleData`. Snapshot на view се „resync“-ва от snapshot-а, т.е. без промяна.
-- **`IDBSchemaRowset` (`cn.OpenSchema`):** session-ът поддържа `DBSCHEMA_TABLES` (TABLE/VIEW/SYSTEM TABLE), `DBSCHEMA_COLUMNS` (28 колони, типът по същите правила като на rowset-а през `InitColumnType`, `IS_NULLABLE` и `COLUMN_DEFAULT` от `pragma_table_info`), `DBSCHEMA_PRIMARY_KEYS` (`ORDINAL` = позицията в PK, `PK_NAME` е NULL) и `DBSCHEMA_INDEXES` (вж. по-долу). Каталогът е NULL, схемата е името на базата в SQLite (`main` и attach-натите, без `temp`). Всички restrictions се поддържат и се сравняват като текст без значение на малки/главни. Редовете са в статичния rowset на columns rowset-а (`frInitStatic`), а логиката е в `mdOsqSchema.bas`. ADO вика направо `GetRowset`, без `GetSchemas`. `DBSCHEMA_INDEXES` (25 колони, restrictions TABLE_CATALOG, TABLE_SCHEMA, INDEX_NAME, TYPE, TABLE_NAME) идва от `pragma_index_list` + `pragma_index_xinfo` (само ключовите колони, `COLLATION` ASC/DESC, `COLUMN_NAME` NULL за изрази). `INTEGER PRIMARY KEY` е самият rowid и няма собствен индекс, затова се показва като индекс „PRIMARY KEY“ с `CLUSTERED`. PK индексът на `WITHOUT ROWID` таблица също е `CLUSTERED`/`INTEGRATED` (няма aux колона rowid). За неподдържана схема (напр. `adSchemaForeignKeys`) `GetRowset` връща `E_INVALIDARG`, а ADO показва „Object or provider is not capable…“.
-- **Скролиращи курсори за произволни SELECT-и:** ако по свойствата на командата се иска скролиране или bookmark-и (същата проверка като при `IOpenRowset`), последният SELECT от текста се копира в `temp."osq_snapshot_<адрес>"`. Колоните там са позиционни (`c1..cN`) с декларираните типове, за да минават дублирани имена и изрази. Копират се редовете, които са останали в вече стъпнатия statement, през `sqlite3_bind_value(sqlite3_column_value)`. После snapshot-ът се чете с keyset кода от етап 2. Имената, типовете и произходът на колоните идват от оригиналния statement. ADO отчита `adOpenStatic`, само за четене (и при поискан `adOpenKeyset`/`adLockOptimistic`). Параметрите се свързват както при forward-only. CCE не иска скролиране от командите, затова client-side остава същото.
-- **`WITHOUT ROWID` таблици:** нямат rowid, затова при искано скролиране или промени server-side се копират в snapshot като views и са само за четене. Forward-only ги стрийм-ва, а client-side (CCE) ги обновява по PK, който при тях винаги го има. Server-side редакция по PK (keyset с ключове от няколко колони) не е направена.
-- **`rs.Index` и `rs.Seek` (`IRowsetCurrentIndex`/`IRowsetIndex`, integrated index):** keyset rowset-ите върху таблици с rowid ги имат (`DBPROP_IRowsetIndex`, `DBPROP_IRowsetCurrentIndex`). Snapshot-ите нямат. ADO отказва `rs.Index` без `IRowsetCurrentIndex`. Как ги вика ADO:
-  - `rs.Index = "x"` вика `SetIndex` с DBID `DBKIND_NAME`, а `rs.Index = ""` вика `SetIndex` с NULL име.
-  - Понякога след неуспешен `Seek` ADO още държи ред, когато вика `SetIndex`.
-  - `rs.Seek` вика `GetIndexInfo`, после accessor с **всички** ключови колони (ordinal-ите са на колоните в rowset-а) и `Seek(cKeyValues, …)`, като стойности има само първите `cKeyValues`. После `GetNextRows(0, 1)`.
+## Stage 2 results (server-side tables, read-only)
+- `adCmdTableDirect` where ADO asks for scrolling or bookmarks (anything but `adOpenForwardOnly`) gives a keyset rowset: `SELECT rowid FROM t ORDER BY rowid` into a `Currency` array (8 B/row), and rows are read with `SELECT rowid, * FROM t WHERE rowid BETWEEN ?1 AND ?2` in blocks of 100 rows with an LRU. Blocks with live HROWs are not evicted. If all are taken, the cache grows.
+- The bookmark is the keyset position (I4, from 1). `DBBMK_FIRST`/`DBBMK_LAST` are 1 byte. Column 0 is the bookmark column (`DBCOLUMNFLAGS_ISBOOKMARK`).
+- **ADO creates a separate accessor for each column** and calls `GetData` for a column only when `Field.Value` is read. So the row is loaded from SQLite on the first `GetData` for a column > 0, not in `GetRowsAt`. On sequential reads (the next row right after the previous one) it loads to the end of the block, otherwise a single row. Without this `Move*` and the bookmark walk were 100 times slower.
+- **`RecordCount` QIs `IRowsetExactScroll`** (`{0C733A7F-…}`). Without it ADO walks all bookmarks with `GetRowsAt(…, 64)` (5 s for 100k rows). `AbsolutePosition` reads through `GetRowsAt(DBBMK_FIRST, n-1, 1)`, and `CacheSize` N becomes `GetRowsAt(bmk, 1, N)`.
+- On the first `OpenRowset` ADO asks for `IRowsetResynch`/`ISequentialStream` as REQUIRED. We return `DB_E_ERRORSOCCURRED` and ADO retries with OPTIONAL. Rowset properties are fixed per mode (`cOsqProperties.frFix`).
+- A row deleted by another connection after the keyset was built gives `DB_E_DELETEDROW` when a field is read.
+- `adOpenForwardOnly` and a SELECT through a Command give a streaming rowset over `sqlite3_step` (the first row is already stepped to get the types of undeclared columns).
+- VB6 sees `adBigInt` (`DBTYPE_I8`) as Decimal (`VarType` 14). Columns without a declared type (expressions) are typed from the first non-NULL value in the table or the first row of the SELECT, and integers become I8.
+- `SetBindingValue` has a fast path for I4, R8, DATE, CY, BOOL, I2, I8 and WSTR. Other types go through `IDataConvert`.
+- Performance under cdb for 100 columns × 100k rows (`test_perf.db`, `run-tests.ps1 -Perf`): open 0.10 s, walking all bookmarks 0.05 s, 5000 random rows × 100 fields 0.78 s, a full read of all fields 10.4 s (≈ 1 µs/field). Private bytes ≈ 114 MB with `CacheSizeMB:=100`.
+- Janus GridEx is not automated. The performance test replays its access pattern (bookmarks in blocks, reads by bookmark).
 
-  Как работи `SetIndex`:
-  - Ключовите колони идват от `pragma_index_list`/`pragma_index_xinfo` (с collation и DESC). Индекси върху изрази се отказват с `DB_E_NOINDEX`. „PRIMARY KEY“ са PK колоните, т.е. самият rowid при `INTEGER PRIMARY KEY` (същото име като в `DBSCHEMA_INDEXES`).
-  - После keyset-ът се чете наново с `ORDER BY <ключовете>, rowid`. Държаните HROW-ове минават на новите си позиции по rowid, а ред, който вече го няма, се чете като изтрит.
-  - В реда на индекса блоковете се зареждат ред по ред. Range scan-ът по rowid би чел почти цялата таблица.
+## Stage 3 results (server-side tables with updates)
+- With `adLockOptimistic`/`adLockPessimistic`/`adLockBatchOptimistic` ADO asks for `IRowsetChange` and `IRowsetUpdate`. **Without `IRowsetUpdate` ADO calls `SetData` on every field assignment** (one accessor per column), and `AddNew` calls `InsertRow` at once with no values. So NOT NULL columns make `AddNew` impossible, and `CancelUpdate` has nothing to undo. That is why `IRowsetUpdate` is in stage 3, not 6.
+- With `IRowsetUpdate` the changes stay in memory (`UcsOsqPending` by keyset position: NEW/CHANGED/DELETED, values and a mask of changed columns). `GetData` shows them over the table's values. `rs.Update` calls `IRowsetUpdate::Update(1 row)`, `UpdateBatch` calls `Update(0)` for all, and `CancelUpdate`/`CancelBatch` call `Undo`. ADO calls `GetRowStatus` before every move.
+- Writes are `INSERT … RETURNING rowid`, `UPDATE … SET <changed only> WHERE rowid = ? RETURNING rowid` and `DELETE … WHERE rowid = ?`. An UPDATE without a row means another connection deleted it (`DB_E_DELETEDROW`). The new rowid is stored in the keyset, so changing an `INTEGER PRIMARY KEY` column keeps the row's position. Read-ahead within a block stops when the keys are not ascending.
+- New rows go to the end of the keyset (rowid 0 while pending). Rows deleted through the rowset are kept in a sorted array: navigation, `RecordCount` and `AbsolutePosition` skip them (rank = position − deleted before it), and the bookmarks of the other rows do not change. `GetRowsAt` from the bookmark of a deleted row starts from the gap between its neighbors.
+- A write error (e.g. UNIQUE) leaves the row pending and returns `DB_E_ERRORSOCCURRED` with the row status. SQLite's message stays in `IErrorInfo` and ADO shows it (`&H80040E21 UNIQUE constraint failed: u.name`).
+- `DBPROP_LOCKMODE = LM_SINGLEROW` makes ADO report every lock type as pessimistic, so it stays `LM_NONE`. Then ADO reports `adLockPessimistic` as `adLockBatchOptimistic` but still writes on `rs.Update`.
+- ADO does not QI `IConnectionPointContainer` and does not ask for `IRowsetNotify`. Recordset events (`WillChangeField` etc.) are raised by ADO itself.
+- Immediate mode (`IRowsetChange` without `IRowsetUpdate`) goes through the same pending records and writes them at once. ADO always asks for `IRowsetUpdate`, so this mode is for other consumers.
 
-  Как работи `Seek`:
-  - Пуска `SELECT rowid … WHERE <условие> ORDER BY <ключовете> [обратно] LIMIT 1`. За FIRSTEQ/LASTEQ условието е `col IS ?`. За AFTER*/BEFORE* е лексикографско сравнение на префикса, а за EQ вариантите равният префикс минава.
-  - Намереният rowid става следващата позиция за fetch. Ако няма такъв ред, връща `DB_E_NOTFOUND` и ADO дава EOF.
+## Stage 4 results (views, server-side)
+- A view asked for with scrolling or bookmarks (anything but `adOpenForwardOnly`) is copied into `temp."osq_snapshot_<address>"` with the same column names and declared types (`CREATE TABLE` + `INSERT … SELECT * FROM v`). It is then read with the stage 2 keyset code: types come from the declarations, untyped columns from the first non-NULL value in the snapshot. The view's row order is kept (rowid 1..N).
+- Instead of a separate scratch database (`ATTACH ''`) the `temp` schema is used. It is on disk (`temp_store = FILE`), has its own `cache_size` (20% of `CacheSizeMB`) and stays writable on a read-only connection. The key array stays (8 B/row) so the snapshot needs no separate code.
+- The snapshot is dropped in the rowset's `Class_Terminate` (`rs.Close`). `rs.Requery` releases the rowset and calls `OpenRowset` again, i.e. takes a new snapshot. Changes to the tables after opening are not seen.
+- Views are read-only. With `adLockOptimistic` ADO gets `adLockReadOnly`. `adOpenForwardOnly` streams the view without a snapshot.
+- A snapshot of a view over 100 columns × 100k rows opens in 0.49 s under cdb, and memory stays ≈ 115 MB.
+- If the snapshot was created in a transaction later undone with `RollbackTrans`, the temp table disappears and reading new rows fails.
+- Columns of an updatable rowset have `DBCOLUMNFLAGS_WRITE` (`Field.Attributes` with `adFldUpdatable`).
 
-  `SetRange` връща `E_NOTIMPL`. `IOpenRowset` с index ID още връща `DB_E_NOINDEX`.
+## Stage 5 results (client-side, CCE)
+- With `adUseClient` and `adCmdTableDirect` the CCE (msadce) opens the table through `IOpenRowset` as a forward-only rowset (asking for `DBPROP_UNIQUEROWS`) and reads it whole with `GetNextRows(0, 1)`. Then it QIs `IColumnsRowset` and calls `GetAvailableColumns` and `GetColumnsRowset` with 6 optional columns. It also reads DATASOURCEINFO properties and `GetLiteralInfo`. Sort, Filter, Find, Save (XML) and disconnected recordsets work with the forward-only rowset alone.
+- The columns rowset is a static in-memory forward-only rowset (`cOsqRowset.frInitStatic`) with the 11 required columns + `BASECATALOGNAME`, `BASESCHEMANAME`, `BASETABLENAME`, `BASECOLUMNNAME`, `KEYCOLUMN`, `ISAUTOINCREMENT`. Its columns have DBIDs `DBCIDGUID`/`GUID_PROPID`. The origin of each column comes from `sqlite3_column_origin_name16`/`table_name16`/`database_name16` + `sqlite3_table_column_metadata` (PK). A single `INTEGER PRIMARY KEY` (rowid) is flagged `ISAUTOINCREMENT`.
+- Columns with a base column have `DBCOLUMNFLAGS_WRITEUNKNOWN` (as with SQLOLEDB), and key columns have `DBCOLUMNFLAGS_KEYCOLUMN`.
+- The CCE writes through a Command with parameters: `UPDATE "main"."u" SET "name"=? WHERE "id"=? AND "name"=?`, `INSERT INTO "main"."u" ("name","amount") VALUES (?,?)` + `SELECT @@IDENTITY` (when there is an `ISAUTOINCREMENT`), `DELETE FROM "main"."u" WHERE "id"=?`. 0 affected rows is a conflict: "Row cannot be located for updating…". `SELECT @@IDENTITY` is replaced in `SetCommandText` with `SELECT last_insert_rowid() AS "@@IDENTITY"`, so the new row gets its id at once.
+- A SELECT with a join through a Command is updatable too: the CCE writes only to the table whose columns changed. A view is updated through its base table the same way, because the origin of its columns points there.
+- **Table without a PK:** the CCE puts only the old values in the WHERE (`WHERE "qty"=?`) and with duplicate values updates more rows. So a forward-only rowset over a table without a key column appends a hidden `rowid` column (`SELECT *, rowid FROM t`, `KEYCOLUMN`) and `DBPROP_HIDDENCOLUMNS = 1`. The CCE generates `UPDATE "main"."np" SET "qty"=? WHERE "qty"=? AND "rowid"=?`.
+- **How msadce counts hidden columns** (`rsAdjustColumnsInfo`): if the last column from `GetColumnInfo` has no DBID with the `DBCOL_SPECIALCOL` GUID, the CCE adds `DBPROP_HIDDENCOLUMNS` to the returned count and reads past the end of the array (crash in `DBFIELD::dfFillColumnInfo`). So the hidden column is returned in `GetColumnInfo` with DBID `DBCOL_SPECIALCOL`/`DBKIND_GUID_NAME`. Then the CCE does not count it twice, and ADO (server-side too) hides it from `Fields`.
+- ADO's CCE never calls `IRowsetChange`/`IRowsetUpdate` on our rowset. Everything goes through `ICommandWithParameters`, and rows affected come from `sqlite3_changes()`.
 
-## Именуване
-- Проектът и DLL-ът са `OledbSqlite`, а публичният клас е `cSqliteFactory` (GlobalMultiUse, т.е. `SqliteOpenConnection` се вика направо).
-- Вътрешните модули и класове имат префикс `mdOsq*`/`cOsq*` (напр. `mdOsqRowset.bas`, `mdOsqSession.bas`), за да не се борят с кода на EXE-то, когато се вграждат. Изключение са `sqlite3win32*` модулите от TC6.
+## Stage 6 results (extras)
+- **Long columns as storage objects:** the CCE first tries to bind `ISLONG` columns (TEXT, BLOB without size) as `DBTYPE_IUNKNOWN` (`ISequentialStream`, parts VALUE|STATUS) and falls back to `WSTR|BYREF` on refusal. On `rs.Resync`, however, it runs `SELECT <columns> FROM "main"."u" WHERE "id"=?` through a Command and binds long columns only as `DBTYPE_IUNKNOWN` with VALUE|LENGTH|STATUS. Without support this gives "Multiple-step operation generated errors". Now the accessor accepts `DBTYPE_IUNKNOWN` (with `IID_ISequentialStream` or `IID_IUnknown`) for WSTR and BYTES columns, and `GetData` returns a `cOsqStream`: a read-only `ISequentialStream` over a copy of the value (text as UTF-16), with the length in bytes. The CCE reads 512 bytes at a time until it gets less. `Write` returns `STG_E_ACCESSDENIED`. `DBPROP_ISequentialStream` stays False so ADO's server-side behavior does not change.
+- **`IRowsetResynch` (server-side `rs.Resync`):** keyset rowsets have it. `ResynchRows` drops the row's pending changes, forgets its cached values and reads it again (`DBROWSTATUS_E_DELETED` if it is gone, `E_NEWLYINSERTED` for a new row not yet written). No rows means all rows with live HROWs. `GetVisibleData` reads the row straight from the table without touching the cache; that is how `Field.UnderlyingValue` works. ADO refuses `rs.Resync … adResyncUnderlyingValues` on a server-side cursor (`adErrFeatureNotAvailable`) after calling `GetVisibleData`. A view snapshot "resyncs" from the snapshot, i.e. without change.
+- **`IDBSchemaRowset` (`cn.OpenSchema`):** the session supports `DBSCHEMA_TABLES` (TABLE/VIEW/SYSTEM TABLE), `DBSCHEMA_COLUMNS` (28 columns, the type by the same rules as the rowset's through `InitColumnType`, `IS_NULLABLE` and `COLUMN_DEFAULT` from `pragma_table_info`), `DBSCHEMA_PRIMARY_KEYS` (`ORDINAL` = position in the PK, `PK_NAME` is NULL) and `DBSCHEMA_INDEXES` (see below). The catalog is NULL, the schema is SQLite's database name (`main` and the attached ones, not `temp`). All restrictions are supported and compared as case-insensitive text. The rows live in the static rowset of the columns rowset (`frInitStatic`), the logic in `mdOsqSchema.bas`. ADO calls `GetRowset` directly, without `GetSchemas`. `DBSCHEMA_INDEXES` (25 columns, restrictions TABLE_CATALOG, TABLE_SCHEMA, INDEX_NAME, TYPE, TABLE_NAME) comes from `pragma_index_list` + `pragma_index_xinfo` (key columns only, `COLLATION` ASC/DESC, `COLUMN_NAME` NULL for expressions). `INTEGER PRIMARY KEY` is the rowid itself and has no index of its own, so it shows as an index "PRIMARY KEY" with `CLUSTERED`. The PK index of a `WITHOUT ROWID` table is `CLUSTERED`/`INTEGRATED` too (no aux rowid column). For an unsupported schema (e.g. `adSchemaForeignKeys`) `GetRowset` returns `E_INVALIDARG` and ADO shows "Object or provider is not capable…".
+- **Scrolling cursors for arbitrary SELECTs:** if the command properties ask for scrolling or bookmarks (the same check as for `IOpenRowset`), the last SELECT of the text is copied into `temp."osq_snapshot_<address>"`. Its columns are positional (`c1..cN`) with the declared types, so duplicate names and expressions pass. The rows left in the already stepped statement are copied through `sqlite3_bind_value(sqlite3_column_value)`. Then the snapshot is read with the stage 2 keyset code. Column names, types and origins come from the original statement. ADO reports `adOpenStatic`, read-only (even when `adOpenKeyset`/`adLockOptimistic` was asked for). Parameters bind as with forward-only. The CCE does not ask commands for scrolling, so client-side stays the same.
+- **`WITHOUT ROWID` tables:** they have no rowid, so when scrolling or changes are asked for server-side they are copied into a snapshot like views and are read-only. Forward-only streams them, and client-side (CCE) updates them by the PK they always have. Server-side updates by PK (a keyset with multi-column keys) are not done.
+- **`rs.Index` and `rs.Seek` (`IRowsetCurrentIndex`/`IRowsetIndex`, integrated index):** keyset rowsets over tables with a rowid have them (`DBPROP_IRowsetIndex`, `DBPROP_IRowsetCurrentIndex`). Snapshots do not. ADO refuses `rs.Index` without `IRowsetCurrentIndex`. How ADO calls them:
+  - `rs.Index = "x"` calls `SetIndex` with a `DBKIND_NAME` DBID, and `rs.Index = ""` calls `SetIndex` with a NULL name.
+  - Sometimes after a failed `Seek` ADO still holds a row when it calls `SetIndex`.
+  - `rs.Seek` calls `GetIndexInfo`, then an accessor with **all** key columns (the ordinals are those of the rowset's columns) and `Seek(cKeyValues, …)`, with values only for the first `cKeyValues`. Then `GetNextRows(0, 1)`.
 
-## Тестови данни
-- Реални данни от SQL Server базата Meik на UCSDB (`Dreem20_Meik_2026_11_28`, Windows login), прехвърлени в SQLite:
-  - `usp_nom_Get_Contragents` с NULL за всичките 27 параметъра (широка таблица);
-  - `usp_inv_Get_Documents` за последните 3 месеца до 28.11.2026 (голям обем).
-- Тестовите `.db` файлове не влизат в git, защото съдържат клиентски данни.
-- `test\export-ucsdb.ps1` (PowerShell 7, `System.Data.SqlClient` + `sqlite3.exe` от msys64) пуска двете процедури и записва всеки result set като таблица в `bin\test_meik.db` (около 203 MB, около 3 минути). SQL типовете стават декларирани типове, които доставчикът разпознава (`DECIMAL(p,s)`, `MONEY`, `DATETIME`, `NVARCHAR(n)`, `UNIQUEIDENTIFIER` като 16-байтов BLOB, `BIT`). `test\convert-guids.ps1 -Database x.db` превръща GUID текста на по-стара база в BLOB-ове на място + VACUUM (Alda 96,8 → 79,0 MB, Meik 229 → 203 MB). Резултат: `contragents` е 101 колони × 83 758 реда, `documents` е 141 колони × 43 126 реда.
-- `TestRealData` (само с `/perf`, пропуска се без файла) отваря двете таблици server-side и client-side и чете всяко поле на всеки ред. Броят не-NULL стойности трябва да е равен на сбора от `count(col)` в SQLite. Измерено на 2026-12-05:
+  How `SetIndex` works:
+  - The key columns come from `pragma_index_list`/`pragma_index_xinfo` (with collation and DESC). Indexes on expressions are refused with `DB_E_NOINDEX`. "PRIMARY KEY" means the PK columns, i.e. the rowid itself for an `INTEGER PRIMARY KEY` (the same name as in `DBSCHEMA_INDEXES`).
+  - Then the keyset is read again with `ORDER BY <keys>, rowid`. Held HROWs move to their new positions by rowid, and a row that is gone reads as deleted.
+  - In index order blocks are loaded row by row. A range scan by rowid would read almost the whole table.
 
-  | Таблица | Курсор | Отваряне | Пълно четене | Памет |
+  How `Seek` works:
+  - It runs `SELECT rowid … WHERE <condition> ORDER BY <keys> [reversed] LIMIT 1`. For FIRSTEQ/LASTEQ the condition is `col IS ?`. For AFTER*/BEFORE* it is a lexicographic comparison of the prefix, and the EQ variants let an equal prefix pass.
+  - The found rowid becomes the next fetch position. If there is no such row it returns `DB_E_NOTFOUND` and ADO gives EOF.
+
+  `SetRange` returns `E_NOTIMPL`. `IOpenRowset` with an index ID still returns `DB_E_NOINDEX`.
+
+## Naming
+- The project and the DLL are `OledbSqlite`, and the public class is `cSqliteFactory` (GlobalMultiUse, i.e. `SqliteOpenConnection` is called directly).
+- Internal modules and classes have the prefix `mdOsq*`/`cOsq*` (e.g. `mdOsqRowset.bas`, `mdOsqSession.bas`) so they do not clash with the EXE's code when embedded. The exception are the `sqlite3win32*` modules from TC6.
+
+## Test data
+- Real data from a customer SQL Server database on UCSDB (`export-ucsdb.ps1 -Database <name>`, Windows login), copied into SQLite:
+  - `usp_nom_Get_Contragents` with NULL for all 27 parameters (a wide table);
+  - `usp_inv_Get_Documents` for the last 3 months up to 2026-11-28 (large volume).
+- The test `.db` files stay out of git, because they hold customer data.
+- `test\export-ucsdb.ps1` (PowerShell 7, `System.Data.SqlClient` + `sqlite3.exe` from msys64) runs both procedures and writes every result set as a table into `bin\test_db2.db` (about 203 MB, about 3 minutes). SQL types become declared types the provider recognizes (`DECIMAL(p,s)`, `MONEY`, `DATETIME`, `NVARCHAR(n)`, `UNIQUEIDENTIFIER` as a 16-byte BLOB, `BIT`). GUIDs as BLOBs instead of text make the databases 11–18% smaller (DB1 96.8 → 79.0 MB, DB2 229 → 203 MB). Result: `contragents` is 101 columns × 83,758 rows, `documents` is 141 columns × 43,126 rows.
+- `TestRealData` (only with `/perf`, skipped without the file) opens both tables server-side and client-side and reads every field of every row. The count of non-NULL values must equal the sum of `count(col)` in SQLite. Measured on 2026-12-05:
+
+  | Table | Cursor | Open | Full read | Memory |
   | --- | --- | --- | --- | --- |
-  | contragents | server | 0,09 s | 7,9 s | 150 MB |
-  | contragents | client | 9,4 s | 3,7 s | 500 MB |
-  | documents | server | 0,06 s | 6,8 s | 117 MB |
-  | documents | client | 7,2 s | 2,7 s | 344 MB |
+  | contragents | server | 0.09 s | 7.9 s | 150 MB |
+  | contragents | client | 9.4 s | 3.7 s | 500 MB |
+  | documents | server | 0.06 s | 6.8 s | 117 MB |
+  | documents | client | 7.2 s | 2.7 s | 344 MB |
 
-### UI тест с GridEX (`test/cg`)
-- `test/cg/OledbSqliteGrid.vbp` е Standard EXE със същия код и форма `frmGridTest`, която зарежда `contragents` в GridEX 2000 (`GridEX20.ocx`). Колоните, ширините, надписите и видимостта са от `ctxContragents.ctl` на Dreem. Пропуснати са колоните с картинки и `ContactPhones`, която Dreem смята от три полета. Подредбата е по `Name`, а по желание има групиране по `DimValueName` и показване на всички колони.
-- Бързият филтър е като инструмента за име в Dreem: `Name` или `Code` започват с текста, `/` търси само по код, `|` разделя алтернативи, а „Части от думи“ изисква всяка дума да е някъде в полето. Прилага се като `rs.Filter` на клонинг на списъка, след което grid-ът се връзва наново (`HoldFields` и `ADORecordset`), както прави `cQuickFilterExtension`. Филтърът тръгва 300 ms след последния натиснат клавиш или веднага при Enter.
-- Манифестът (Common Controls 6, `dpiAware`, `asInvoker`) е вграден от `OledbSqliteGrid.res`, а `run-grid.ps1` го компилира от `.rc` с `RC.exe` от SDK v7.1A.
-- `test/cg/run-grid.ps1` компилира и пуска `bin\OledbSqliteGrid.exe /auto` под cdb. Зарежда client и server курсор, пуска няколко филтъра, връзва наново с всички колони и с групиране, и записва времената в `bin\gridtest.log`. `-Interactive` отваря формата без cdb. Скриптът задава `_NO_DEBUG_HEAP=1`, защото под дебъгер иначе се ползва debug heap-ът и client отварянето става 24 s вместо 9 s. Спира само при second-chance AV, защото GridEX20 предизвиква стотици first-chance AV под `On Error Resume Next`. Това е нормалната грешка 91 на VB6: компилираният код вика vtable-а на обект `Nothing` без проверка, а runtime-ът превръща AV-то в грешка 91. Например `.DataField`, когато няма вързан recordset, вика `m_oADORecordset.Fields`. Bounds check-овете са включени (`BoundsCheck=0` във `.vbp` значи, че не са премахнати).
-- Времената за bind включват сортирането. GridEX го отлага чрез съобщение до себе си, затова тестът вика `RefreshSort` или `RefreshGroups` веднага. Проверено е, че редовете са подредени по `Name`. Измерено на 2026-12-05:
+### UI test with GridEX (`test/cg`)
+- `test/cg/OledbSqliteGrid.vbp` is a Standard EXE with the same code and the form `frmGridTest`, which loads `contragents` into GridEX 2000 (`GridEX20.ocx`). Columns, widths, captions and visibility come from Dreem's `ctxContragents.ctl`. Left out are the picture columns and `ContactPhones`, which Dreem computes from three fields. The order is by `Name`, with optional grouping by `DimValueName` and a show-all-columns switch.
+- The quick filter works like Dreem's name tool: `Name` or `Code` starts with the text, `/` searches by code only, `|` separates alternatives, and the word-parts option requires every word somewhere in the field. It is applied as `rs.Filter` on a clone of the list, after which the grid is bound again (`HoldFields` and `ADORecordset`), as `cQuickFilterExtension` does. The filter starts 300 ms after the last key press, or at once on Enter.
+- The manifest (Common Controls 6, `dpiAware`, `asInvoker`) is embedded from `OledbSqliteGrid.res`, and `run-grid.ps1` compiles it from the `.rc` with `RC.exe` of SDK v7.1A.
+- `test/cg/run-grid.ps1` builds and runs `bin\OledbSqliteGrid.exe /auto` under cdb. It loads a client and a server cursor, runs a few filters, binds again with all columns and with grouping, and writes the timings to `bin\gridtest.log`. `-Interactive` opens the form without cdb. The script sets `_NO_DEBUG_HEAP=1`, because under a debugger the debug heap is used otherwise and the client open takes 24 s instead of 9 s. It breaks only on second-chance AVs, because GridEX20 causes hundreds of first-chance AVs under `On Error Resume Next`. That is VB6's normal error 91: compiled code calls the vtable of a `Nothing` object without a check, and the runtime turns the AV into error 91. For example `.DataField` with no bound recordset calls `m_oADORecordset.Fields`. Bounds checks are on (`BoundsCheck=0` in the `.vbp` means they are not removed).
+- Bind times include sorting. GridEX defers it through a message to itself, so the test calls `RefreshSort` or `RefreshGroups` at once. Rows were checked to be ordered by `Name`. Measured on 2026-12-05:
 
-  | Курсор | Отваряне | Bind (сортиране) | Филтър + bind |
+  | Cursor | Open | Bind (sort) | Filter + bind |
   | --- | --- | --- | --- |
-  | client | 9,3 s | 0,26 s | 0,05–0,12 s |
-  | server (keyset), преди `IRowsetView` | 0,02 s | 0,30 s | 2,2–2,5 s (4,4 s при 0 реда) |
-  | server (keyset) с `IRowsetView` | 0,02 s | 0,30 s | 0,013–0,037 s + 0,02–0,04 s |
+  | client | 9.3 s | 0.26 s | 0.05–0.12 s |
+  | server (keyset), before `IRowsetView` | 0.02 s | 0.30 s | 2.2–2.5 s (4.4 s with 0 rows) |
+  | server (keyset) with `IRowsetView` | 0.02 s | 0.30 s | 0.013–0.037 s + 0.02–0.04 s |
 
-- Без `IRowsetView` ADO сам изпълнява `rs.Filter` по server курсор: чете всичките 83 758 реда през провайдъра (`GetRowsAt` и `GetData` за всеки ред). Плаща се веднъж при `.Filter`, ако няма съвпадение, и още веднъж, когато GridEX обхожда филтрирания recordset.
-- Сега keyset rowset-ът поддържа `IRowsetView` и `IChapteredRowset`, а `cOsqView` превръща `IViewFilter` в WHERE и `IViewSort` в ORDER BY на заявка върху таблицата. `OpenViewChapter` пуска `SELECT rowid … WHERE … ORDER BY …` и прави chapter от позициите в keyset-а. Броят редове е същият като при client курсора за всички филтри.
-- Текстът се сравнява и подрежда като в client курсора на ADO: `CompareStringW` с потребителския locale и `NORM_IGNORECASE | NORM_IGNOREKANATYPE | NORM_IGNOREWIDTH`. За целта всяка връзка регистрира SQL функцията `osq_sortkey()` (ключ от `LCMapString`). `LIKE` става `GLOB` с клас `[Xx]` за всяка буква, защото `LIKE` и `NOCASE` в SQLite не познават кирилица.
-- `rs.Sort` по server курсор минава през `IViewSort`: 0,08 s по `Name` и 0,18 s по `CgTypeName DESC, Name` срещу 0,45 s и 2,3 s при client курсора, с еднаква подредба (контролната сума съвпада). Четенето на всички 83 758 реда на server клонинг с `MoveNext` е около 2,2 s със и без сортиране (`GetRowsAt` и `GetData` на 47 колони за всеки ред), а при client курсора е 0,08 s. Client курсорът изобщо не може да сортира по `TEXT` (дълга) колона, а server изгледът може.
-- Пълнотекстово търсене: `rs.Filter = "Name LIKE 'MATCH(ет* ал*)'"` по server курсор изпълнява заявката в скобите като FTS `MATCH` по колоната. ADO не приема друг оператор във `Filter`, а `LIKE` без `*` в краищата стига до провайдъра като `=`. Затова маркерът е в стойността, а скобите пазят `*` в края. `cOsqFts` ползва FTS3/4/5 таблица на базата с `content=` таблицата, ако има такава. Иначе при първото търсене прави един временен индекс за таблицата върху всички текстови колони (FTS5, ако е компилиран, иначе FTS4, `unicode61`). Временни тригери го поддържат при собствените записи, а `data_version` го презарежда след записи от други връзки. И winsqlite3, и вграденият SQLite в DLL-а имат FTS5.
-- Синтаксис: `MATCH(q)` или `MATCH(Col: q)` търси в една колона, `MATCH({A B}: q)` в която и да е от изброените, а `MATCH(*: q)` във всички текстови колони. GUID колоните не влизат в индекса (шестнайсетичните им токени почти удвояваха построяването).
-- Първото търсене с построяване на индекса е 2–4 s за 56–101 текстови колони (Alda 2,1 s с cobj и 3,1 s с winsqlite3, Meik 3,6 s), после 2–30 ms на заявка. Tokenizer-ът `trigram` на FTS5 е пробван и отхвърлен: 4,5 s/110 MB срещу 1,9 s/22 MB за `unicode61`.
+- Without `IRowsetView` ADO runs `rs.Filter` on a server cursor itself: it reads all 83,758 rows through the provider (`GetRowsAt` and `GetData` for every row). This is paid once on `.Filter` when nothing matches, and once more when GridEX walks the filtered recordset.
+- Now the keyset rowset supports `IRowsetView` and `IChapteredRowset`, and `cOsqView` turns `IViewFilter` into WHERE and `IViewSort` into ORDER BY of a query on the table. `OpenViewChapter` runs `SELECT rowid … WHERE … ORDER BY …` and makes a chapter of the keyset positions. The row count matches the client cursor for every filter.
+- Text compares and sorts as in ADO's client cursor: `CompareStringW` with the user locale and `NORM_IGNORECASE | NORM_IGNOREKANATYPE | NORM_IGNOREWIDTH`. For this every connection registers the SQL function `osq_sortkey()` (a key from `LCMapString`). `LIKE` becomes `GLOB` with an `[Xx]` class per letter, because SQLite's `LIKE` and `NOCASE` do not know Cyrillic.
+- `rs.Sort` on a server cursor goes through `IViewSort`: 0.08 s by `Name` and 0.18 s by `CgTypeName DESC, Name` against 0.45 s and 2.3 s with the client cursor, with the same order (the checksum matches). Reading all 83,758 rows of a server clone with `MoveNext` takes about 2.2 s with or without sorting (`GetRowsAt` and `GetData` of 47 columns per row), and 0.08 s with the client cursor. The client cursor cannot sort by a `TEXT` (long) column at all; the server view can.
+- Full-text search: `rs.Filter = "Name LIKE 'MATCH(smi* lon*)'"` on a server cursor runs the query in the parentheses as an FTS `MATCH` on the column. ADO accepts no other operator in `Filter`, and `LIKE` without `*` at the ends reaches the provider as `=`. So the marker is in the value, and the parentheses keep the trailing `*`. `cOsqFts` uses an FTS3/4/5 table of the database with `content=` the table, if there is one. Otherwise on the first search it builds one temporary index per table over all text columns (FTS5 if compiled in, else FTS4, `unicode61`). Temp triggers keep it in sync with own writes, and `data_version` reloads it after writes from other connections. Both winsqlite3 and the SQLite embedded in the DLL have FTS5.
+- Syntax: `MATCH(q)` or `MATCH(Col: q)` searches one column, `MATCH({A B}: q)` any of the listed ones, and `MATCH(*: q)` all text columns. GUID columns are left out of the index (their hex tokens nearly doubled the build).
+- The first search including the index build takes 2–4 s for 56–101 text columns (DB1 2.1 s with cobj and 3.1 s with winsqlite3, DB2 3.6 s), then 2–30 ms per query. FTS5's `trigram` tokenizer was tried and rejected: 4.5 s/110 MB against 1.9 s/22 MB for `unicode61`.
 
-## Памет (Meik, contragents, 83 758 реда × 101 колони, 2026-12-06)
+## Memory (DB2, contragents, 83,758 rows × 101 columns, 2026-12-06)
 
-| Recordset | Отваряне | Private bytes |
+| Recordset | Open | Private bytes |
 | --- | ---: | ---: |
-| SQL Server процедура, `adUseClient` (SQLOLEDB) | 18,4 s | 598 MB |
-| SQLite, `adUseClient` | 6,7 s | 432 MB |
-| SQLite, `adUseServer` | 0,08 s | 89 MB |
-| SQLite, `adUseServer`, `CacheSizeMB=10` | 0,07 s | 15 MB |
+| SQL Server procedure, `adUseClient` (SQLOLEDB) | 18.4 s | 598 MB |
+| SQLite, `adUseClient` | 6.7 s | 432 MB |
+| SQLite, `adUseServer` | 0.08 s | 89 MB |
+| SQLite, `adUseServer`, `CacheSizeMB=10` | 0.07 s | 15 MB |
 
-При server курсора първият FTS филтър (с построяването) стига 99 MB, а пълното четене на всички полета 138 MB (63 MB с `CacheSizeMB=10`).
+On the server cursor the first FTS filter (with the build) reaches 99 MB, and a full read of all fields 138 MB (63 MB with `CacheSizeMB=10`).
