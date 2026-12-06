@@ -1274,6 +1274,7 @@ Private Sub TestFtsFilter()
         "CREATE VIEW v AS SELECT * FROM f"
     sFile = pvCreateDb("fts", sSql)
     Set cn = pvOpenConnection(sFile)
+    TestLog "  sqlite " & pvQueryValue(cn, "SELECT sqlite_version()") & ", fts5 " & pvQueryValue(cn, "SELECT sqlite_compileoption_used('ENABLE_FTS5')")
     Set rs = pvOpenFilterTable(cn, adUseServer, adLockOptimistic)
     '--- filter and the WHERE of the rows it has to return
     For Each vCase In Array( _

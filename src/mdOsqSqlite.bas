@@ -52,6 +52,12 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongP
     Else
         lFlags = SQLITE_OPEN_READWRITE Or SQLITE_OPEN_CREATE
     End If
+    '--- the SQLite of the release DLL is built with SQLITE_OMIT_AUTOINIT, a no-op once initialized
+    lResult = stub_sqlite3_initialize()
+    If lResult <> SQLITE_OK Then
+        On Error GoTo 0
+        Err.Raise E_FAIL, , "Cannot initialize SQLite: " & lResult
+    End If
     lResult = stub_sqlite3_open_v2(VarPtr(baFile(0)), VarPtr(hDb), lFlags Or SQLITE_OPEN_URI, 0)
     If lResult <> SQLITE_OK Then
         sError = SqliteGetError(hDb, lResult)

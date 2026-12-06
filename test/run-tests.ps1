@@ -5,14 +5,18 @@ param(
     [switch]$Perf,
     [switch]$ChapterScan,
     [switch]$NameScan,
+    [switch]$Cobj,
     [int]$ChapterCase = 0,
     [int]$TimeoutSec = 120,
-    [string]$Cdb = 'D:\TEMP\windbg\cdb.exe'
+    [string]$Cdb = 'D:\TEMP\windbg\cdb.exe',
+    [string]$VC98 = 'C:\Program Files (x86)\Microsoft Visual Studio\VC98'
 )
 # Builds test\OledbSqliteTest.vbp with VB6 /make (calls winsqlite3.dll, no custom linker)
 # and runs bin\OledbSqliteTest.exe under cdb: any access violation dumps registers and
 # the x86 stack to bin\cdb.log and fails the run. -PageHeap enables full page heap for
 # the run only. The test results are in bin\testrun.log
+# -Cobj runs on the SQLite of the release DLL: VC98 CL.EXE links bin\cobj\sqlite3win32helper.cobj
+# into bin\cobj\winsqlite3.dll (its stdcall sqlite3_* exports), copied next to the EXE for the run only
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
@@ -56,6 +60,40 @@ if ($Perf -or $ChapterScan -or $NameScan) { $cdbArgs = '-hd ' + $cdbArgs }
 if ($ChapterScan) { $cdbArgs += ' /chapscan' + $(if ($ChapterCase) { ":$ChapterCase" } else { '' }) }
 if ($NameScan) { $cdbArgs += ' /namescan' }
 if ($PageHeap) { & $gflags /p /enable OledbSqliteTest.exe /full | Out-Null }
+$cobjDir = Join-Path $bin 'cobj'
+$cobjDll = Join-Path $cobjDir 'winsqlite3.dll'
+$localDll = Join-Path $bin 'winsqlite3.dll'
+if ($Cobj) {
+    $helper = Join-Path $cobjDir 'sqlite3win32helper.cobj'
+    if (-not (Test-Path $cobjDll) -or (Get-Item $cobjDll).LastWriteTime -lt (Get-Item $helper).LastWriteTime) {
+        $work = Join-Path $env:TEMP ('osq_cobj_' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $work | Out-Null
+        $oldPath = $env:PATH
+        $env:PATH = "$VC98\Bin;$(Split-Path $VC98 -Parent)\Common\MSDev98\Bin;$env:PATH"
+        $env:LIB = "$VC98\Lib"
+        Push-Location $work
+        try {
+            Copy-Item $helper 'sqlite3win32helper.obj'
+            # exports every stdcall sqlite3_* the object defines under its undecorated name, as winsqlite3.dll does
+            $syms = & "$VC98\Bin\DUMPBIN.EXE" /symbols sqlite3win32helper.obj | Select-String -Pattern 'SECT\w+.*External\s+\|\s+(_sqlite3_\w+@\d+)' |
+                ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique
+            @('LIBRARY winsqlite3', 'EXPORTS') + ($syms | ForEach-Object { '    ' + $_.Substring(1, $_.LastIndexOf('@') - 1) + '=' + $_ }) |
+                Set-Content -Path 'winsqlite3.def' -Encoding Ascii
+            & "$VC98\Bin\CL.EXE" /nologo /MD /LD sqlite3win32helper.obj /Fewinsqlite3.dll /link /DEF:winsqlite3.def kernel32.lib user32.lib | Out-Null
+            if (-not (Test-Path 'winsqlite3.dll')) {
+                Write-Host 'COBJ LINK FAILED'
+                exit 1
+            }
+            Copy-Item 'winsqlite3.dll' $cobjDll -Force
+        }
+        finally {
+            Pop-Location
+            $env:PATH = $oldPath
+            Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Copy-Item $cobjDll $localDll -Force
+}
 try {
     $proc = Start-Process -FilePath $Cdb -ArgumentList $cdbArgs -PassThru -WindowStyle Hidden
     $hung = -not $proc.WaitForExit($TimeoutSec * 1000)
@@ -66,6 +104,7 @@ try {
 }
 finally {
     if ($PageHeap) { & $gflags /p /disable OledbSqliteTest.exe | Out-Null }
+    if ($Cobj) { Remove-Item $localDll -Force -ErrorAction SilentlyContinue }
 }
 if (Test-Path $testLog) { Get-Content $testLog }
 if ($hung) {
