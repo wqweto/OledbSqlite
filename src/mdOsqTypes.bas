@@ -132,6 +132,8 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     Select Case lType
     Case DBTYPE_WSTR
         vValue = StrFromPtrWLen(lSrcPtr, lLen)
+    Case DBTYPE_GUID
+        vValue = GuidToString(GuidFromPtr(lSrcPtr))
     Case DBTYPE_VARIANT
         Call ApiVariantCopy(VarPtr(vValue), lSrcPtr)
     Case Else
@@ -215,7 +217,9 @@ Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal 
         End Select
     End If
     lSize = pvGetDeclSize(sDecl)
-    If pvHasAny(sDecl, "BIGINT|INT64|INT8|UNSIGNED BIG INT") Then
+    If pvHasAny(sDecl, "UNIQUEIDENTIFIER|GUID") Then
+        pvSetColumn uCol, DBTYPE_GUID, 16, 0
+    ElseIf pvHasAny(sDecl, "BIGINT|INT64|INT8|UNSIGNED BIG INT") Then
         pvSetColumn uCol, DBTYPE_I8, 8, 19
     ElseIf pvHasAny(sDecl, "DATE|TIME") Then
         pvSetColumn uCol, DBTYPE_DATE, 8, 0
@@ -282,6 +286,7 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     Dim lValuePtr       As LongPtr
     Dim oStream         As cOsqStream
     Dim lStreamPtr      As LongPtr
+    Dim uGuid           As VBGUID
     Dim lSize           As LongPtr
     Dim lBufferPtr      As LongPtr
 
@@ -308,6 +313,13 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
             Call ApiPokePtr(lValuePtr, lStreamPtr)
         Else
             UnkRelease lStreamPtr
+        End If
+    ElseIf lType = DBTYPE_GUID And VarType(vValue) = vbString Then
+        lLen = 16
+        If Not TryParseGuid(CStr(vValue), uGuid) Then
+            lStatus = DBSTATUS_E_CANTCONVERTVALUE
+        ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 Then
+            Call ApiCopyMemory(lValuePtr, VarPtr(uGuid), 16)
         End If
     ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 And pvIsFastType(lType, ApiDerefInt(VarPtr(vValue))) Then
         lStatus = pvSetFastValue(lType, lValuePtr, uBinding.cbMaxLen, VarPtr(vValue), lLen)
@@ -415,6 +427,19 @@ Public Function ParseIsoDate(sText As String) As Variant
     Else
         ParseIsoDate = DateSerial(lYear, lMonth, lDay) + TimeSerial(lHour, lMinute, lSecond)
     End If
+End Function
+
+'--- value bound for a GUID column: GUID text becomes its 16-byte blob, other values stay as they are
+Public Function GetGuidBindValue(vValue As Variant) As Variant
+    Dim uGuid           As VBGUID
+
+    If VarType(vValue) = vbString Then
+        If TryParseGuid(CStr(vValue), uGuid) Then
+            GetGuidBindValue = GetGuidBytes(uGuid)
+            Exit Function
+        End If
+    End If
+    GetGuidBindValue = vValue
 End Function
 
 '--- Currency holding the raw bits of an int64 (sqlite3_column_int64 on x86) to a VT_I8 Variant

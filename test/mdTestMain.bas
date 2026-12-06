@@ -98,6 +98,7 @@ Public Sub Main()
     TestFtsFilter
     TestFind
     TestChapterValues
+    TestGuidColumns
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
         TestRealData
@@ -1624,6 +1625,130 @@ Private Function pvGetRowText(rs As ADODB.Recordset) As String
             pvGetRowText = pvGetRowText & "|" & oField.Value
         End If
     Next
+End Function
+
+'--- GUID columns (UNIQUEIDENTIFIER, GUID) are adGUID over 16-byte blobs in SQL Server's binary(16) order or GUID text of older
+'--- databases, written as blobs by the server cursor, the client cursor and adGUID parameters
+Private Sub TestGuidColumns()
+    Const FUNC_NAME     As String = "TestGuidColumns"
+    Const STR_GUID1     As String = "{00112233-4455-6677-8899-AABBCCDDEEFF}"
+    Const STR_GUID2     As String = "{10000000-0000-0000-0000-000000000002}"
+    Const STR_GUID3     As String = "{20000000-0000-0000-0000-000000000003}"
+    Const STR_GUID4     As String = "{30000000-0000-0000-0000-000000000004}"
+    Const STR_GUID5     As String = "{50000000-0000-0000-0000-000000000005}"
+    Const STR_GUID6     As String = "{60000000-0000-0000-0000-000000000006}"
+    Dim sSql            As String
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim cmd             As ADODB.Command
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sSql = "CREATE TABLE g (id INTEGER PRIMARY KEY, Uid UNIQUEIDENTIFIER, Ref GUID, Name VARCHAR(20));" & _
+        "CREATE UNIQUE INDEX g_uid ON g (Uid);" & _
+        "INSERT INTO g VALUES (1, osq_guid('" & STR_GUID1 & "'), NULL, 'blob');" & _
+        "INSERT INTO g VALUES (2, '" & STR_GUID2 & "', osq_guid('" & STR_GUID1 & "'), 'text');" & _
+        "INSERT INTO g VALUES (3, '" & LCase$(Mid$(STR_GUID3, 2, 36)) & "', NULL, 'bare text')"
+    sFile = pvCreateDb("guid", sSql)
+    Set cn = pvOpenConnection(sFile)
+    '--- SQL functions
+    AssertEqual "33221100554477668899AABBCCDDEEFF", pvQueryValue(cn, "SELECT hex(Uid) FROM g WHERE id = 1"), "blob bytes"
+    AssertEqual STR_GUID1, pvQueryValue(cn, "SELECT osq_guid_str(Uid) FROM g WHERE id = 1"), "osq_guid_str of a blob"
+    AssertEqual STR_GUID3, pvQueryValue(cn, "SELECT osq_guid_str(Uid) FROM g WHERE id = 3"), "osq_guid_str of text"
+    AssertEqual Null, pvQueryValue(cn, "SELECT osq_guid('nope')"), "osq_guid of other text"
+    AssertEqual True, InStr(pvSchemaInfo(cn, adSchemaColumns, "COLUMN_NAME", "DATA_TYPE", Array(Empty, Empty, "g")), "|Uid:72|") > 0, "schema DATA_TYPE"
+    '--- server cursor
+    TraceLog "=== " & FUNC_NAME & " server"
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseServer
+    rs.Open "g", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    pvAssertField rs!Uid, adGUID, 16
+    pvAssertField rs!Ref, adGUID, 16
+    AssertEqual STR_GUID1 & "|" & STR_GUID2 & "|" & STR_GUID3, pvFieldValues(rs, "Uid", 3), "server values"
+    rs.Filter = "Uid = '" & STR_GUID1 & "'"
+    AssertEqual "1", pvGetIds(rs), "filter on a blob"
+    rs.Filter = "Uid = '" & LCase$(STR_GUID2) & "'"
+    AssertEqual "2", pvGetIds(rs), "filter on {...} text"
+    rs.Filter = "Uid <> '" & STR_GUID1 & "'"
+    AssertEqual "2|3", pvGetIds(rs), "filter not equal"
+    rs.Filter = "Ref = '" & STR_GUID1 & "'"
+    AssertEqual "2", pvGetIds(rs), "filter on a GUID column"
+    rs.Filter = "Uid LIKE '*AABB*'"
+    AssertEqual "1", pvGetIds(rs), "filter like"
+    AssertEqual True, LenB(pvFilterError(rs, "Uid = 'nope'")) <> 0, "filter on bad GUID text"
+    rs.Filter = adFilterNone
+    rs.MoveFirst
+    rs.Find "Uid = '" & STR_GUID2 & "'"
+    AssertEqual 2, rs!id.Value, "find"
+    rs.Index = "g_uid"
+    rs.Seek STR_GUID1, adSeekFirstEQ
+    AssertEqual 1, rs!id.Value, "seek"
+    rs.Index = vbNullString
+    rs.AddNew
+    rs!id.Value = 4
+    rs!Uid.Value = STR_GUID4
+    rs!Name.Value = "server add"
+    rs.Update
+    AssertEqual STR_GUID4, rs!Uid.Value, "added value"
+    AssertEqual "blob 16", pvQueryValue(cn, "SELECT typeof(Uid) || ' ' || length(Uid) FROM g WHERE id = 4"), "added as a blob"
+    rs.Filter = "id = 2"
+    rs!Uid.Value = LCase$(STR_GUID2)
+    rs.Update
+    AssertEqual "blob", pvQueryValue(cn, "SELECT typeof(Uid) FROM g WHERE id = 2"), "edited as a blob"
+    rs.Filter = adFilterNone
+    cn.Execute "UPDATE g SET Uid = osq_guid(Uid) WHERE typeof(Uid) = 'text'"
+    rs.Sort = "Uid"
+    AssertEqual "2|3|4|1", pvGetIds(rs), "server sort by the bytes"
+    rs.Close
+    '--- client cursor
+    TraceLog "=== " & FUNC_NAME & " client"
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseClient
+    rs.Open "SELECT * FROM g", cn, adOpenStatic, adLockOptimistic, adCmdText
+    pvAssertField rs!Uid, adGUID, 16
+    rs.Sort = "Uid"
+    TestLog "  client sort by Uid: " & pvGetIds(rs)
+    rs.Sort = vbNullString
+    rs.Filter = "Uid = '" & STR_GUID1 & "'"
+    AssertEqual 1, rs.RecordCount, "client filter"
+    rs!Uid.Value = STR_GUID6
+    rs!Name.Value = "client edit"
+    AssertEqual vbNullString, pvUpdateError(rs), "client update"
+    AssertEqual "client edit " & STR_GUID6 & " blob", pvQueryValue(cn, "SELECT Name || ' ' || osq_guid_str(Uid) || ' ' || typeof(Uid) FROM g WHERE id = 1"), "client edited row"
+    rs.Filter = adFilterNone
+    rs.AddNew
+    rs!id.Value = 5
+    rs!Uid.Value = STR_GUID5
+    rs!Name.Value = "client add"
+    AssertEqual vbNullString, pvUpdateError(rs), "client add"
+    AssertEqual "blob", pvQueryValue(cn, "SELECT typeof(Uid) FROM g WHERE id = 5"), "client added as a blob"
+    rs.Close
+    '--- adGUID parameters
+    TraceLog "=== " & FUNC_NAME & " parameters"
+    Set cmd = New ADODB.Command
+    Set cmd.ActiveConnection = cn
+    cmd.CommandText = "SELECT count(*) FROM g WHERE Ref = ?"
+    cmd.Parameters.Append cmd.CreateParameter("p1", adGUID, adParamInput, , STR_GUID1)
+    AssertEqual 1, cmd.Execute().Fields(0).Value, "adGUID parameter"
+    Set cmd = New ADODB.Command
+    Set cmd.ActiveConnection = cn
+    cmd.CommandText = "UPDATE g SET Ref = ? WHERE id = 3"
+    cmd.Parameters.Append cmd.CreateParameter("p1", adGUID, adParamInput, , STR_GUID5)
+    cmd.Execute , , adExecuteNoRecords
+    AssertEqual "blob", pvQueryValue(cn, "SELECT typeof(Ref) FROM g WHERE id = 3"), "adGUID parameter written as a blob"
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- ids of the rows of rs from the first one, joined by |
+Private Function pvGetIds(rs As ADODB.Recordset) As String
+    If Not (rs.BOF And rs.EOF) Then
+        rs.MoveFirst
+    End If
+    pvGetIds = pvFieldValues(rs, "id", 100)
 End Function
 
 '--- filtered and sorted server recordset of bin\test_meik.db contragents read as GridEX loads it: CacheSize 1,

@@ -28,6 +28,7 @@ Private Declare Function CoTaskMemAlloc Lib "ole32" (ByVal cb As LongPtr) As Lon
 Private Declare Sub CoTaskMemFree Lib "ole32" (ByVal pv As LongPtr)
 Private Declare Function CLSIDFromString Lib "ole32" (ByVal lpsz As LongPtr, pclsid As Any) As Long
 Private Declare Function StringFromGUID2 Lib "ole32" (rguid As Any, ByVal lpsz As LongPtr, ByVal cchMax As Long) As Long
+Private Declare Function IIDFromString Lib "ole32" (ByVal lpsz As LongPtr, lpiid As Any) As Long
 Private Declare Function CreateErrorInfo Lib "oleaut32" (pperrinfo As ICreateErrorInfo) As Long
 Private Declare Function SetErrorInfo Lib "oleaut32" (ByVal dwReserved As Long, ByVal perrinfo As IErrorInfo) As Long
 Private Declare Function GetErrorInfo Lib "oleaut32" (ByVal dwReserved As Long, pperrinfo As IErrorInfo) As Long
@@ -258,6 +259,28 @@ Public Function GuidToString(uGuid As VBGUID) As String
 
     sBuffer = String$(40, 0)
     GuidToString = Left$(sBuffer, StringFromGUID2(uGuid, StrPtr(sBuffer), 40) - 1)
+End Function
+
+'--- GUID text with or without braces, any case, False when sText is not one
+Public Function TryParseGuid(sText As String, uGuid As VBGUID) As Boolean
+    Dim sValue          As String
+
+    sValue = Trim$(sText)
+    If Len(sValue) = 36 Then
+        sValue = "{" & sValue & "}"
+    End If
+    If Len(sValue) = 38 Then
+        TryParseGuid = (IIDFromString(StrPtr(sValue), uGuid) >= 0)
+    End If
+End Function
+
+'--- the 16 bytes of the GUID struct, the order of SQL Server's uniqueidentifier as binary(16)
+Public Function GetGuidBytes(uGuid As VBGUID) As Byte()
+    Dim baGuid()        As Byte
+
+    ReDim baGuid(0 To 15) As Byte
+    Call ApiCopyMemory(VarPtr(baGuid(0)), VarPtr(uGuid), 16)
+    GetGuidBytes = baGuid
 End Function
 
 Public Function IsEqualGuid(uFirst As VBGUID, uSecond As VBGUID) As Boolean

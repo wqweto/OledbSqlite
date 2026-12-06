@@ -20,6 +20,8 @@ Private Declare Function LCMapString Lib "kernel32" Alias "LCMapStringW" (ByVal 
 '=========================================================================
 
 Public Const STR_SORTKEY_FUNCTION       As String = "osq_sortkey"
+Public Const STR_GUID_FUNCTION          As String = "osq_guid"
+Public Const STR_GUID_STR_FUNCTION      As String = "osq_guid_str"
 
 Private m_baSortKey()               As Byte
 Private m_lSortKeySize              As Long
@@ -43,6 +45,8 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongP
     Dim hDb             As LongPtr
     Dim lResult         As Long
     Dim sError          As String
+    Dim vFunctions      As Variant
+    Dim lIdx            As Long
     Dim baName()        As Byte
 
     On Error GoTo EH
@@ -67,15 +71,19 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongP
         On Error GoTo 0
         Err.Raise E_FAIL, , "Cannot open " & sFile & ": " & sError
     End If
-    '--- views compare and sort text by the sort key of ADO's client cursor
-    baName = ToUtf8Array(STR_SORTKEY_FUNCTION)
-    lResult = stub_sqlite3_create_function_v2(hDb, VarPtr(baName(0)), 1, SQLITE_UTF16LE Or SQLITE_DETERMINISTIC, 0, pvAddr(AddressOf pvSortKeyFunc), 0, 0, 0)
-    If lResult <> SQLITE_OK Then
-        sError = SqliteGetError(hDb, lResult)
-        Call stub_sqlite3_close_v2(hDb)
-        On Error GoTo 0
-        Err.Raise E_FAIL, , "Cannot register " & STR_SORTKEY_FUNCTION & ": " & sError
-    End If
+    '--- views compare and sort text by the sort key of ADO's client cursor, GUID columns hold 16-byte blobs
+    vFunctions = Array(STR_SORTKEY_FUNCTION, pvAddr(AddressOf pvSortKeyFunc), STR_GUID_FUNCTION, pvAddr(AddressOf pvGuidFunc), _
+        STR_GUID_STR_FUNCTION, pvAddr(AddressOf pvGuidStrFunc))
+    For lIdx = 0 To UBound(vFunctions) Step 2
+        baName = ToUtf8Array(CStr(vFunctions(lIdx)))
+        lResult = stub_sqlite3_create_function_v2(hDb, VarPtr(baName(0)), 1, SQLITE_UTF16LE Or SQLITE_DETERMINISTIC, 0, vFunctions(lIdx + 1), 0, 0, 0)
+        If lResult <> SQLITE_OK Then
+            sError = SqliteGetError(hDb, lResult)
+            Call stub_sqlite3_close_v2(hDb)
+            On Error GoTo 0
+            Err.Raise E_FAIL, , "Cannot register " & vFunctions(lIdx) & ": " & sError
+        End If
+    Next
     SqliteOpen = hDb
     Exit Function
 EH:
@@ -223,6 +231,9 @@ End Function
 Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByVal lDbType As Long) As Variant
     Dim lType           As Long
     Dim dblValue        As Double
+    Dim lPtr            As LongPtr
+    Dim sText           As String
+    Dim uGuid           As VBGUID
 
     lType = stub_sqlite3_column_type(hStmt, lCol)
     If lType = SQLITE_NULL Then
@@ -259,6 +270,25 @@ Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByV
         dblValue = stub_sqlite3_column_double(hStmt, lCol)
         If (lType = SQLITE_INTEGER Or lType = SQLITE_FLOAT) And Abs(dblValue) < 900000000000000# Then
             SqliteReadColumn = CCur(dblValue)
+        Else
+            SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
+        End If
+    Case DBTYPE_GUID
+        '--- 16-byte blobs or GUID text of older databases, both read as {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}
+        If lType = SQLITE_BLOB Then
+            lPtr = stub_sqlite3_column_blob(hStmt, lCol)
+            If stub_sqlite3_column_bytes(hStmt, lCol) = 16 Then
+                SqliteReadColumn = GuidToString(GuidFromPtr(lPtr))
+            Else
+                SqliteReadColumn = SqliteColumnBlob(hStmt, lCol)
+            End If
+        ElseIf lType = SQLITE_TEXT Then
+            sText = SqliteColumnText(hStmt, lCol)
+            If TryParseGuid(sText, uGuid) Then
+                SqliteReadColumn = GuidToString(uGuid)
+            Else
+                SqliteReadColumn = sText
+            End If
         Else
             SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
         End If
@@ -399,6 +429,7 @@ Private Function pvColumnTypeValue(ByVal hStmt As LongPtr, ByVal lCol As Long, B
         pvColumnTypeValue = Null
     End Select
 End Function
+
 Private Function pvBindInt64(ByVal hStmt As LongPtr, ByVal lIndex As Long, vValue As Variant) As Long
 #If Win64 Then
     pvBindInt64 = stub_sqlite3_bind_int64(hStmt, lIndex, CLngLng(vValue))
@@ -456,3 +487,51 @@ Private Sub pvSortKeyFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, By
 EH:
     stub_sqlite3_result_null hContext
 End Sub
+
+'--- osq_guid(x): the 16-byte blob GUID columns hold for GUID text (braces optional) or such a blob, NULL otherwise
+Private Sub pvGuidFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, ByVal lArgsPtr As LongPtr)
+    Dim uGuid           As VBGUID
+
+    On Error GoTo EH
+    If pvGetGuidArg(ApiDerefPtr(lArgsPtr), uGuid) Then
+        stub_sqlite3_result_blob hContext, VarPtr(uGuid), 16, SQLITE_TRANSIENT
+    Else
+        stub_sqlite3_result_null hContext
+    End If
+    Exit Sub
+EH:
+    stub_sqlite3_result_null hContext
+End Sub
+
+'--- osq_guid_str(x): {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} of a 16-byte GUID blob or of GUID text, NULL otherwise
+Private Sub pvGuidStrFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, ByVal lArgsPtr As LongPtr)
+    Dim uGuid           As VBGUID
+    Dim sText           As String
+
+    On Error GoTo EH
+    If pvGetGuidArg(ApiDerefPtr(lArgsPtr), uGuid) Then
+        sText = GuidToString(uGuid)
+        stub_sqlite3_result_text16 hContext, StrPtr(sText), LenB(sText), SQLITE_TRANSIENT
+    Else
+        stub_sqlite3_result_null hContext
+    End If
+    Exit Sub
+EH:
+    stub_sqlite3_result_null hContext
+End Sub
+
+Private Function pvGetGuidArg(ByVal hValue As LongPtr, uGuid As VBGUID) As Boolean
+    Dim lPtr            As LongPtr
+
+    Select Case stub_sqlite3_value_type(hValue)
+    Case SQLITE_BLOB
+        lPtr = stub_sqlite3_value_blob(hValue)
+        If stub_sqlite3_value_bytes(hValue) = 16 Then
+            uGuid = GuidFromPtr(lPtr)
+            pvGetGuidArg = True
+        End If
+    Case SQLITE_TEXT
+        lPtr = stub_sqlite3_value_text16(hValue)
+        pvGetGuidArg = TryParseGuid(StrFromPtrWLen(lPtr, stub_sqlite3_value_bytes16(hValue)), uGuid)
+    End Select
+End Function

@@ -381,15 +381,12 @@ Friend Function frGetMatchExpr(aOrdinals() As Long, ByVal lCount As Long, sQuery
         bTrack, sQuery, sParam)
 End Function
 
-'--- column lOrdinal is a text column with words for full-text search, GUIDs (UNIQUEIDENTIFIER) are text without them
+'--- column lOrdinal is a text column with words for full-text search (GUID columns are DBTYPE_GUID)
 Friend Function frIsFullTextColumn(ByVal lOrdinal As Long) As Boolean
-    Dim sDecl           As String
-
     If lOrdinal >= 1 And lOrdinal <= m_lColumnCount Then
         Select Case m_aColumnTypes(lOrdinal)
         Case DBTYPE_WSTR, DBTYPE_STR, DBTYPE_BSTR
-            sDecl = UCase$(m_aColumns(lOrdinal - 1).DeclType)
-            frIsFullTextColumn = InStr(sDecl, "UNIQUEIDENTIFIER") = 0 And InStr(sDecl, "GUID") = 0
+            frIsFullTextColumn = True
         End Select
     End If
 End Function
@@ -1929,6 +1926,9 @@ Friend Function frSeek(ByVal hAccessor As LongPtr, ByVal lKeyCount As LongPtr, B
                 End If
                 frSeek = DB_E_ERRORSOCCURRED
                 Exit Function
+            End If
+            If m_aColumnTypes(uBinding.iOrdinal) = DBTYPE_GUID Then
+                aKeys(lKey) = GetGuidBindValue(aKeys(lKey))
             End If
             aBound(lKey) = True
         End If
@@ -3920,7 +3920,11 @@ Private Sub pvApplyPending(ByVal lPend As Long)
     ReDim aValues(0 To m_lColumnCount - 1) As Variant
     For lCol = 0 To m_lColumnCount - 1
         If m_aPending(lPend).Changed(lCol) Then
-            aValues(lCount) = m_aPending(lPend).Values(lCol)
+            If m_aColumnTypes(lCol + 1) = DBTYPE_GUID Then
+                aValues(lCount) = GetGuidBindValue(m_aPending(lPend).Values(lCol))
+            Else
+                aValues(lCount) = m_aPending(lPend).Values(lCol)
+            End If
             lCount = lCount + 1
             sName = QuoteIdentifier(m_aColumns(lCol).Name)
             sColumns = sColumns & IIf(lCount > 1, ", ", vbNullString) & sName

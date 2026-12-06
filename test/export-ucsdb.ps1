@@ -47,7 +47,7 @@ function Format-SqliteValue($value) {
         'DateTime' { return "'" + $value.ToString('yyyy-MM-dd HH:mm:ss.fff', $inv) + "'" }
         'DateTimeOffset' { return "'" + $value.DateTime.ToString('yyyy-MM-dd HH:mm:ss.fff', $inv) + "'" }
         'TimeSpan' { return "'" + $value.ToString('hh\:mm\:ss', $inv) + "'" }
-        'Guid' { return "'{" + $value.ToString().ToUpper() + "}'" }
+        'Guid' { return "X'" + [BitConverter]::ToString($value.ToByteArray()).Replace('-', '') + "'" }
         'Byte[]' { return "X'" + [BitConverter]::ToString($value).Replace('-', '') + "'" }
         'Double' { return $value.ToString('R', $inv) }
         'Single' { return $value.ToString('R', $inv) }

@@ -419,10 +419,12 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
     Dim sColumn         As String
     Dim bCaseSensitive  As Boolean
     Dim bText           As Boolean
+    Dim bGuid           As Boolean
     Dim sPattern        As String
     Dim aOrdinals()     As Long
     Dim lCount          As Long
     Dim sParam          As String
+    Dim uGuid           As VBGUID
 
     sExpr = vbNullString
     lBaseOp = lOp And Not DBCOMPAREOPS_MODIFIERS
@@ -438,6 +440,8 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
     Select Case m_aColumnTypes(lOrdinal)
     Case DBTYPE_WSTR, DBTYPE_STR, DBTYPE_BSTR
         bText = True
+    Case DBTYPE_GUID
+        bGuid = True
     End Select
     If IsNull(vValue) Then
         Select Case lBaseOp
@@ -473,18 +477,30 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
     End If
     Select Case lBaseOp
     Case DBCOMPAREOPS_LT, DBCOMPAREOPS_LE, DBCOMPAREOPS_EQ, DBCOMPAREOPS_GE, DBCOMPAREOPS_GT, DBCOMPAREOPS_NE
-        If bText And Not bCaseSensitive Then
+        If bGuid Then
+            If Not TryParseGuid(CStr(vValue), uGuid) Then
+                pvBuildCondition = DB_E_CANTFILTER
+                Exit Function
+            End If
+            '--- equality also finds the GUID text of older databases
+            If lBaseOp = DBCOMPAREOPS_EQ Or lBaseOp = DBCOMPAREOPS_NE Then
+                sExpr = sColumn & " IN (" & pvAddParam(GetGuidBytes(uGuid), aParams, lParamCount) & ", " & _
+                    pvAddParam(GuidToString(uGuid), aParams, lParamCount) & ")"
+            Else
+                sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", vbNullString, " >= ", " > ") & pvAddParam(GetGuidBytes(uGuid), aParams, lParamCount)
+            End If
+        ElseIf bText And Not bCaseSensitive Then
             sExpr = STR_SORTKEY_FUNCTION & "(" & sColumn & ")" & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & _
                 STR_SORTKEY_FUNCTION & "(" & pvAddParam(vValue, aParams, lParamCount) & ")"
         Else
             sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & pvAddParam(vValue, aParams, lParamCount)
         End If
     Case DBCOMPAREOPS_BEGINSWITH, DBCOMPAREOPS_NOTBEGINSWITH
-        sPattern = pvGetGlobPattern(CStr(vValue), CaseSensitive:=bCaseSensitive) & "*"
-        sExpr = sColumn & " GLOB " & pvAddParam(sPattern, aParams, lParamCount)
+        sPattern = pvGetGlobPattern(CStr(vValue), CaseSensitive:=bCaseSensitive And Not bGuid) & "*"
+        sExpr = pvGetGlobExpr(sColumn, bGuid) & " GLOB " & pvAddParam(sPattern, aParams, lParamCount)
     Case DBCOMPAREOPS_CONTAINS, DBCOMPAREOPS_NOTCONTAINS
-        sPattern = "*" & pvGetGlobPattern(CStr(vValue), CaseSensitive:=bCaseSensitive) & "*"
-        sExpr = sColumn & " GLOB " & pvAddParam(sPattern, aParams, lParamCount)
+        sPattern = "*" & pvGetGlobPattern(CStr(vValue), CaseSensitive:=bCaseSensitive And Not bGuid) & "*"
+        sExpr = pvGetGlobExpr(sColumn, bGuid) & " GLOB " & pvAddParam(sPattern, aParams, lParamCount)
     Case Else
         pvBuildCondition = DB_E_BADCOMPAREOP
         Exit Function
@@ -594,6 +610,15 @@ Private Function pvGetGlobPattern(sText As String, ByVal CaseSensitive As Boolea
             End If
         End Select
     Next
+End Function
+
+'--- GUID columns match LIKE patterns on their {XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX} text
+Private Function pvGetGlobExpr(sColumn As String, ByVal bGuid As Boolean) As String
+    If bGuid Then
+        pvGetGlobExpr = STR_GUID_STR_FUNCTION & "(" & sColumn & ")"
+    Else
+        pvGetGlobExpr = sColumn
+    End If
 End Function
 
 '--- text sorts by the sort key of ADO's client cursor

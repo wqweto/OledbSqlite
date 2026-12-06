@@ -304,7 +304,7 @@ Private Function pvGetTypeDetails(uCol As UcsOsqColumn) As Variant
         pvGetTypeDetails = Array(CLng(uCol.Size), CLng(uCol.Size), Null, Null, Null)
     Case DBTYPE_DATE
         pvGetTypeDetails = Array(Null, Null, Null, Null, 0&)
-    Case DBTYPE_BOOL
+    Case DBTYPE_BOOL, DBTYPE_GUID
         pvGetTypeDetails = Array(Null, Null, Null, Null, Null)
     Case Else
         pvGetTypeDetails = Array(Null, Null, CLng(uCol.Precision), Null, Null)

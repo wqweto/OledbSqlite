@@ -517,6 +517,9 @@ Private Sub pvBindParams(ByVal hStmt As LongPtr, uParams As DBPARAMS, ByVal lSet
                 On Error GoTo 0
                 Err.Raise DB_E_ERRORSOCCURRED, , "Cannot convert the value of parameter " & uBinding.iOrdinal
             End If
+            If pvIsGuidParam(uBinding) Then
+                vValue = GetGuidBindValue(vValue)
+            End If
             lResult = SqliteBindVariant(hStmt, lStmtIndex, vValue)
             If lResult <> SQLITE_OK Then
                 On Error GoTo 0
@@ -525,6 +528,15 @@ Private Sub pvBindParams(ByVal hStmt As LongPtr, uParams As DBPARAMS, ByVal lSet
         End If
     Next
 End Sub
+
+'--- bound or declared (SetParameterInfo) as DBTYPE_GUID, its GUID text binds as the 16-byte blob of GUID columns
+Private Function pvIsGuidParam(uBinding As DBBINDING) As Boolean
+    If ((uBinding.wType And &HFFFF&) And Not DBTYPE_BYREF) = DBTYPE_GUID Then
+        pvIsGuidParam = True
+    ElseIf uBinding.iOrdinal >= 1 And uBinding.iOrdinal <= m_lParamCount Then
+        pvIsGuidParam = (GetTypeFromName(m_aParams(uBinding.iOrdinal - 1).TypeName) = DBTYPE_GUID)
+    End If
+End Function
 
 '--- True when only whitespace, semicolons and comments follow position lPos
 Private Function pvIsTailEmpty(ByVal lPos As Long) As Boolean
