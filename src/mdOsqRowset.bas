@@ -8,6 +8,7 @@ Attribute VB_Name = "mdOsqRowset"
 ' rowset exposes it under IRowset only (ucsIfcRowset alias). IRowsetChange
 ' and IRowsetUpdate share one too, immediate mode exposes IRowsetChange only.
 ' IRowsetIndex and IRowsetCurrentIndex share one for the integrated index.
+' IRowsetFind is exposed by keyset rowsets.
 '
 '=========================================================================
 Option Explicit
@@ -72,6 +73,8 @@ Public Sub RegisterRowsetVtables()
         pvAddr(AddressOf pvSetRange), _
         pvAddr(AddressOf pvGetIndex), _
         pvAddr(AddressOf pvSetIndex)
+    ComRegisterInterface ucsIfcRowsetFind, STR_IID_IRowsetFind, "IRowsetFind", _
+        pvAddr(AddressOf pvFindNextRow)
     ComRegisterInterface ucsIfcRowsetView, STR_IID_IRowsetView, "IRowsetView", _
         pvAddr(AddressOf pvCreateView), _
         pvAddr(AddressOf pvGetView)
@@ -441,6 +444,21 @@ Private Function pvUpdate(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByV
     Exit Function
 EH:
     pvUpdate = ComThunkError(STR_MODULE_NAME, "pvUpdate")
+End Function
+
+'=========================================================================
+' Interface IRowsetFind
+'=========================================================================
+
+Private Function pvFindNextRow(ByVal This As LongPtr, ByVal hChapter As LongPtr, ByVal hAccessor As LongPtr, ByVal pFindValue As LongPtr, ByVal CompareOp As Long, _
+            ByVal cbBookmark As LongPtr, ByVal pBookmark As LongPtr, ByVal lRowsOffset As LongPtr, ByVal cRows As LongPtr, ByVal pcRowsObtained As LongPtr, _
+            ByVal prghRows As LongPtr) As Long
+    On Error GoTo EH
+    pvFindNextRow = ComTrace("IRowsetFind.FindNextRow(chap " & hChapter & ", op " & CompareOp & ", bmk " & cbBookmark & ", offset " & lRowsOffset & ", " & cRows & ")", _
+        pvGetOwner(This).frFindNextRow(hChapter, hAccessor, pFindValue, CompareOp, cbBookmark, pBookmark, lRowsOffset, cRows, pcRowsObtained, prghRows))
+    Exit Function
+EH:
+    pvFindNextRow = ComThunkError(STR_MODULE_NAME, "pvFindNextRow")
 End Function
 
 '=========================================================================

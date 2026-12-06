@@ -113,6 +113,23 @@ Friend Sub frSetSpec(vSpec As Variant)
     m_bHasMatch = vSpec(12)
 End Sub
 
+'--- condition of an IRowsetFind criteria value on oRowset, built as a filter criteria (the view is not handed out)
+Friend Function frBuildFindCondition(oRowset As cOsqRowset, ByVal lOrdinal As Long, ByVal lOp As Long, vValue As Variant, aParams() As Variant, _
+            lParamCount As Long, sExpr As String) As Long
+    Const FUNC_NAME     As String = "frBuildFindCondition"
+    Dim bHasMatch       As Boolean
+
+    On Error GoTo EH
+    Set m_oRowset = oRowset
+    m_oRowset.frCopyColumnTypes m_aColumnTypes
+    frBuildFindCondition = pvBuildCondition(lOrdinal, lOp, vValue, aParams, lParamCount, bHasMatch, sExpr)
+    Set m_oRowset = Nothing
+    Exit Function
+EH:
+    Set m_oRowset = Nothing
+    frBuildFindCondition = ComError(FUNC_NAME)
+End Function
+
 '--- IViewChapter
 
 Friend Function frGetSpecification(ByVal riid As LongPtr, ByVal lRowsetPtr As LongPtr) As Long

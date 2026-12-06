@@ -56,6 +56,7 @@ Public Enum UcsOsqInterface
     ucsIfcRowsetUpdate
     ucsIfcRowsetResynch
     ucsIfcRowsetIndex
+    ucsIfcRowsetFind
     ucsIfcRowsetView
     ucsIfcChapteredRowset
     ucsIfcViewChapter

@@ -81,6 +81,7 @@ Public Sub Main()
     TestExtras
     TestServerFilter
     TestFtsFilter
+    TestFind
     TestChapterValues
     If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
         TestPerformance
@@ -1388,6 +1389,104 @@ End Function
 
 '--- every value of a filtered and sorted server recordset against a client one, also after edits through it,
 '--- RowCacheRows=200 keeps two cache blocks so the scattered rows of the sort reuse them all the time
+'--- rs.Find on a server-side recordset goes through IRowsetFind and finds the rows of the client cursor
+Private Sub TestFind()
+    Const FUNC_NAME     As String = "TestFind"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rsServer        As ADODB.Recordset
+    Dim rsClient        As ADODB.Recordset
+    Dim vFilter         As Variant
+    Dim vSort           As Variant
+    Dim vCase           As Variant
+    Dim dblStart        As Double
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("find", "CREATE TABLE f (id INTEGER PRIMARY KEY, Code VARCHAR(20), Name VARCHAR(100), Amount INTEGER);" & _
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) " & _
+        "INSERT INTO f SELECT i, 'C' || i, CASE WHEN i % 5 = 0 THEN NULL ELSE 'Иван ' || (i * 37 % 100) END, i % 17 FROM n")
+    Set cn = pvOpenConnection(sFile)
+    Set rsServer = pvOpenFilterTable(cn, adUseServer, adLockOptimistic)
+    Set rsClient = pvOpenFilterTable(cn, adUseClient, adLockBatchOptimistic)
+    '--- rows deleted on the server rowset are skipped, the client cursor drops them locally
+    rsServer.Find "id = 7"
+    rsServer.Delete
+    rsServer.Find "id = 8", Start:=adBookmarkFirst
+    rsServer.Delete
+    rsClient.Find "id = 7"
+    rsClient.Delete adAffectCurrent
+    rsClient.Find "id = 8", Start:=adBookmarkFirst
+    rsClient.Delete adAffectCurrent
+    For Each vFilter In Array(vbNullString, "Amount < 10")
+        For Each vSort In Array(vbNullString, "Name DESC, id")
+            rsServer.Filter = IIf(LenB(vFilter) <> 0, vFilter, adFilterNone)
+            rsClient.Filter = IIf(LenB(vFilter) <> 0, vFilter, adFilterNone)
+            rsServer.Sort = vSort
+            rsClient.Sort = vSort
+            For Each vCase In Array("Name = 'иван 7'", "Name LIKE 'иван 1*'", "Name LIKE '*ан 9*'", "Amount >= 15", "Amount <> 3", "Code = 'C2999'", _
+                    "Name = 'none'", "id = 9", "id > 2990")
+                TraceLog "=== " & FUNC_NAME & " " & vFilter & " | " & vSort & " | " & vCase
+                AssertEqual pvFindIds(rsClient, CStr(vCase)), pvFindIds(rsServer, CStr(vCase)), vFilter & " | " & vSort & " | " & vCase
+            Next
+        Next
+    Next
+    '--- a seek in SQL from the start row, not a walk of the rows
+    rsServer.Filter = adFilterNone
+    rsServer.Sort = vbNullString
+    dblStart = Timer
+    rsServer.MoveFirst
+    rsServer.Find "Code = 'C2999'"
+    TestLog "  find last row: " & Format$(Timer - dblStart, "0.000") & " s"
+    AssertEqual 2999, rsServer!id.Value, "find last row"
+    rsServer.Close
+    rsClient.CancelBatch
+    rsClient.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- ids found by a forward Find, two Finds of the next ones, a backward Find from the last row and a Find from a bookmark
+Private Function pvFindIds(rs As ADODB.Recordset, sCriteria As String) As String
+    Dim vBookmark       As Variant
+    Dim lIdx            As Long
+
+    rs.MoveFirst
+    rs.Find sCriteria
+    pvFindIds = pvGetFoundId(rs)
+    For lIdx = 1 To 2
+        If Not rs.EOF Then
+            rs.Find sCriteria, SkipRecords:=1
+            pvFindIds = pvFindIds & "," & pvGetFoundId(rs)
+        End If
+    Next
+    rs.MoveLast
+    rs.Find sCriteria, SearchDirection:=adSearchBackward
+    pvFindIds = pvFindIds & "|" & pvGetFoundId(rs)
+    If Not rs.BOF Then
+        rs.Find sCriteria, SkipRecords:=1, SearchDirection:=adSearchBackward
+        pvFindIds = pvFindIds & "," & pvGetFoundId(rs)
+    End If
+    rs.MoveFirst
+    rs.Move 5
+    vBookmark = rs.Bookmark
+    rs.MoveLast
+    rs.Find sCriteria, Start:=vBookmark
+    pvFindIds = pvFindIds & "|" & pvGetFoundId(rs)
+End Function
+
+Private Function pvGetFoundId(rs As ADODB.Recordset) As String
+    If rs.EOF Then
+        pvGetFoundId = "EOF"
+    ElseIf rs.BOF Then
+        pvGetFoundId = "BOF"
+    Else
+        pvGetFoundId = rs!id.Value
+    End If
+End Function
+
 Private Sub TestChapterValues()
     Const FUNC_NAME     As String = "TestChapterValues"
     Dim sSql            As String

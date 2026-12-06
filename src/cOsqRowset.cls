@@ -982,6 +982,93 @@ EH:
     frGetRowsAtRatio = ComError(FUNC_NAME)
 End Function
 
+'--- IRowsetFind
+
+'--- rows from the first one matching the criteria value of the single binding of hAccessor, the condition is the one of a
+'--- filter, a keyset in rowid order seeks it in SQL from the start row, else the sorted rowids of all matches are looked up by rank
+Friend Function frFindNextRow(ByVal hChapter As LongPtr, ByVal hAccessor As LongPtr, ByVal lValuePtr As LongPtr, ByVal lOp As Long, ByVal lSize As LongPtr, _
+            ByVal lBookmarkPtr As LongPtr, ByVal lOffset As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
+    Const FUNC_NAME     As String = "frFindNextRow"
+    Dim lChap           As Long
+    Dim uBinding        As DBBINDING
+    Dim vValue          As Variant
+    Dim aParams()       As Variant
+    Dim oView           As cOsqView
+    Dim lParamCount     As Long
+    Dim sExpr           As String
+    Dim lStep           As Long
+    Dim lRank           As Long
+    Dim lFound          As Long
+
+    On Error GoTo EH
+    If lObtainedPtr = 0 Or lRowsPtr = 0 Or lValuePtr = 0 Then
+        frFindNextRow = E_INVALIDARG
+        Exit Function
+    End If
+    Call ApiPokePtr(lObtainedPtr, 0)
+    frFindNextRow = pvGetChapterIndex(hChapter, lChap)
+    If frFindNextRow < 0 Then
+        Exit Function
+    End If
+    If Not m_oAccessors.frIsValid(hAccessor) Then
+        frFindNextRow = DB_E_BADACCESSORHANDLE
+        Exit Function
+    End If
+    If (m_oAccessors.frFlags(hAccessor) And DBACCESSOR_ROWDATA) = 0 Then
+        frFindNextRow = DB_E_BADACCESSORTYPE
+        Exit Function
+    End If
+    If m_oAccessors.frBindingCount(hAccessor) <> 1 Then
+        frFindNextRow = DB_E_BADBINDINFO
+        Exit Function
+    End If
+    m_oAccessors.frGetBinding hAccessor, 0, uBinding
+    If GetBindingValue(uBinding, lValuePtr, vValue) <> DBSTATUS_S_OK Then
+        frFindNextRow = DB_E_BADBINDINFO
+        Exit Function
+    End If
+    ReDim aParams(0 To 7) As Variant
+    Set oView = New cOsqView
+    frFindNextRow = oView.frBuildFindCondition(Me, uBinding.iOrdinal, lOp, vValue, aParams, lParamCount, sExpr)
+    Set oView = Nothing
+    If frFindNextRow < 0 Then
+        Exit Function
+    End If
+    If LenB(sExpr) = 0 Then
+        sExpr = "1"
+    End If
+    lStep = IIf(lCount < 0, -1, 1)
+    If lSize = 0 Then
+        '--- without a bookmark the search starts at the next fetch position as GetNextRows does
+        If lChap >= 0 Then
+            lRank = m_aChapters(lChap).FetchRank + lOffset
+        Else
+            lRank = m_lFetchPos - pvCountDeletedBefore(m_lFetchPos + 1) + lOffset
+        End If
+        If lStep > 0 Then
+            lRank = lRank + 1
+        End If
+    Else
+        frFindNextRow = pvGetBookmarkRank(lChap, lSize, lBookmarkPtr, lOffset, lRank)
+        If frFindNextRow < 0 Then
+            Exit Function
+        End If
+    End If
+    If lCount = 0 Then
+        Exit Function
+    End If
+    lFound = pvFindRank(lChap, lRank, lStep, sExpr, aParams, lParamCount)
+    If lFound = 0 Then
+        frFindNextRow = DB_S_ENDOFROWSET
+    Else
+        frFindNextRow = pvFetchKeyset(lChap, lFound, lCount, lObtainedPtr, lRowsPtr)
+    End If
+    pvSetFetchRank lChap, lFound, lCount, ApiDerefPtr(lObtainedPtr), lRowsPtr
+    Exit Function
+EH:
+    frFindNextRow = ComError(FUNC_NAME)
+End Function
+
 '--- IRowsetView
 
 Friend Function frCreateView(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal lViewPtr As LongPtr) As Long
@@ -2130,7 +2217,7 @@ Private Sub pvFixProps()
     With m_oProps
         For Each vID In Array(DBPROP_BOOKMARKS, DBPROP_CANFETCHBACKWARDS, DBPROP_CANSCROLLBACKWARDS, DBPROP_IRowsetLocate, DBPROP_IRowsetScroll, _
                 DBPROP_IRowsetIdentity, DBPROP_ORDEREDBOOKMARKS, DBPROP_QUICKRESTART, DBPROP_BOOKMARKSKIPPED, DBPROP_IRowsetResynch, _
-                DBPROP_IRowsetView, DBPROP_IChapteredRowset)
+                DBPROP_IRowsetView, DBPROP_IChapteredRowset, DBPROP_IRowsetFind)
             .frFix ucsPsRowset, vID, bKeyset
         Next
         For Each vID In Array(DBPROP_IRowsetChange, DBPROP_OWNINSERT, DBPROP_OWNUPDATEDELETE, DBPROP_CHANGEINSERTEDROWS, DBPROP_REMOVEDELETED)
@@ -2140,7 +2227,7 @@ Private Sub pvFixProps()
         .frFix ucsPsRowset, DBPROP_IColumnsRowset, (m_eMode = ucsRsmForward And Not m_bStatic)
         .frFix ucsPsRowset, DBPROP_IRowsetIndex, m_bIndexable
         .frFix ucsPsRowset, DBPROP_IRowsetCurrentIndex, m_bIndexable
-        For Each vID In Array(DBPROP_IRowsetRefresh, DBPROP_IRowsetFind, _
+        For Each vID In Array(DBPROP_IRowsetRefresh, _
                 DBPROP_IRowsetBookmark, DBPROP_IConnectionPointContainer, _
                 DBPROP_ISequentialStream, DBPROP_IStream, DBPROP_IStorage, DBPROP_ILockBytes, DBPROP_IMultipleResults, _
                 DBPROP_OTHERINSERT, DBPROP_LITERALBOOKMARKS, DBPROP_LITERALIDENTITY, DBPROP_MAYWRITECOLUMN)
@@ -2162,13 +2249,14 @@ Private Sub pvCreateHeader()
     If m_bUpdatable Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
             ucsIfcRowsetInfo, ucsIfcRowsetIdentity, IIf(m_bDeferred, ucsIfcRowsetUpdate, ucsIfcRowsetChange), ucsIfcRowsetResynch, ucsIfcRowsetIndex, _
-            ucsIfcRowsetView, ucsIfcChapteredRowset, ucsIfcSupportErrorInfo))
+            ucsIfcRowsetFind, ucsIfcRowsetView, ucsIfcChapteredRowset, ucsIfcSupportErrorInfo))
     ElseIf m_bIndexable Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
-            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcRowsetIndex, ucsIfcRowsetView, ucsIfcChapteredRowset, ucsIfcSupportErrorInfo))
+            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcRowsetIndex, ucsIfcRowsetFind, ucsIfcRowsetView, ucsIfcChapteredRowset, _
+            ucsIfcSupportErrorInfo))
     ElseIf m_eMode = ucsRsmKeyset Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowsetScroll, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
-            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcRowsetView, ucsIfcChapteredRowset, ucsIfcSupportErrorInfo))
+            ucsIfcRowsetInfo, ucsIfcRowsetIdentity, ucsIfcRowsetResynch, ucsIfcRowsetFind, ucsIfcRowsetView, ucsIfcChapteredRowset, ucsIfcSupportErrorInfo))
     ElseIf m_bStatic Then
         m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcRowset, ucsIfcRowsetAccessor, ucsIfcRowsetColumnsInfo, ucsIfcRowsetConvertType, _
             ucsIfcRowsetInfo, ucsIfcSupportErrorInfo))
@@ -2850,6 +2938,133 @@ Private Function pvFetchKeyset(ByVal lChap As Long, ByVal lStart As Long, ByVal 
 End Function
 
 '--- rows of chapter lChap, for -1 rows of the keyset not deleted through this rowset
+'--- rank of the first row from lRank on in direction lStep that matches sExpr, 0 when there is none
+Private Function pvFindRank(ByVal lChap As Long, ByVal lRank As Long, ByVal lStep As Long, sExpr As String, aParams() As Variant, ByVal lParamCount As Long) As Long
+    Const FUNC_NAME     As String = "pvFindRank"
+    Dim lRows           As Long
+    Dim lPos            As Long
+    Dim bSeek           As Boolean
+    Dim sSql            As String
+    Dim hDb             As LongPtr
+    Dim hStmt           As LongPtr
+    Dim lIdx            As Long
+    Dim lResult         As Long
+    Dim aMatches()      As Currency
+    Dim lMatchCount     As Long
+
+    On Error GoTo EH
+    lRows = pvGetRowCount(lChap)
+    If lRank < 1 Or lRank > lRows Then
+        Exit Function
+    End If
+    lPos = pvGetRankPos(lChap, lRank)
+    '--- keys loaded in rowid order and not reordered by an index, an insert or a changed rowid
+    If lChap < 0 Then
+        If m_lKeyIndexVersion <> m_lKeysVersion Then
+            pvBuildKeyIndex
+        End If
+        bSeek = m_bKeysAscending
+    End If
+    sSql = "SELECT " & m_sRowid & " FROM " & m_sTableSql & " WHERE (" & sExpr & ")"
+    If bSeek Then
+        sSql = sSql & " AND " & m_sRowid & IIf(lStep > 0, " >= ?", " <= ?") & lParamCount + 1 & " ORDER BY " & m_sRowid & IIf(lStep > 0, vbNullString, " DESC")
+    Else
+        sSql = sSql & " ORDER BY " & m_sRowid
+    End If
+    If TraceEnabled() Then
+        TraceLog "    find " & sSql
+    End If
+    hDb = m_oSession.frDbHandle
+    hStmt = SqlitePrepare(hDb, sSql)
+    For lIdx = 0 To lParamCount - 1
+        lResult = SqliteBindVariant(hStmt, lIdx + 1, aParams(lIdx))
+        If lResult <> SQLITE_OK Then
+            SqliteFinalize hStmt
+            On Error GoTo 0
+            Err.Raise SqliteGetHResult(lResult), , SqliteGetError(hDb, lResult)
+        End If
+    Next
+    If bSeek Then
+        '--- rows of other connections are not in the keyset and own deleted rows are skipped
+        Call stub_sqlite3_bind_int64(hStmt, lParamCount + 1, m_aKeys(lPos - 1))
+        Do While SqliteStep(hDb, hStmt)
+            lPos = pvFindKeyPos(stub_sqlite3_column_int64(hStmt, 0))
+            If lPos > 0 Then
+                If Not pvIsDeletedPos(lPos) Then
+                    pvFindRank = lPos - pvCountDeletedBefore(lPos)
+                    Exit Do
+                End If
+            End If
+        Loop
+    Else
+        ReDim aMatches(0 To 1023) As Currency
+        Do While SqliteStep(hDb, hStmt)
+            If lMatchCount > UBound(aMatches) Then
+                ReDim Preserve aMatches(0 To 2 * lMatchCount - 1) As Currency
+            End If
+            aMatches(lMatchCount) = stub_sqlite3_column_int64(hStmt, 0)
+            lMatchCount = lMatchCount + 1
+        Loop
+        If lMatchCount > 0 Then
+            Do While lRank >= 1 And lRank <= lRows
+                lPos = pvGetRankPos(lChap, lRank)
+                If pvHasKey(aMatches, lMatchCount, m_aKeys(lPos - 1)) Then
+                    pvFindRank = lRank
+                    Exit Do
+                End If
+                lRank = lRank + lStep
+            Loop
+        End If
+    End If
+    SqliteFinalize hStmt
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
+
+
+Private Function pvHasKey(aKeys() As Currency, ByVal lCount As Long, ByVal cyKey As Currency) As Boolean
+    Dim lLow            As Long
+    Dim lHigh           As Long
+    Dim lMid            As Long
+
+    lHigh = lCount - 1
+    Do While lLow <= lHigh
+        lMid = (lLow + lHigh) \ 2
+        If aKeys(lMid) < cyKey Then
+            lLow = lMid + 1
+        ElseIf aKeys(lMid) > cyKey Then
+            lHigh = lMid - 1
+        Else
+            pvHasKey = True
+            Exit Function
+        End If
+    Loop
+End Function
+
+'--- the next fetch position after lObtained rows fetched from rank lFound in the direction of lCount, as GetNextRows leaves it
+Private Sub pvSetFetchRank(ByVal lChap As Long, ByVal lFound As Long, ByVal lCount As Long, ByVal lObtained As Long, ByVal lRowsPtr As LongPtr)
+    Dim hRow            As LongPtr
+
+    If lChap >= 0 Then
+        If lObtained = 0 Then
+            m_aChapters(lChap).FetchRank = IIf(lCount > 0, m_aChapters(lChap).Count, 0)
+        ElseIf lCount > 0 Then
+            m_aChapters(lChap).FetchRank = lFound - 1 + lObtained
+        Else
+            m_aChapters(lChap).FetchRank = lFound - lObtained
+        End If
+    ElseIf lObtained > 0 Then
+        hRow = ApiDerefPtr(ApiDerefPtr(lRowsPtr) + (lObtained - 1) * PTR_SIZE)
+        m_lFetchPos = m_aRows(hRow - 1).Position + IIf(lCount > 0, 0, -1)
+    ElseIf lCount > 0 Then
+        m_lFetchPos = m_lKeyCount
+    Else
+        m_lFetchPos = 0
+    End If
+End Sub
+
 Private Function pvGetRowCount(ByVal lChap As Long) As Long
     If lChap >= 0 Then
         pvGetRowCount = m_aChapters(lChap).Count
