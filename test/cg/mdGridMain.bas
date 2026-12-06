@@ -3,8 +3,8 @@ Attribute VB_Name = "mdGridMain"
 '
 ' OledbSqlite
 ' GridEX test startup: /auto loads both cursor locations, runs a few quick
-' filters, writes bin\gridtest.log and quits unless /stay is given, /meik
-' loads the contragents of bin\test_meik.db instead of bin\test_alda.db,
+' filters, writes bin\gridtest.log and quits unless /stay is given, /db2
+' loads the contragents of bin\test_db2.db instead of bin\test_db1.db,
 ' /cachemb:N sets CacheSizeMB of the connection, /filter:text (or
 ' "/filter:text with spaces") is the quick filter of the first load
 '
@@ -35,10 +35,10 @@ Public Sub Main()
     InitCommonControls
     aArgs = SplitArgs(Command$)
     bAuto = pvHasArg(aArgs, "auto")
-    If pvHasArg(aArgs, "meik") Then
-        sDbFile = App.Path & "\test_meik.db"
+    If pvHasArg(aArgs, "db2") Then
+        sDbFile = App.Path & "\test_db2.db"
     Else
-        sDbFile = App.Path & "\test_alda.db"
+        sDbFile = App.Path & "\test_db1.db"
     End If
     lCacheSizeMB = Val(pvGetArgValue(aArgs, "cachemb"))
     sFilter = pvGetArgValue(aArgs, "filter")

@@ -1,7 +1,7 @@
 VERSION 5.00
 Object = "{E684D8A3-716C-4E59-AA94-7144C04B0074}#1.1#0"; "GridEX20.ocx"
 Begin VB.Form frmGridTest 
-   Caption         =   "OledbSqlite - GridEX Контрагенти"
+   Caption         =   "OledbSqlite - GridEX Contragents"
    ClientHeight    =   7200
    ClientLeft      =   60
    ClientTop       =   408
@@ -35,7 +35,7 @@ Begin VB.Form frmGridTest
       Width           =   900
    End
    Begin VB.CheckBox chkAllColumns 
-      Caption         =   "Всички колони"
+      Caption         =   "All columns"
       Height          =   312
       Left            =   5940
       TabIndex        =   5
@@ -43,7 +43,7 @@ Begin VB.Form frmGridTest
       Width           =   1500
    End
    Begin VB.CheckBox chkGroup 
-      Caption         =   "Групиране"
+      Caption         =   "Grouping"
       Height          =   312
       Left            =   7500
       TabIndex        =   6
@@ -52,7 +52,7 @@ Begin VB.Form frmGridTest
       Width           =   1260
    End
    Begin VB.CommandButton cmdLoad 
-      Caption         =   "Зареди"
+      Caption         =   "Load"
       Default         =   -1  'True
       Height          =   336
       Left            =   8880
@@ -108,7 +108,7 @@ Begin VB.Form frmGridTest
       Width           =   11832
    End
    Begin VB.Label labFilter 
-      Caption         =   "Филтър:"
+      Caption         =   "Filter:"
       Height          =   252
       Left            =   84
       TabIndex        =   0
@@ -151,8 +151,8 @@ Private Const STR_FIELD_ID              As String = "ID"
 Private Const STR_TAG_VISIBLE           As String = "visible"
 Private Const STR_FIELD_GROUP           As String = "DimValueName"
 Private Const STR_FIELD_TYPE            As String = "CgTypeName"
-Private Const STR_DB_MEIK               As String = "Meik"
-Private Const STR_DB_ALDA               As String = "Alda"
+Private Const STR_DB_FIRST              As String = "DB1"
+Private Const STR_DB_SECOND             As String = "DB2"
 Private Const LNG_MARGIN                As Long = 84
 
 Private m_oFactory                  As cSqliteFactory
@@ -182,8 +182,8 @@ Friend Sub frInit(sDbFile As String, sLogFile As String, Optional ByVal CacheSiz
         End If
     End If
     Set m_oFactory = New cSqliteFactory
-    cboDb.AddItem STR_DB_ALDA
-    cboDb.AddItem STR_DB_MEIK
+    cboDb.AddItem STR_DB_FIRST
+    cboDb.AddItem STR_DB_SECOND
     For lIdx = 0 To cboDb.ListCount - 1
         If StrComp(pvGetDbFile(cboDb.List(lIdx)), m_sDbFile, vbTextCompare) = 0 Then
             cboDb.ListIndex = lIdx
@@ -504,53 +504,53 @@ Private Sub pvInitColumns()
         .SortKeys.Clear
         .Groups.Clear
     End With
-    pvAddColumn "Code", 1000, "Код", Numeric:=True
-    pvAddColumn "Name", 4000, "Име", Visible:=True
-    pvAddColumn "CgTypeName", 2000, "Тип"
-    pvAddColumn "TaxNo", 1000, "ДДС No.", Visible:=True
-    pvAddColumn "Bulstat", 1000, "Ид. No.", Visible:=True
-    pvAddColumn "DvskNo", 1000, "Ветеринарен рег. No."
-    pvAddColumn "Address", 2000, "Адрес", Visible:=True
-    pvAddColumn "CorrespAddress", 2000, "Адрес за кореспонденция"
-    pvAddColumn "CountryName", 2000, "Държава"
-    pvAddColumn "CityName", 1000, "Град/населено място"
-    pvAddColumn "PostalCode", 800, "Пощенски код"
-    pvAddColumn "DeliveryAddress", 2000, "Адрес на доставка"
-    pvAddColumn "CreditLimitation", 800, "Кредитен лимит", Numeric:=True, RightAlign:=True, Format:="#,##0.00"
-    pvAddColumn "InvDaysPostponePmt", 800, "Дни за отложено плащане при продажба", Numeric:=True, RightAlign:=True, Format:="#,##0"
-    pvAddColumn "SupDaysPostponePmt", 800, "Дни за отложено плащане при покупка", Numeric:=True, RightAlign:=True, Format:="#,##0"
-    pvAddColumn "Phone", 1000, "Телефони"
-    pvAddColumn "Fax", 1000, "Факс"
-    pvAddColumn "Email", 1000, "Ел. пощи"
-    pvAddColumn "WebAddress", 1000, "Адрес в интернет (URL)"
-    pvAddColumn "PrsOspName", 2000, "Търговец"
-    pvAddColumn "PriceListName", 2000, "Ценова листа"
-    pvAddColumn "DiscountName", 2000, "Схема ТО"
-    pvAddColumn "BonusDiscountName", 2000, "Схема ТО бонус за период"
-    pvAddColumn "BonusName", 2000, "Схема бонус точки"
-    pvAddColumn "FltCategories", 2000, "Филтрирани дименсии"
-    pvAddColumn "InvCgOwnName", 2000, "Издател при фактуриране"
-    pvAddColumn "DefMolName", 2000, "МОЛ по подразбиране"
-    pvAddColumn "DefMolEgn", 1000, "ЕГН на МОЛ по подразбиране"
-    pvAddColumn "IsEmployee", 600, "Свързан служител", CheckBox:=True
-    pvAddColumn "WayOfPayment", 1000, "Начин на плащане"
-    pvAddColumn "ContactName", 2000, "Лице за контакт"
-    pvAddColumn "ContactEmail", 1000, "Ел. поща на лицето за контакт"
-    pvAddColumn "NumAttachments", 800, "Брой прикачени файлове", Numeric:=True, RightAlign:=True
-    pvAddColumn "NumDeps", 800, "Брой обекти", Numeric:=True, RightAlign:=True
-    pvAddColumn "MaxDaysInArrears", 800, "Просрочени дни задължения за забрана на продажби и заявки", Numeric:=True, RightAlign:=True
-    pvAddColumn "License", 1000, "Лиценз No."
-    pvAddColumn "LicenseMi", 1000, "Лиценз МИ No."
-    pvAddColumn "PosCards", 2000, "Клиентски карти"
-    pvAddColumn "LoginNames", 2000, "Достъп от потребители"
-    pvAddColumn "Note", 2000, "Забележка"
-    pvAddColumn "IsActive", 600, "Активен", Visible:=True, CheckBox:=True
-    pvAddColumn "DimValueName", 2000, "Група"
-    pvAddColumn "Code2", 1000, "Допълнителен код", Numeric:=True
-    pvAddColumn "Name2", 2000, "Допълнително име"
-    pvAddColumn "Address2", 2000, "Допълнителен адрес"
-    pvAddColumn "CgForInvoiceName", 2000, "Контрагент за фактуриране"
-    pvAddColumn "RequiredInvDoc", 800, "Данъчен документ"
+    pvAddColumn "Code", 1000, "Code", Numeric:=True
+    pvAddColumn "Name", 4000, "Name", Visible:=True
+    pvAddColumn "CgTypeName", 2000, "Type"
+    pvAddColumn "TaxNo", 1000, "VAT No.", Visible:=True
+    pvAddColumn "Bulstat", 1000, "ID No.", Visible:=True
+    pvAddColumn "DvskNo", 1000, "Veterinary reg. No."
+    pvAddColumn "Address", 2000, "Address", Visible:=True
+    pvAddColumn "CorrespAddress", 2000, "Correspondence address"
+    pvAddColumn "CountryName", 2000, "Country"
+    pvAddColumn "CityName", 1000, "City/town"
+    pvAddColumn "PostalCode", 800, "Postal code"
+    pvAddColumn "DeliveryAddress", 2000, "Delivery address"
+    pvAddColumn "CreditLimitation", 800, "Credit limit", Numeric:=True, RightAlign:=True, Format:="#,##0.00"
+    pvAddColumn "InvDaysPostponePmt", 800, "Payment deferral days on sale", Numeric:=True, RightAlign:=True, Format:="#,##0"
+    pvAddColumn "SupDaysPostponePmt", 800, "Payment deferral days on purchase", Numeric:=True, RightAlign:=True, Format:="#,##0"
+    pvAddColumn "Phone", 1000, "Phones"
+    pvAddColumn "Fax", 1000, "Fax"
+    pvAddColumn "Email", 1000, "Emails"
+    pvAddColumn "WebAddress", 1000, "Web address (URL)"
+    pvAddColumn "PrsOspName", 2000, "Sales rep"
+    pvAddColumn "PriceListName", 2000, "Price list"
+    pvAddColumn "DiscountName", 2000, "Discount scheme"
+    pvAddColumn "BonusDiscountName", 2000, "Period bonus discount scheme"
+    pvAddColumn "BonusName", 2000, "Bonus points scheme"
+    pvAddColumn "FltCategories", 2000, "Filtered dimensions"
+    pvAddColumn "InvCgOwnName", 2000, "Invoice issuer"
+    pvAddColumn "DefMolName", 2000, "Default accountable person"
+    pvAddColumn "DefMolEgn", 1000, "Default accountable person ID"
+    pvAddColumn "IsEmployee", 600, "Related employee", CheckBox:=True
+    pvAddColumn "WayOfPayment", 1000, "Payment method"
+    pvAddColumn "ContactName", 2000, "Contact person"
+    pvAddColumn "ContactEmail", 1000, "Contact person email"
+    pvAddColumn "NumAttachments", 800, "Attachments", Numeric:=True, RightAlign:=True
+    pvAddColumn "NumDeps", 800, "Sites", Numeric:=True, RightAlign:=True
+    pvAddColumn "MaxDaysInArrears", 800, "Overdue days blocking sales and orders", Numeric:=True, RightAlign:=True
+    pvAddColumn "License", 1000, "License No."
+    pvAddColumn "LicenseMi", 1000, "MI license No."
+    pvAddColumn "PosCards", 2000, "Customer cards"
+    pvAddColumn "LoginNames", 2000, "User access"
+    pvAddColumn "Note", 2000, "Note"
+    pvAddColumn "IsActive", 600, "Active", Visible:=True, CheckBox:=True
+    pvAddColumn "DimValueName", 2000, "Group"
+    pvAddColumn "Code2", 1000, "Additional code", Numeric:=True
+    pvAddColumn "Name2", 2000, "Additional name"
+    pvAddColumn "Address2", 2000, "Additional address"
+    pvAddColumn "CgForInvoiceName", 2000, "Invoicing contragent"
+    pvAddColumn "RequiredInvDoc", 800, "Tax document"
     With geList
         .GroupByBoxVisible = (chkGroup.Value = vbChecked)
         '--- the form opens grouped by type and sorted by name, loads keep the groups and sort keys of the user

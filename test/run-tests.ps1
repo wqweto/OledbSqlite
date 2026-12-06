@@ -8,6 +8,7 @@ param(
     [switch]$FtsBuild,
     [int]$MemScan = 0,
     [int]$CacheMB = 0,
+    [string]$SqlDatabase = '',
     [switch]$Cobj,
     [int]$ChapterCase = 0,
     [int]$TimeoutSec = 120,
@@ -65,6 +66,7 @@ if ($NameScan) { $cdbArgs += ' /namescan' }
 if ($FtsBuild) { $cdbArgs += ' /ftsbuild' }
 if ($MemScan) { $cdbArgs += " /memscan:$MemScan" }
 if ($CacheMB) { $cdbArgs += " /cachemb:$CacheMB" }
+if ($SqlDatabase) { $cdbArgs += " /sqldb:$SqlDatabase" }
 if ($PageHeap) { & $gflags /p /enable OledbSqliteTest.exe /full | Out-Null }
 $cobjDir = Join-Path $root 'cobj'
 $cobjDll = Join-Path $cobjDir 'winsqlite3.dll'

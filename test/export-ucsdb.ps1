@@ -1,18 +1,18 @@
 param(
     [string]$Server = 'UCSDB',
-    [string]$Database = 'Dreem20_Meik_2026_11_28',
+    [Parameter(Mandatory)][string]$Database,
     [datetime]$ToDate = '2026-11-28',
     [string]$Sqlite = 'C:\msys64\ucrt64\bin\sqlite3.exe',
     [int]$TimeoutSec = 900
 )
 # Copies the results of usp_nom_Get_Contragents (all 27 parameters NULL) and
 # usp_inv_Get_Documents (the 3 months up to -ToDate) from SQL Server into
-# bin\test_meik.db as tables contragents and documents (one table per result set).
+# bin\test_db2.db as tables contragents and documents (one table per result set).
 # The database holds customer data: *.db stays out of git.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
-$outFile = Join-Path $root 'bin\test_meik.db'
+$outFile = Join-Path $root 'bin\test_db2.db'
 $inv = [Globalization.CultureInfo]::InvariantCulture
 
 function Get-SqliteType($row) {

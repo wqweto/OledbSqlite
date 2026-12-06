@@ -65,7 +65,7 @@ Public Sub Main()
     End If
     lCase = Val(pvGetArgValue(aArgs, "memscan"))
     If lCase > 0 Then
-        TestMemScan lCase, CacheSizeMB:=Val(pvGetArgValue(aArgs, "cachemb"))
+        TestMemScan lCase, CacheSizeMB:=Val(pvGetArgValue(aArgs, "cachemb")), SqlDatabase:=pvGetArgValue(aArgs, "sqldb")
         TestFinish
         Exit Sub
     End If
@@ -1800,7 +1800,7 @@ Private Function pvGetIds(rs As ADODB.Recordset) As String
     pvGetIds = pvFieldValues(rs, "id", 100)
 End Function
 
-'--- filtered and sorted server recordset of bin\test_meik.db contragents read as GridEX loads it: CacheSize 1,
+'--- filtered and sorted server recordset of bin\test_db2.db contragents read as GridEX loads it: CacheSize 1,
 '--- MoveFirst/MoveNext to EOF reading every field, /chapscan:N runs case N only
 Private Sub TestChapterScan(Optional ByVal OnlyCase As Long)
     Const FUNC_NAME     As String = "TestChapterScan"
@@ -1818,7 +1818,7 @@ Private Sub TestChapterScan(Optional ByVal OnlyCase As Long)
 
     On Error GoTo EH
     TestBegin FUNC_NAME
-    sFile = App.Path & "\test_meik.db"
+    sFile = App.Path & "\test_db2.db"
     If LenB(Dir$(sFile)) = 0 Then
         TestLog "  skipped: no " & sFile
         Exit Sub
@@ -1870,9 +1870,9 @@ EH:
     TestError FUNC_NAME
 End Sub
 
-'--- fetch time and memory of Meik's contragents in a client recordset of usp_nom_Get_Contragents on UCSDB through SQLOLEDB (1), in a
-'--- client recordset of bin\test_meik.db (2) and in a server one of it with the temp FTS index of a filter (3), /memscan:N
-Private Sub TestMemScan(ByVal lCase As Long, Optional ByVal CacheSizeMB As Long)
+'--- fetch time and memory of contragents in a client recordset of usp_nom_Get_Contragents on UCSDB (/sqldb:name) through SQLOLEDB (1),
+'--- in a client recordset of bin\test_db2.db (2) and in a server one of it with the temp FTS index of a filter (3), /memscan:N
+Private Sub TestMemScan(ByVal lCase As Long, Optional ByVal CacheSizeMB As Long, Optional SqlDatabase As String)
     Const FUNC_NAME     As String = "TestMemScan"
     Dim cn              As ADODB.Connection
     Dim cmd             As ADODB.Command
@@ -1887,12 +1887,16 @@ Private Sub TestMemScan(ByVal lCase As Long, Optional ByVal CacheSizeMB As Long)
     On Error GoTo EH
     TestBegin FUNC_NAME & " " & lCase & IIf(CacheSizeMB > 0, ", CacheSizeMB=" & CacheSizeMB, vbNullString)
     pvLogMemory "  start"
-    sFile = App.Path & "\test_meik.db"
+    sFile = App.Path & "\test_db2.db"
     Set rs = New ADODB.Recordset
     Select Case lCase
     Case 1
+        If LenB(SqlDatabase) = 0 Then
+            TestLog "  skipped: no /sqldb:name"
+            Exit Sub
+        End If
         Set cn = New ADODB.Connection
-        cn.Open "Provider=SQLOLEDB;Data Source=UCSDB;Initial Catalog=Dreem20_Meik_2026_11_28;Integrated Security=SSPI;Application Name=OledbSqliteTest"
+        cn.Open "Provider=SQLOLEDB;Data Source=UCSDB;Initial Catalog=" & SqlDatabase & ";Integrated Security=SSPI;Application Name=OledbSqliteTest"
         pvLogMemory "  connected"
         Set cmd = New ADODB.Command
         Set cmd.ActiveConnection = cn
@@ -1949,7 +1953,7 @@ EH:
     TestError FUNC_NAME
 End Sub
 
-'--- the first MATCH(*: ...) filter of the grid on bin\test_alda.db and bin\test_meik.db contragents, which builds the
+'--- the first MATCH(*: ...) filter of the grid on bin\test_db1.db and bin\test_db2.db contragents, which builds the
 '--- temp FTS index, against a second one reusing it, /ftsbuild
 Private Sub TestFtsBuild()
     Const FUNC_NAME     As String = "TestFtsBuild"
@@ -1963,7 +1967,7 @@ Private Sub TestFtsBuild()
 
     On Error GoTo EH
     TestBegin FUNC_NAME
-    For Each vDb In Array("alda", "meik")
+    For Each vDb In Array("db1", "db2")
         sFile = App.Path & "\test_" & vDb & ".db"
         If LenB(Dir$(sFile)) = 0 Then
             TestLog "  skipped: no " & sFile
@@ -1990,7 +1994,8 @@ EH:
     TestError FUNC_NAME
 End Sub
 
-'--- the Name column only of bin\test_meik.db contragents from fresh server recordsets and from a client one, CacheSize 1,'--- MoveFirst/MoveNext twice and GetRows, /namescan
+'--- the Name column only of bin\test_db2.db contragents from fresh server recordsets and from a client one, CacheSize 1,
+'--- MoveFirst/MoveNext twice and GetRows, /namescan
 Private Sub TestNameScan()
     Const FUNC_NAME     As String = "TestNameScan"
     Dim sFile           As String
@@ -2002,7 +2007,7 @@ Private Sub TestNameScan()
 
     On Error GoTo EH
     TestBegin FUNC_NAME
-    sFile = App.Path & "\test_meik.db"
+    sFile = App.Path & "\test_db2.db"
     If LenB(Dir$(sFile)) = 0 Then
         TestLog "  skipped: no " & sFile
         Exit Sub
@@ -2097,7 +2102,7 @@ Private Function pvScanRecordset(rs As ADODB.Recordset, ByVal ReadFields As Bool
     Loop
     pvScanRecordset = Timer - dblTimer
 End Function
-'--- customer data exported by test\export-ucsdb.ps1, skipped when bin\test_meik.db is missing
+'--- customer data exported by test\export-ucsdb.ps1, skipped when bin\test_db2.db is missing
 Private Sub TestRealData()
     Const FUNC_NAME     As String = "TestRealData"
     Dim sFile           As String
@@ -2106,7 +2111,7 @@ Private Sub TestRealData()
 
     On Error GoTo EH
     TestBegin FUNC_NAME
-    sFile = App.Path & "\test_meik.db"
+    sFile = App.Path & "\test_db2.db"
     If LenB(Dir$(sFile)) = 0 Then
         TestLog "  skipped: no " & sFile
         Exit Sub
