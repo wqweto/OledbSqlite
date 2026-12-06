@@ -2,22 +2,33 @@ param(
     [string]$Server = 'UCSDB',
     [Parameter(Mandatory)][string]$Database,
     [datetime]$ToDate = '2026-11-28',
+    [int]$Months = 3,
+    [string]$OutFile = 'bin\test_db2.db',
+    [ValidateSet('contragents', 'documents')][string[]]$Tables = @('contragents', 'documents'),
+    [switch]$Append,
+    [string[]]$SizedTextColumns = @('CgName'),
     [string]$Sqlite = 'C:\msys64\ucrt64\bin\sqlite3.exe',
     [int]$TimeoutSec = 900
 )
 # Copies the results of usp_nom_Get_Contragents (all 27 parameters NULL) and
-# usp_inv_Get_Documents (the 3 months up to -ToDate) from SQL Server into
-# bin\test_db2.db as tables contragents and documents (one table per result set).
+# usp_inv_Get_Documents (the sales documents of the -Months months up to -ToDate,
+# all columns) from SQL Server into -OutFile (relative to the repo root) as tables
+# contragents and documents (one table per result set). -Tables picks the tables,
+# -Append keeps the other tables of an existing file (the exported ones are
+# dropped and created again). The procedures return TEXT for VARCHAR(x) with x >= 255 and
+# keep the original type in a comment as in "CgName TEXT ... -- VARCHAR(255)": the text
+# columns named in -SizedTextColumns get NVARCHAR(x) from that comment, the rest stay TEXT.
 # The database holds customer data: *.db stays out of git.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
-$outFile = Join-Path $root 'bin\test_db2.db'
+$outFile = Join-Path $root $OutFile
 $inv = [Globalization.CultureInfo]::InvariantCulture
 
-function Get-SqliteType($row) {
+function Get-SqliteType($row, $textTypes) {
     $name = $row.DataTypeName.ToLower()
     $size = [int]$row.ColumnSize
+    if ($name -match '^n?text$' -and $textTypes.ContainsKey([string]$row.ColumnName)) { return $textTypes[[string]$row.ColumnName] }
     switch -regex ($name) {
         '^(int)$' { return 'INT' }
         '^bigint$' { return 'BIGINT' }
@@ -68,7 +79,20 @@ function Get-ExecText($conn, $proc, $values) {
     return "EXEC $proc " + ($params -join ', ')
 }
 
-function Export-Results($conn, $sql, $table, $writer) {
+# NVARCHAR(x) of the -SizedTextColumns declared "Name TEXT ... -- VARCHAR(x)" in the definition of $proc
+function Get-TextTypes($conn, $proc) {
+    $cmd = $conn.CreateCommand()
+    $cmd.CommandText = "SELECT OBJECT_DEFINITION(OBJECT_ID('$proc'))"
+    $def = [string]$cmd.ExecuteScalar()
+    $types = @{}
+    foreach ($m in [regex]::Matches($def, '(?mi)^\s*,?\s*(\w+)\s+N?TEXT\b[^\r\n]*?--\s*N?VARCHAR\s*\(\s*(\d+)\s*\)')) {
+        $col = $m.Groups[1].Value
+        if ($SizedTextColumns -contains $col -and -not $types.ContainsKey($col)) { $types[$col] = "NVARCHAR($($m.Groups[2].Value))" }
+    }
+    return $types
+}
+
+function Export-Results($conn, $sql, $table, $writer, $textTypes) {
     $cmd = $conn.CreateCommand()
     $cmd.CommandText = $sql
     $cmd.CommandTimeout = $TimeoutSec
@@ -88,7 +112,7 @@ function Export-Results($conn, $sql, $table, $writer) {
             $n = 1
             while ($seen.ContainsKey($col.ToLower())) { $n++; $col = "${base}_$n" }
             $seen[$col.ToLower()] = $true
-            $cols += '"' + $col.Replace('"', '""') + '" ' + (Get-SqliteType $row)
+            $cols += '"' + $col.Replace('"', '""') + '" ' + (Get-SqliteType $row $textTypes)
         }
         $writer.WriteLine("DROP TABLE IF EXISTS `"$name`";")
         $writer.WriteLine("CREATE TABLE `"$name`" (" + ($cols -join ', ') + ");")
@@ -106,7 +130,7 @@ function Export-Results($conn, $sql, $table, $writer) {
 
 $conn = New-Object System.Data.SqlClient.SqlConnection "Server=$Server;Database=$Database;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=30"
 $conn.Open()
-if (Test-Path $outFile) { Remove-Item $outFile }
+if ((Test-Path $outFile) -and -not $Append) { Remove-Item $outFile }
 $psi = New-Object System.Diagnostics.ProcessStartInfo $Sqlite, "-bail `"$outFile`""
 $psi.UseShellExecute = $false
 $psi.RedirectStandardInput = $true
@@ -115,10 +139,14 @@ $proc = [System.Diagnostics.Process]::Start($psi)
 $writer = $proc.StandardInput
 $writer.WriteLine('PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; BEGIN;')
 try {
-    Export-Results $conn (Get-ExecText $conn 'dbo.usp_nom_Get_Contragents' @{}) 'contragents' $writer
-    $fd = $ToDate.AddMonths(-3).ToString('yyyyMMdd', $inv)
-    $td = $ToDate.ToString('yyyyMMdd', $inv)
-    Export-Results $conn (Get-ExecText $conn 'dbo.usp_inv_Get_Documents' @{ '@FD' = "'$fd'"; '@TD' = "'$td 23:59:59'" }) 'documents' $writer
+    if ($Tables -contains 'contragents') {
+        Export-Results $conn (Get-ExecText $conn 'dbo.usp_nom_Get_Contragents' @{}) 'contragents' $writer (Get-TextTypes $conn 'dbo.usp_nom_Get_Contragents')
+    }
+    if ($Tables -contains 'documents') {
+        $fd = $ToDate.AddMonths(-$Months).ToString('yyyyMMdd', $inv)
+        $td = $ToDate.ToString('yyyyMMdd', $inv)
+        Export-Results $conn (Get-ExecText $conn 'dbo.usp_inv_Get_Documents' @{ '@FD' = "'$fd'"; '@TD' = "'$td 23:59:59'" }) 'documents' $writer (Get-TextTypes $conn 'dbo.usp_inv_Get_Documents')
+    }
     $writer.WriteLine('COMMIT;')
 }
 finally {

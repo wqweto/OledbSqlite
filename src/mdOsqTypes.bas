@@ -89,6 +89,7 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     Dim lStatus         As Long
     Dim lType           As Long
     Dim lSrcPtr         As LongPtr
+    Dim bByRef          As Boolean
     Dim lLen            As LongPtr
     Dim lDstLen         As LongPtr
     Dim lCvtStatus      As Long
@@ -112,7 +113,8 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     End If
     lType = uBinding.wType And &HFFFF&
     lSrcPtr = lDataPtr + uBinding.obValue
-    If (lType And DBTYPE_BYREF) <> 0 Then
+    bByRef = (lType And DBTYPE_BYREF) <> 0
+    If bByRef Then
         lSrcPtr = ApiDerefPtr(lSrcPtr)
         lType = lType And Not DBTYPE_BYREF
         If lSrcPtr = 0 Then
@@ -122,6 +124,11 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     End If
     If (uBinding.dwPart And DBPART_LENGTH) <> 0 Then
         lLen = ApiDerefPtr(lDataPtr + uBinding.obLength)
+        '--- a length past the buffer of a by-value binding is bad data (as in ADO's stale filter buffers), never read past it
+        If lLen < 0 Or (Not bByRef And lLen > uBinding.cbMaxLen And (lType = DBTYPE_WSTR Or lType = DBTYPE_STR Or lType = DBTYPE_BYTES)) Then
+            GetBindingValue = DBSTATUS_E_CANTCONVERTVALUE
+            Exit Function
+        End If
     ElseIf lType = DBTYPE_WSTR Then
         lLen = lstrlenW(lSrcPtr) * 2
     ElseIf lType = DBTYPE_STR Then

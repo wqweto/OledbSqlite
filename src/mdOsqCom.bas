@@ -300,7 +300,7 @@ Public Function ComTraceBindings(ByVal lCount As LongPtr, ByVal lBindingsPtr As 
     End If
     For lIdx = 0 To lCount - 1
         Call ApiCopyMemory(VarPtr(uBinding), lBindingsPtr + lIdx * LenB(uBinding), LenB(uBinding))
-        sText = sText & IIf(lIdx > 0, " ", vbNullString) & uBinding.iOrdinal & ":" & (uBinding.wType And &HFFFF&) & ":" & uBinding.dwPart & ":" & uBinding.cbMaxLen & IIf(uBinding.dwMemOwner <> 0, ":prov", vbNullString)
+        sText = sText & IIf(lIdx > 0, " ", vbNullString) & uBinding.iOrdinal & ":" & (uBinding.wType And &HFFFF&) & ":" & uBinding.dwPart & ":" & uBinding.cbMaxLen & "@" & uBinding.obValue & "/" & uBinding.obLength & "/" & uBinding.obStatus & IIf(uBinding.dwMemOwner <> 0, ":prov", vbNullString)
     Next
     ComTraceBindings = ", " & lCount & " [" & sText & "]"
 End Function

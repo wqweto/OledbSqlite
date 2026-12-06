@@ -5,10 +5,10 @@ Begin VB.Form frmGridTest
    ClientHeight    =   7200
    ClientLeft      =   60
    ClientTop       =   408
-   ClientWidth     =   12000
+   ClientWidth     =   12600
    LinkTopic       =   "Form1"
    ScaleHeight     =   7200
-   ScaleWidth      =   12000
+   ScaleWidth      =   12600
    StartUpPosition =   2  'CenterScreen
    Begin VB.TextBox txtFilter 
       Height          =   312
@@ -67,6 +67,14 @@ Begin VB.Form frmGridTest
       TabIndex        =   9
       Top             =   84
       Width           =   1000
+   End
+   Begin VB.ComboBox cboList
+      Height          =   312
+      Left            =   11280
+      Style           =   2  'Dropdown List
+      TabIndex        =   10
+      Top             =   84
+      Width           =   1236
    End
    Begin GridEX20.GridEX geList 
       Height          =   6000
@@ -136,8 +144,6 @@ Private Const STR_MODULE_NAME As String = "frmGridTest"
 ' API
 '=========================================================================
 
-Private Declare Function QueryPerformanceCounter Lib "kernel32" (lpPerformanceCount As Currency) As Long
-Private Declare Function QueryPerformanceFrequency Lib "kernel32" (lpFrequency As Currency) As Long
 Private Declare Function IsWindowVisible Lib "user32" (ByVal hWnd As LongPtr) As Long
 
 '=========================================================================
@@ -151,8 +157,6 @@ Private Const STR_FIELD_ID              As String = "ID"
 Private Const STR_TAG_VISIBLE           As String = "visible"
 Private Const STR_FIELD_GROUP           As String = "DimValueName"
 Private Const STR_FIELD_TYPE            As String = "CgTypeName"
-Private Const STR_DB_FIRST              As String = "DB1"
-Private Const STR_DB_SECOND             As String = "DB2"
 Private Const LNG_MARGIN                As Long = 84
 
 Private m_oFactory                  As cSqliteFactory
@@ -185,10 +189,13 @@ Friend Sub frInit(sDbFile As String, sLogFile As String, Optional ByVal CacheSiz
     cboDb.AddItem STR_DB_FIRST
     cboDb.AddItem STR_DB_SECOND
     For lIdx = 0 To cboDb.ListCount - 1
-        If StrComp(pvGetDbFile(cboDb.List(lIdx)), m_sDbFile, vbTextCompare) = 0 Then
+        If StrComp(GetDbFile(cboDb.List(lIdx)), m_sDbFile, vbTextCompare) = 0 Then
             cboDb.ListIndex = lIdx
         End If
     Next
+    cboList.AddItem STR_LIST_CG
+    cboList.AddItem STR_LIST_INVDOCS
+    cboList.ListIndex = 0
     labStatus.Caption = m_sDbFile
     txtFilter.Text = Filter
 End Sub
@@ -257,12 +264,12 @@ Private Sub pvLoad()
     pvUnbindGrid
     Set m_oList = Nothing
     If m_oConn Is Nothing Then
-        dblStart = pvGetTimer()
+        dblStart = GetTimer()
         Set m_oConn = m_oFactory.SqliteOpenConnection("Data Source=""" & m_sDbFile & """" & IIf(m_lCacheSizeMB > 0, ";CacheSizeMB=" & m_lCacheSizeMB, vbNullString))
-        pvLog "connect " & pvFormatSeconds(pvGetTimer() - dblStart)
+        pvLog "connect " & FormatSeconds(GetTimer() - dblStart)
     End If
     '--- open
-    dblStart = pvGetTimer()
+    dblStart = GetTimer()
     Set m_oList = New ADODB.Recordset
     If optServer.Value Then
         m_oList.CursorLocation = adUseServer
@@ -271,14 +278,14 @@ Private Sub pvLoad()
         m_oList.CursorLocation = adUseClient
         m_oList.Open "SELECT * FROM " & STR_TABLE_NAME, m_oConn, adOpenStatic, adLockBatchOptimistic, adCmdText
     End If
-    dblOpen = pvGetTimer() - dblStart
+    dblOpen = GetTimer() - dblStart
     '--- the server cursor writes each edited row on Update, the client one would keep edits until an UpdateBatch
     geList.AllowEdit = optServer.Value
     '--- bind
-    dblStart = pvGetTimer()
+    dblStart = GetTimer()
     pvBindGrid m_oList
-    dblBind = pvGetTimer() - dblStart
-    m_sLoadStatus = pvGetCursorName() & ": " & m_oList.RecordCount & " rows, open " & pvFormatSeconds(dblOpen) & ", bind " & pvFormatSeconds(dblBind) & ", grid rows " & geList.RowCount
+    dblBind = GetTimer() - dblStart
+    m_sLoadStatus = pvGetCursorName() & ": " & m_oList.RecordCount & " rows, open " & FormatSeconds(dblOpen) & ", bind " & FormatSeconds(dblBind) & ", grid rows " & geList.RowCount
     labStatus.Caption = m_sLoadStatus
     pvLog m_sLoadStatus
     If m_bAuto Then
@@ -320,15 +327,15 @@ Private Sub pvApplyFilter()
     bRedraw = geList.Redraw
     geList.Redraw = False
     sId = pvGetCurrentId(lAbove)
-    sFilter = pvBuildFilter(txtFilter.Text, UseMatch:=optServer.Value)
-    dblStart = pvGetTimer()
+    sFilter = BuildQuickFilter(txtFilter.Text, Array(STR_FIELD_NAME, STR_FIELD_CODE), STR_FIELD_CODE, UseMatch:=optServer.Value)
+    dblStart = GetTimer()
     If LenB(sFilter) = 0 Then
         Set oRs = m_oList
     Else
         Set oRs = m_oList.Clone()
         oRs.Filter = sFilter
     End If
-    dblFilter = pvGetTimer() - dblStart
+    dblFilter = GetTimer() - dblStart
     '--- the current row stays current with as many rows above it when the filter keeps it
     If LenB(sId) <> 0 And Not (oRs.BOF And oRs.EOF) Then
         oRs.Find STR_FIELD_ID & " = '" & Replace(sId, "'", "''") & "'", Start:=adBookmarkFirst
@@ -337,7 +344,7 @@ Private Sub pvApplyFilter()
         End If
         oRs.MoveFirst
     End If
-    dblStart = pvGetTimer()
+    dblStart = GetTimer()
     '--- the grid scrolls back to the first column on a rebind
     lLeftCol = geList.LeftCol
     pvBindGrid oRs
@@ -352,9 +359,9 @@ Private Sub pvApplyFilter()
         End If
         geList.FirstItem = lRow
     End If
-    dblBind = pvGetTimer() - dblStart
+    dblBind = GetTimer() - dblStart
     sStatus = pvGetCursorName() & " filter '" & txtFilter.Text & "': " & _
-        oRs.RecordCount & " rows, filter " & pvFormatSeconds(dblFilter) & ", bind " & pvFormatSeconds(dblBind) & ", grid rows " & geList.RowCount & ", Filter = " & IIf(LenB(sFilter) <> 0, sFilter, "(none)")
+        oRs.RecordCount & " rows, filter " & FormatSeconds(dblFilter) & ", bind " & FormatSeconds(dblBind) & ", grid rows " & geList.RowCount & ", Filter = " & IIf(LenB(sFilter) <> 0, sFilter, "(none)")
     labStatus.Caption = m_sLoadStatus & " | " & sStatus
     pvLog sStatus
 QH:
@@ -381,9 +388,9 @@ Private Sub pvRebind(sReason As String)
     Screen.MousePointer = vbHourglass
     geList.Redraw = False
     Set oRs = m_oBound
-    dblStart = pvGetTimer()
+    dblStart = GetTimer()
     pvBindGrid oRs
-    sStatus = pvGetCursorName() & " rebind " & sReason & ": bind " & pvFormatSeconds(pvGetTimer() - dblStart) & ", grid rows " & geList.RowCount
+    sStatus = pvGetCursorName() & " rebind " & sReason & ": bind " & FormatSeconds(GetTimer() - dblStart) & ", grid rows " & geList.RowCount
     labStatus.Caption = m_sLoadStatus & " | " & sStatus
     pvLog sStatus
 QH:
@@ -407,19 +414,19 @@ Private Sub pvMeasureSort(sSort As String)
 
     On Error GoTo EH
     Screen.MousePointer = vbHourglass
-    dblStart = pvGetTimer()
+    dblStart = GetTimer()
     Set oRs = m_oList.Clone(adLockReadOnly)
     oRs.Sort = sSort
-    dblSort = pvGetTimer() - dblStart
-    dblStart = pvGetTimer()
+    dblSort = GetTimer() - dblStart
+    dblStart = GetTimer()
     Set oField = oRs.Fields("Code")
     Do While Not oRs.EOF
         lCount = lCount + 1
         dblSum = dblSum + lCount * Val("0" & oField.Value)
         oRs.MoveNext
     Loop
-    pvLog pvGetCursorName() & " sort '" & sSort & "': sort " & pvFormatSeconds(dblSort) & ", read " & lCount & " rows " & _
-        pvFormatSeconds(pvGetTimer() - dblStart) & ", checksum " & dblSum
+    pvLog pvGetCursorName() & " sort '" & sSort & "': sort " & FormatSeconds(dblSort) & ", read " & lCount & " rows " & _
+        FormatSeconds(GetTimer() - dblStart) & ", checksum " & dblSum
 QH:
     Screen.MousePointer = vbDefault
     Exit Sub
@@ -497,6 +504,7 @@ Private Sub pvApplyColumnOptions()
         .GroupByBoxVisible = (chkGroup.Value = vbChecked)
     End With
 End Sub
+
 '--- columns, widths and captions from Dreem's ctxContragents, the picture columns are skipped
 Private Sub pvInitColumns()
     With geList
@@ -504,53 +512,53 @@ Private Sub pvInitColumns()
         .SortKeys.Clear
         .Groups.Clear
     End With
-    pvAddColumn "Code", 1000, "Code", Numeric:=True
-    pvAddColumn "Name", 4000, "Name", Visible:=True
-    pvAddColumn "CgTypeName", 2000, "Type"
-    pvAddColumn "TaxNo", 1000, "VAT No.", Visible:=True
-    pvAddColumn "Bulstat", 1000, "ID No.", Visible:=True
-    pvAddColumn "DvskNo", 1000, "Veterinary reg. No."
-    pvAddColumn "Address", 2000, "Address", Visible:=True
-    pvAddColumn "CorrespAddress", 2000, "Correspondence address"
-    pvAddColumn "CountryName", 2000, "Country"
-    pvAddColumn "CityName", 1000, "City/town"
-    pvAddColumn "PostalCode", 800, "Postal code"
-    pvAddColumn "DeliveryAddress", 2000, "Delivery address"
-    pvAddColumn "CreditLimitation", 800, "Credit limit", Numeric:=True, RightAlign:=True, Format:="#,##0.00"
-    pvAddColumn "InvDaysPostponePmt", 800, "Payment deferral days on sale", Numeric:=True, RightAlign:=True, Format:="#,##0"
-    pvAddColumn "SupDaysPostponePmt", 800, "Payment deferral days on purchase", Numeric:=True, RightAlign:=True, Format:="#,##0"
-    pvAddColumn "Phone", 1000, "Phones"
-    pvAddColumn "Fax", 1000, "Fax"
-    pvAddColumn "Email", 1000, "Emails"
-    pvAddColumn "WebAddress", 1000, "Web address (URL)"
-    pvAddColumn "PrsOspName", 2000, "Sales rep"
-    pvAddColumn "PriceListName", 2000, "Price list"
-    pvAddColumn "DiscountName", 2000, "Discount scheme"
-    pvAddColumn "BonusDiscountName", 2000, "Period bonus discount scheme"
-    pvAddColumn "BonusName", 2000, "Bonus points scheme"
-    pvAddColumn "FltCategories", 2000, "Filtered dimensions"
-    pvAddColumn "InvCgOwnName", 2000, "Invoice issuer"
-    pvAddColumn "DefMolName", 2000, "Default accountable person"
-    pvAddColumn "DefMolEgn", 1000, "Default accountable person ID"
-    pvAddColumn "IsEmployee", 600, "Related employee", CheckBox:=True
-    pvAddColumn "WayOfPayment", 1000, "Payment method"
-    pvAddColumn "ContactName", 2000, "Contact person"
-    pvAddColumn "ContactEmail", 1000, "Contact person email"
-    pvAddColumn "NumAttachments", 800, "Attachments", Numeric:=True, RightAlign:=True
-    pvAddColumn "NumDeps", 800, "Sites", Numeric:=True, RightAlign:=True
-    pvAddColumn "MaxDaysInArrears", 800, "Overdue days blocking sales and orders", Numeric:=True, RightAlign:=True
-    pvAddColumn "License", 1000, "License No."
-    pvAddColumn "LicenseMi", 1000, "MI license No."
-    pvAddColumn "PosCards", 2000, "Customer cards"
-    pvAddColumn "LoginNames", 2000, "User access"
-    pvAddColumn "Note", 2000, "Note"
-    pvAddColumn "IsActive", 600, "Active", Visible:=True, CheckBox:=True
-    pvAddColumn "DimValueName", 2000, "Group"
-    pvAddColumn "Code2", 1000, "Additional code", Numeric:=True
-    pvAddColumn "Name2", 2000, "Additional name"
-    pvAddColumn "Address2", 2000, "Additional address"
-    pvAddColumn "CgForInvoiceName", 2000, "Invoicing contragent"
-    pvAddColumn "RequiredInvDoc", 800, "Tax document"
+    pvAddColumn "Code", 1000, "Код", Numeric:=True
+    pvAddColumn "Name", 4000, "Име", Visible:=True
+    pvAddColumn "CgTypeName", 2000, "Тип"
+    pvAddColumn "TaxNo", 1000, "ДДС No.", Visible:=True
+    pvAddColumn "Bulstat", 1000, "Ид. No.", Visible:=True
+    pvAddColumn "DvskNo", 1000, "Ветеринарен рег. No."
+    pvAddColumn "Address", 2000, "Адрес", Visible:=True
+    pvAddColumn "CorrespAddress", 2000, "Адрес за кореспонденция"
+    pvAddColumn "CountryName", 2000, "Държава"
+    pvAddColumn "CityName", 1000, "Град/населено място"
+    pvAddColumn "PostalCode", 800, "Пощенски код"
+    pvAddColumn "DeliveryAddress", 2000, "Адрес на доставка"
+    pvAddColumn "CreditLimitation", 800, "Кредитен лимит", Numeric:=True, RightAlign:=True, Format:="#,##0.00"
+    pvAddColumn "InvDaysPostponePmt", 800, "Дни за отложено плащане при продажба", Numeric:=True, RightAlign:=True, Format:="#,##0"
+    pvAddColumn "SupDaysPostponePmt", 800, "Дни за отложено плащане при покупка", Numeric:=True, RightAlign:=True, Format:="#,##0"
+    pvAddColumn "Phone", 1000, "Телефони"
+    pvAddColumn "Fax", 1000, "Факс"
+    pvAddColumn "Email", 1000, "Ел. пощи"
+    pvAddColumn "WebAddress", 1000, "Адрес в интернет (URL)"
+    pvAddColumn "PrsOspName", 2000, "Търговец"
+    pvAddColumn "PriceListName", 2000, "Ценова листа"
+    pvAddColumn "DiscountName", 2000, "Схема ТО"
+    pvAddColumn "BonusDiscountName", 2000, "Схема ТО бонус за период"
+    pvAddColumn "BonusName", 2000, "Схема бонус точки"
+    pvAddColumn "FltCategories", 2000, "Филтрирани дименсии"
+    pvAddColumn "InvCgOwnName", 2000, "Издател при фактуриране"
+    pvAddColumn "DefMolName", 2000, "МОЛ по подразбиране"
+    pvAddColumn "DefMolEgn", 1000, "ЕГН на МОЛ по подразбиране"
+    pvAddColumn "IsEmployee", 600, "Свързан служител", CheckBox:=True
+    pvAddColumn "WayOfPayment", 1000, "Начин на плащане"
+    pvAddColumn "ContactName", 2000, "Лице за контакт"
+    pvAddColumn "ContactEmail", 1000, "Ел. поща на лицето за контакт"
+    pvAddColumn "NumAttachments", 800, "Брой прикачени файлове", Numeric:=True, RightAlign:=True
+    pvAddColumn "NumDeps", 800, "Брой обекти", Numeric:=True, RightAlign:=True
+    pvAddColumn "MaxDaysInArrears", 800, "Просрочени дни задължения за забрана на продажби и заявки", Numeric:=True, RightAlign:=True
+    pvAddColumn "License", 1000, "Лиценз No."
+    pvAddColumn "LicenseMi", 1000, "Лиценз МИ No."
+    pvAddColumn "PosCards", 2000, "Клиентски карти"
+    pvAddColumn "LoginNames", 2000, "Достъп от потребители"
+    pvAddColumn "Note", 2000, "Забележка"
+    pvAddColumn "IsActive", 600, "Активен", Visible:=True, CheckBox:=True
+    pvAddColumn "DimValueName", 2000, "Група"
+    pvAddColumn "Code2", 1000, "Допълнителен код", Numeric:=True
+    pvAddColumn "Name2", 2000, "Допълнително име"
+    pvAddColumn "Address2", 2000, "Допълнителен адрес"
+    pvAddColumn "CgForInvoiceName", 2000, "Контрагент за фактуриране"
+    pvAddColumn "RequiredInvDoc", 800, "Данъчен документ"
     With geList
         .GroupByBoxVisible = (chkGroup.Value = vbChecked)
         '--- the form opens grouped by type and sorted by name, loads keep the groups and sort keys of the user
@@ -595,92 +603,6 @@ Private Sub pvAddColumn( _
     End With
 End Sub
 
-'--- as Dreem's name tool: Name or Code, / searches only codes, | separates alternatives, see pvBuildAltFilter
-Private Function pvBuildFilter(ByVal sText As String, Optional ByVal UseMatch As Boolean) As String
-    Dim vFields         As Variant
-    Dim vAlt            As Variant
-
-    sText = Trim$(sText)
-    vFields = Array(STR_FIELD_NAME, STR_FIELD_CODE)
-    If Left$(sText, 1) = "/" Then
-        vFields = Array(STR_FIELD_CODE)
-        sText = Mid$(sText, 2)
-    End If
-    For Each vAlt In Split(sText, "|")
-        pvBuildFilter = pvJoinOr(pvBuildFilter, pvBuildAltFilter(Trim$(vAlt), vFields, UseMatch))
-    Next
-End Function
-
-'--- with a word starting with * or without UseMatch all words are in one field as in (Name LIKE '*aaa*' AND
-'--- Name LIKE '*bbb*') OR (Code LIKE '*aaa*' AND Code LIKE '*bbb*'), else the words become FTS prefixes matched in
-'--- each text column as in Name LIKE 'MATCH(*: aaa* bbb*)', in a single field as in Code LIKE 'MATCH(aaa*)'
-'--- (AND, OR and NOT stay operators)
-Private Function pvBuildAltFilter(sText As String, vFields As Variant, ByVal UseMatch As Boolean) As String
-    Dim vWord           As Variant
-    Dim bContains       As Boolean
-    Dim sTerm           As String
-    Dim vField          As Variant
-    Dim sQuery          As String
-    Dim sGroup          As String
-
-    If LenB(sText) = 0 Then
-        Exit Function
-    End If
-    For Each vWord In Split(sText, " ")
-        If Left$(vWord, 1) = "*" Then
-            bContains = True
-        End If
-    Next
-    If bContains Or Not UseMatch Then
-        For Each vField In vFields
-            sGroup = vbNullString
-            For Each vWord In Split(sText, " ")
-                sTerm = vWord
-                Do While Left$(sTerm, 1) = "*"
-                    sTerm = Mid$(sTerm, 2)
-                Loop
-                Do While Right$(sTerm, 1) = "*"
-                    sTerm = Left$(sTerm, Len(sTerm) - 1)
-                Loop
-                If LenB(sTerm) <> 0 Then
-                    sGroup = sGroup & IIf(LenB(sGroup) <> 0, " AND ", vbNullString) & vField & " LIKE '*" & Replace(sTerm, "'", "''") & "*'"
-                End If
-            Next
-            If InStr(sGroup, " AND ") > 0 Then
-                sGroup = "(" & sGroup & ")"
-            End If
-            pvBuildAltFilter = pvJoinOr(pvBuildAltFilter, sGroup)
-        Next
-    Else
-        For Each vWord In Split(sText, " ")
-            sTerm = vWord
-            Select Case sTerm
-            Case vbNullString, "AND", "OR", "NOT"
-            Case Else
-                If Right$(sTerm, 1) <> "*" Then
-                    sTerm = sTerm & "*"
-                End If
-            End Select
-            If LenB(sTerm) <> 0 Then
-                sQuery = sQuery & IIf(LenB(sQuery) <> 0, " ", vbNullString) & sTerm
-            End If
-        Next
-        If UBound(vFields) > 0 Then
-            sQuery = "*: " & sQuery
-        End If
-        pvBuildAltFilter = vFields(0) & " LIKE 'MATCH(" & Replace(sQuery, "'", "''") & ")'"
-    End If
-End Function
-
-Private Function pvJoinOr(sLeft As String, sRight As String) As String
-    If LenB(sLeft) = 0 Then
-        pvJoinOr = sRight
-    ElseIf LenB(sRight) = 0 Then
-        pvJoinOr = sLeft
-    Else
-        pvJoinOr = sLeft & " OR " & sRight
-    End If
-End Function
 '--- Name inversions between neighbour rows in the first lRows rows of the grid, 0 when it is sorted
 Private Function pvCountUnsorted(ByVal lRows As Long) As Long
     Dim oRs             As ADODB.Recordset
@@ -712,19 +634,6 @@ Private Function pvGetCursorName() As String
     End If
 End Function
 
-Private Function pvGetTimer() As Double
-    Dim cyCounter       As Currency
-    Dim cyFrequency     As Currency
-
-    Call QueryPerformanceCounter(cyCounter)
-    Call QueryPerformanceFrequency(cyFrequency)
-    pvGetTimer = cyCounter / cyFrequency
-End Function
-
-Private Function pvFormatSeconds(ByVal dblSeconds As Double) As String
-    pvFormatSeconds = Format$(dblSeconds, "0.000") & " s"
-End Function
-
 Private Sub pvLog(sText As String)
     Dim lFile           As Long
 
@@ -737,11 +646,6 @@ Private Sub pvLog(sText As String)
     Print #lFile, sText
     Close #lFile
 End Sub
-
-'--- bin\test_xxx.db holding the contragents of database sName
-Private Function pvGetDbFile(sName As String) As String
-    pvGetDbFile = App.Path & "\test_" & LCase$(sName) & ".db"
-End Function
 
 Private Sub pvShowError(sFunction As String)
     Dim sMessage        As String
@@ -758,7 +662,7 @@ End Sub
 Private Sub cboDb_Click()
     Dim sDbFile         As String
 
-    sDbFile = pvGetDbFile(cboDb.Text)
+    sDbFile = GetDbFile(cboDb.Text)
     If m_bAuto Or StrComp(sDbFile, m_sDbFile, vbTextCompare) = 0 Then
         Exit Sub
     End If
@@ -768,6 +672,23 @@ Private Sub cboDb_Click()
     Set m_oList = Nothing
     Set m_oConn = Nothing
     pvLoad
+End Sub
+
+Private Sub cboList_Click()
+    Dim oForm           As frmInvDocs
+
+    If m_bAuto Or cboList.Text = STR_LIST_CG Then
+        Exit Sub
+    End If
+    '--- the other list opens in a new form on the same database in place of this one
+    Set oForm = New frmInvDocs
+    oForm.frInit m_sDbFile, vbNullString, CacheSizeMB:=m_lCacheSizeMB
+    If WindowState = vbNormal Then
+        oForm.Move Left, Top, Width, Height
+    End If
+    oForm.WindowState = WindowState
+    oForm.Show
+    Unload Me
 End Sub
 
 Private Sub cmdLoad_Click()

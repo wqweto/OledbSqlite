@@ -1283,10 +1283,11 @@ Private Sub TestFtsFilter()
 
     On Error GoTo EH
     TestBegin FUNC_NAME
-    sSql = "CREATE TABLE f (id INTEGER PRIMARY KEY, Code VARCHAR(20), Name VARCHAR(100), Note VARCHAR(50), Uid UNIQUEIDENTIFIER);" & _
+    sSql = "CREATE TABLE f (id INTEGER PRIMARY KEY, Code VARCHAR(20), Name VARCHAR(100), Note VARCHAR(50), Uid UNIQUEIDENTIFIER, Memo TEXT);" & _
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " & _
-        "INSERT INTO f SELECT i, CAST(i AS TEXT), 'name ' || (i * 7919 % 2000), CASE WHEN i % 10 = 0 THEN NULL " & _
+        "INSERT INTO f (id, Code, Name, Note, Uid) SELECT i, CAST(i AS TEXT), 'name ' || (i * 7919 % 2000), CASE WHEN i % 10 = 0 THEN NULL " & _
         "WHEN i % 3 = 0 THEN 'Алфа ' || i WHEN i % 3 = 1 THEN 'алфа ' || i ELSE 'БЕТА ' || (i % 7) END, '00000000-0000-0000-0000-' || printf('%012d', i) FROM n;" & _
+        "UPDATE f SET Memo = Note;" & _
         "CREATE VIEW v AS SELECT * FROM f"
     sFile = pvCreateDb("fts", sSql)
     Set cn = pvOpenConnection(sFile)
@@ -1317,6 +1318,16 @@ Private Sub TestFtsFilter()
             Array("Note LIKE 'MATCH(*: алфа OR бета)'", "id % 10 <> 0"), _
             Array("Note <> 'MATCH({Name Code}: name 1)' AND id < 50", "id < 50 AND NOT (id * 7919 % 2000 = 1 OR id = 1)"), _
             Array("Note LIKE 'MATCH(*: 0000*)'", "0"))
+        TraceLog "=== " & FUNC_NAME & " " & vCase(0)
+        rs.Filter = vCase(0)
+        AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rs), CStr(vCase(0))
+    Next
+    '--- criteria on a long (TEXT) column, several rows of filter data, groups in parentheses
+    For Each vCase In Array( _
+            Array("Memo LIKE 'MATCH(алфа)' OR Memo LIKE 'MATCH(бета)'", "id % 10 <> 0"), _
+            Array("Memo = 'алфа 1' OR Memo = 'Алфа 3'", "id IN (1, 3)"), _
+            Array("Memo LIKE 'MATCH(алфа 1)'", "id = 1"), _
+            Array("Name LIKE 'MATCH(*: (name 1) OR (алфа 1))'", "id * 7919 % 2000 = 1 OR id = 1 OR (id % 10 <> 0 AND id % 3 = 2 AND id % 7 = 1)"))
         TraceLog "=== " & FUNC_NAME & " " & vCase(0)
         rs.Filter = vCase(0)
         AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rs), CStr(vCase(0))
@@ -1374,7 +1385,7 @@ Private Sub TestFtsFilter()
     '--- the database's own FTS table, on a read-only connection
     TraceLog "=== " & FUNC_NAME & " own fts table"
     sFile = pvCreateDb("fts_own", sSql & ";CREATE VIRTUAL TABLE f_fts USING fts4(content=""f"", Note, tokenize=unicode61);INSERT INTO f_fts(f_fts) VALUES ('rebuild')" & _
-        ";CREATE VIRTUAL TABLE f_all USING fts4(content=""f"", Code, Name, Note, tokenize=unicode61);INSERT INTO f_all(f_all) VALUES ('rebuild')")
+        ";CREATE VIRTUAL TABLE f_all USING fts4(content=""f"", Code, Name, Note, Memo, tokenize=unicode61);INSERT INTO f_all(f_all) VALUES ('rebuild')")
     Set cn = pvOpenConnection(sFile, ReadOnly:=True)
     Set rs = pvOpenFilterTable(cn, adUseServer, adLockReadOnly)
     rs.Filter = "Note LIKE 'MATCH(алфа)'"

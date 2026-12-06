@@ -250,7 +250,7 @@ Private Function pvCreateAccessor(ByVal This As LongPtr, ByVal dwAccessorFlags A
     On Error GoTo EH
     pvCreateAccessor = pvGetOwner(This).frCreateAccessor(dwAccessorFlags, cBindings, rgBindings, cbRowSize, phAccessor, rgStatus)
     If TraceEnabled() Then
-        ComTrace "IAccessor.CreateAccessor(&H" & Hex$(dwAccessorFlags) & ComTraceBindings(cBindings, rgBindings) & ")" & IIf(phAccessor <> 0, " = " & ApiDerefPtr(phAccessor), vbNullString), pvCreateAccessor
+        ComTrace "IAccessor.CreateAccessor(&H" & Hex$(dwAccessorFlags) & ComTraceBindings(cBindings, rgBindings) & ", row " & cbRowSize & ")" & IIf(phAccessor <> 0, " = " & ApiDerefPtr(phAccessor), vbNullString), pvCreateAccessor
     End If
     Exit Function
 EH:

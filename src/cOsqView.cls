@@ -199,6 +199,12 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
     End If
     lBindCount = m_oAccessors.frBindingCount(hAccessor)
     lRowSize = m_oAccessors.frRowSize(hAccessor)
+    '--- rows of criteria are cbRowSize apart, ADO passes 0 on an accessor it rebuilt for longer values of a long column
+    '--- and lays the data out by the previous one
+    If lRows > 1 And lRowSize = 0 Then
+        frSetFilter = E_INVALIDARG
+        Exit Function
+    End If
     lBindingSize = LenB(uBinding)
     ReDim baBindings(0 To lBindCount * lBindingSize) As Byte
     ReDim aOps(0 To lRows * lBindCount) As Long

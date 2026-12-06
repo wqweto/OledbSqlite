@@ -269,8 +269,8 @@ Everything is VB6, x86. The code uses `LongPtr` throughout, ready for a later tw
 - **Release DLL:** build `prj\OledbSqlite.vbp` in the VB6 IDE with the linker add-in, which replaces the SQLite stub objects with `cobj\*.cobj` (`LinkBefore=bin\replace_cobj.bat`). Alternatively, `prj\build-dll.ps1` builds both `bin\OledbSqlite-static.dll` (embedded SQLite) and `bin\OledbSqlite.dll` (on `winsqlite3.dll`) headless.
 - `cobj\build.bat` rebuilds the SQLite objects from the VBSQLite sources with Visual C++ 2015, compiled to link against VB6's runtime.
 - **Tests:** `test\run-tests.ps1` builds the test EXE and runs it under `cdb`. Add `-Cobj` to run on the embedded SQLite, or `-Trace` for a full OLE DB call trace.
-- **Grid demo:** `test\cg\build-grid.ps1` builds the Janus GridEX demo, `OledbSqliteGrid.exe` and `-static.exe`. Run it with `/db2`, `/cachemb:N` or `/filter:"text"`.
-- **Sample data:** `test\export-ucsdb.ps1` copies SQL Server stored procedure results into a SQLite file.
+- **Grid demo:** `test\cg\build-grid.ps1` builds the Janus GridEX demo, `OledbSqliteGrid.exe` and `-static.exe`. It has two lists, contragents and sales documents, and a combo switches between them. Run it with `/invdocs`, `/db2`, `/cachemb:N`, `/filter:"text"` or `/trace`.
+- **Sample data:** `test\export-ucsdb.ps1` copies SQL Server stored procedure results into a SQLite file. `-Tables`, `-Months` and `-Append` add a single table to an existing file.
 
 ## Repository layout
 
