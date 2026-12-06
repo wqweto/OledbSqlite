@@ -19,7 +19,6 @@ Private Const CP_UTF8                       As Long = 65001
 Private Const FORMAT_MESSAGE_FROM_SYSTEM    As Long = &H1000
 Private Const FORMAT_MESSAGE_IGNORE_INSERTS As Long = &H200
 
-Private Declare Function lstrlenW Lib "kernel32" (ByVal lpString As LongPtr) As Long
 Private Declare Function lstrlenA Lib "kernel32" (ByVal lpString As LongPtr) As Long
 Private Declare Function WideCharToMultiByte Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long, lpMultiByteStr As Any, ByVal cchMultiByte As Long, ByVal lpDefaultChar As LongPtr, ByVal lpUsedDefaultChar As LongPtr) As Long
 Private Declare Sub OutputDebugString Lib "kernel32" Alias "OutputDebugStringW" (ByVal lpOutputString As LongPtr)
@@ -184,28 +183,22 @@ Public Function AllocWStr(sText As String) As LongPtr
     Call ApiCopyMemory(AllocWStr, StrPtr(sText), LenB(sText))
 End Function
 
+'--- one allocation straight from the zero-terminated source, an empty one stays vbNullString
 Public Function StrFromPtrW(ByVal lPtr As LongPtr) As String
-    Dim lLen            As Long
-
     If lPtr = 0 Then
         Exit Function
     End If
-    lLen = lstrlenW(lPtr)
-    If lLen > 0 Then
-        StrFromPtrW = String$(lLen, 0)
-        Call ApiCopyMemory(StrPtr(StrFromPtrW), lPtr, lLen * 2)
+    If ApiDerefInt(lPtr) <> 0 Then
+        Call ApiSysReAllocString(VarPtr(StrFromPtrW), lPtr)
     End If
 End Function
 
+'--- one allocation straight from the source
 Public Function StrFromPtrWLen(ByVal lPtr As LongPtr, ByVal lBytes As Long) As String
-    Dim lBstr           As LongPtr
-
     If lPtr = 0 Or lBytes <= 0 Then
         Exit Function
     End If
-    '--- one allocation straight from the source, the String takes over the BSTR
-    lBstr = ApiSysAllocStringLen(lPtr, lBytes \ 2)
-    Call ApiCopyMemory(VarPtr(StrFromPtrWLen), VarPtr(lBstr), PTR_SIZE)
+    Call ApiSysReAllocStringLen(VarPtr(StrFromPtrWLen), lPtr, lBytes \ 2)
 End Function
 
 Public Function StrFromPtrUtf8(ByVal lPtr As LongPtr) As String
@@ -220,22 +213,20 @@ Public Function StrFromPtrUtf8(ByVal lPtr As LongPtr) As String
         Exit Function
     End If
     lSize = ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lLen, 0, 0)
-    StrFromPtrUtf8 = String$(lSize, 0)
+    Call ApiSysReAllocStringLen(VarPtr(StrFromPtrUtf8), 0, lSize)
     Call ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lLen, StrPtr(StrFromPtrUtf8), lSize)
 End Function
 
 '--- lBytes of UTF-8 (NULs included) converted straight into the BSTR of the result
 Public Function StrFromPtrUtf8Len(ByVal lPtr As LongPtr, ByVal lBytes As Long) As String
     Dim lChars          As Long
-    Dim lBstr           As LongPtr
 
     If lPtr = 0 Or lBytes <= 0 Then
         Exit Function
     End If
     lChars = ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lBytes, 0, 0)
-    lBstr = ApiSysAllocStringLen(0, lChars)
-    Call ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lBytes, lBstr, lChars)
-    Call ApiCopyMemory(VarPtr(StrFromPtrUtf8Len), VarPtr(lBstr), PTR_SIZE)
+    Call ApiSysReAllocStringLen(VarPtr(StrFromPtrUtf8Len), 0, lChars)
+    Call ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lBytes, StrPtr(StrFromPtrUtf8Len), lChars)
 End Function
 
 Public Function ToUtf8Array(sText As String) As Byte()

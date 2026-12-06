@@ -2519,6 +2519,15 @@ library OledbSqliteHelper
         LONG_PTR _stdcall ApiSysAllocStringLen(
                     [in] LONG_PTR Str,
                     [in] long Length);
+        [entry("SysReAllocString")]
+        long _stdcall ApiSysReAllocString(
+                    [in] LONG_PTR pBstr,
+                    [in] LONG_PTR Str);
+        [entry("SysReAllocStringLen")]
+        long _stdcall ApiSysReAllocStringLen(
+                    [in] LONG_PTR pBstr,
+                    [in] LONG_PTR Str,
+                    [in] long Length);
         [entry("VariantCopy")]
         long _stdcall ApiVariantCopy(
                     [in] LONG_PTR Dest,
