@@ -158,6 +158,7 @@ Private Const LNG_MARGIN                As Long = 84
 Private m_oFactory                  As cSqliteFactory
 Private m_sDbFile                   As String
 Private m_sLogFile                  As String
+Private m_lCacheSizeMB              As Long
 Private m_bAuto                     As Boolean
 Private m_oConn                     As ADODB.Connection
 Private m_oList                     As ADODB.Recordset
@@ -168,11 +169,12 @@ Private m_sLoadStatus               As String
 ' Methods
 '=========================================================================
 
-Friend Sub frInit(sDbFile As String, sLogFile As String)
+Friend Sub frInit(sDbFile As String, sLogFile As String, Optional ByVal CacheSizeMB As Long)
     Dim lIdx            As Long
 
     m_sDbFile = sDbFile
     m_sLogFile = sLogFile
+    m_lCacheSizeMB = CacheSizeMB
     If LenB(m_sLogFile) <> 0 Then
         If LenB(Dir$(m_sLogFile)) <> 0 Then
             Kill m_sLogFile
@@ -254,7 +256,7 @@ Private Sub pvLoad()
     Set m_oList = Nothing
     If m_oConn Is Nothing Then
         dblStart = pvGetTimer()
-        Set m_oConn = m_oFactory.SqliteOpenConnection("Data Source=""" & m_sDbFile & """")
+        Set m_oConn = m_oFactory.SqliteOpenConnection("Data Source=""" & m_sDbFile & """" & IIf(m_lCacheSizeMB > 0, ";CacheSizeMB=" & m_lCacheSizeMB, vbNullString))
         pvLog "connect " & pvFormatSeconds(pvGetTimer() - dblStart)
     End If
     '--- open

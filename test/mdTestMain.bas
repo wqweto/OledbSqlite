@@ -60,6 +60,21 @@ Public Sub Main()
         TestFinish
         Exit Sub
     End If
+    If InStr(1, Command$, "/memscan:", vbTextCompare) > 0 Then
+        If InStr(1, Command$, "/cachemb:", vbTextCompare) > 0 Then
+            TestMemScan Val(Mid$(Command$, InStr(1, Command$, "/memscan:", vbTextCompare) + 9)), _
+                CacheSizeMB:=Val(Mid$(Command$, InStr(1, Command$, "/cachemb:", vbTextCompare) + 9))
+        Else
+            TestMemScan Val(Mid$(Command$, InStr(1, Command$, "/memscan:", vbTextCompare) + 9))
+        End If
+        TestFinish
+        Exit Sub
+    End If
+    If InStr(1, Command$, "/ftsbuild", vbTextCompare) > 0 Then
+        TestFtsBuild
+        TestFinish
+        Exit Sub
+    End If
     If InStr(1, Command$, "/namescan", vbTextCompare) > 0 Then
         TestNameScan
         TestFinish
@@ -1681,8 +1696,127 @@ EH:
     TestError FUNC_NAME
 End Sub
 
-'--- the Name column only of bin\test_meik.db contragents from fresh server recordsets and from a client one, CacheSize 1,
-'--- MoveFirst/MoveNext twice and GetRows, /namescan
+'--- fetch time and memory of Meik's contragents in a client recordset of usp_nom_Get_Contragents on UCSDB through SQLOLEDB (1), in a
+'--- client recordset of bin\test_meik.db (2) and in a server one of it with the temp FTS index of a filter (3), /memscan:N
+Private Sub TestMemScan(ByVal lCase As Long, Optional ByVal CacheSizeMB As Long)
+    Const FUNC_NAME     As String = "TestMemScan"
+    Dim cn              As ADODB.Connection
+    Dim cmd             As ADODB.Command
+    Dim oParam          As ADODB.Parameter
+    Dim rs              As ADODB.Recordset
+    Dim dblTimer        As Double
+    Dim sFile           As String
+    Dim lRows           As Long
+    Dim oField          As ADODB.Field
+    Dim vValue          As Variant
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME & " " & lCase & IIf(CacheSizeMB > 0, ", CacheSizeMB=" & CacheSizeMB, vbNullString)
+    pvLogMemory "  start"
+    sFile = App.Path & "\test_meik.db"
+    Set rs = New ADODB.Recordset
+    Select Case lCase
+    Case 1
+        Set cn = New ADODB.Connection
+        cn.Open "Provider=SQLOLEDB;Data Source=UCSDB;Initial Catalog=Dreem20_Meik_2026_11_28;Integrated Security=SSPI;Application Name=OledbSqliteTest"
+        pvLogMemory "  connected"
+        Set cmd = New ADODB.Command
+        Set cmd.ActiveConnection = cn
+        cmd.CommandType = adCmdStoredProc
+        cmd.CommandText = "dbo.usp_nom_Get_Contragents"
+        cmd.CommandTimeout = 600
+        cmd.Parameters.Refresh
+        For Each oParam In cmd.Parameters
+            If oParam.Direction <> adParamReturnValue Then
+                oParam.Value = Null
+            End If
+        Next
+        rs.CursorLocation = adUseClient
+        dblTimer = Timer
+        rs.Open cmd, , adOpenStatic, adLockBatchOptimistic
+        Do While rs.State = adStateClosed
+            Set rs = rs.NextRecordset
+        Loop
+        pvLogMemory "  client open " & Format$(Timer - dblTimer, "0.00") & " s, " & rs.RecordCount & " rows x " & rs.Fields.Count & " fields"
+    Case 2
+        Set cn = pvOpenConnection(sFile, ReadOnly:=True)
+        pvLogMemory "  connected"
+        rs.CursorLocation = adUseClient
+        dblTimer = Timer
+        rs.Open "SELECT * FROM contragents", cn, adOpenStatic, adLockBatchOptimistic, adCmdText
+        pvLogMemory "  client open " & Format$(Timer - dblTimer, "0.00") & " s, " & rs.RecordCount & " rows x " & rs.Fields.Count & " fields"
+    Case 3
+        Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """" & IIf(CacheSizeMB > 0, ";CacheSizeMB=" & CacheSizeMB, vbNullString))
+        pvLogMemory "  connected"
+        rs.CursorLocation = adUseServer
+        dblTimer = Timer
+        rs.Open "contragents", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+        pvLogMemory "  server open " & Format$(Timer - dblTimer, "0.00") & " s, " & rs.RecordCount & " rows x " & rs.Fields.Count & " fields"
+        dblTimer = Timer
+        rs.Filter = "Name LIKE 'MATCH(*: тодорова)'"
+        pvLogMemory "  fts filter " & Format$(Timer - dblTimer, "0.00") & " s, " & rs.RecordCount & " rows"
+        rs.Filter = adFilterNone
+        dblTimer = Timer
+        rs.MoveFirst
+        Do While Not rs.EOF
+            For Each oField In rs.Fields
+                vValue = oField.Value
+            Next
+            lRows = lRows + 1
+            rs.MoveNext
+        Loop
+        pvLogMemory "  scan of all fields " & Format$(Timer - dblTimer, "0.00") & " s, " & lRows & " rows"
+    End Select
+    rs.Close
+    cn.Close
+    pvLogMemory "  closed"
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- the first MATCH(*: ...) filter of the grid on bin\test_alda.db and bin\test_meik.db contragents, which builds the
+'--- temp FTS index, against a second one reusing it, /ftsbuild
+Private Sub TestFtsBuild()
+    Const FUNC_NAME     As String = "TestFtsBuild"
+    Dim vDb             As Variant
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim dblTimer        As Double
+    Dim rs              As ADODB.Recordset
+    Dim vQuery          As Variant
+    Dim rsClone         As ADODB.Recordset
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    For Each vDb In Array("alda", "meik")
+        sFile = App.Path & "\test_" & vDb & ".db"
+        If LenB(Dir$(sFile)) = 0 Then
+            TestLog "  skipped: no " & sFile
+        Else
+            dblTimer = Timer
+            Set cn = pvOpenConnection(sFile, ReadOnly:=False)
+            Set rs = New ADODB.Recordset
+            rs.CursorLocation = adUseServer
+            rs.Open "contragents", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+            TestLog "  " & vDb & " open " & Format$(Timer - dblTimer, "0.000") & " s, " & rs.RecordCount & " rows"
+            For Each vQuery In Array("тодорова", "easybox", "софия*")
+                Set rsClone = rs.Clone()
+                dblTimer = Timer
+                rsClone.Filter = "Name LIKE 'MATCH(*: " & vQuery & ")'"
+                TestLog "  " & vDb & " filter " & vQuery & ": " & Format$(Timer - dblTimer, "0.000") & " s, " & rsClone.RecordCount & " rows"
+                rsClone.Close
+            Next
+            rs.Close
+            cn.Close
+        End If
+    Next
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- the Name column only of bin\test_meik.db contragents from fresh server recordsets and from a client one, CacheSize 1,'--- MoveFirst/MoveNext twice and GetRows, /namescan
 Private Sub TestNameScan()
     Const FUNC_NAME     As String = "TestNameScan"
     Dim sFile           As String
@@ -1880,6 +2014,15 @@ Private Sub pvCreatePerfDb(sFile As String, ByVal lRows As Long, ByVal lColumns 
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < " & lRows & ") " & _
         "INSERT INTO p SELECT i" & sValues & " FROM n"
     SqliteClose hDb
+End Sub
+
+Private Sub pvLogMemory(sText As String)
+    Dim aCounters(0 To 10) As Long
+
+    aCounters(0) = 44
+    If GetProcessMemoryInfo(GetCurrentProcess(), aCounters(0), 44) <> 0 Then
+        TestLog sText & ": private " & Format$(aCounters(10) / 1048576, "0.0") & " MB, working set " & Format$(aCounters(3) / 1048576, "0.0") & " MB"
+    End If
 End Sub
 
 Private Function pvGetPrivateMB() As Long
