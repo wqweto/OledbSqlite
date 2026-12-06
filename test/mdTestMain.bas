@@ -1140,6 +1140,7 @@ Private Sub TestServerFilter()
     Dim rsServer        As ADODB.Recordset
     Dim rsClient        As ADODB.Recordset
     Dim vFilter         As Variant
+    Dim vCase           As Variant
     Dim vSort           As Variant
     Dim vBookmark       As Variant
 
@@ -1181,6 +1182,22 @@ Private Sub TestServerFilter()
         rsServer.Filter = vFilter
         rsClient.Filter = vFilter
         AssertEqual pvGetIdsSignature(rsClient), pvGetIdsSignature(rsServer), "filter " & vFilter
+    Next
+    '--- 'GLOB(pattern)' on the server cursor: * and ? stay wildcards, [ is literal, case is ignored
+    For Each vCase In Array( _
+            Array("Code LIKE 'GLOB(*5)'", "Code GLOB '*5'"), _
+            Array("Note LIKE 'GLOB(*3*)'", "Note GLOB '*3*'"), _
+            Array("Code = 'GLOB(1?3)'", "Code GLOB '1?3'"), _
+            Array("Code <> 'GLOB(*12)'", "Code NOT GLOB '*12'"), _
+            Array("Name LIKE 'GLOB(NAME 1*5)'", "Name GLOB 'name 1*5'"), _
+            Array("Code LIKE 'GLOB([1]*)'", "0"), _
+            Array("Code LIKE 'GLOB(*5|*12)'", "Code GLOB '*5' OR Code GLOB '*12'"), _
+            Array("Code <> 'GLOB(*5|1?3)'", "NOT (Code GLOB '*5' OR Code GLOB '1?3')"), _
+            Array("Code LIKE 'GLOB(*5|*12)' OR Name LIKE 'GLOB(*0)'", "Code GLOB '*5' OR Code GLOB '*12' OR Name GLOB '*0'"), _
+            Array("Code LIKE 'GLOB(*5)' AND Name LIKE 'GLOB(*0)'", "Code GLOB '*5' AND Name GLOB '*0'"))
+        TraceLog "=== " & FUNC_NAME & " glob " & vCase(0)
+        rsServer.Filter = vCase(0)
+        AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rsServer), CStr(vCase(0))
     Next
     rsServer.Filter = adFilterNone
     rsClient.Filter = adFilterNone

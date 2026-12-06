@@ -6,6 +6,7 @@ Begin VB.Form frmGridTest
    ClientLeft      =   60
    ClientTop       =   408
    ClientWidth     =   12600
+   KeyPreview      =   -1  'True
    LinkTopic       =   "Form1"
    ScaleHeight     =   7200
    ScaleWidth      =   12600
@@ -89,11 +90,14 @@ Begin VB.Form frmGridTest
       HoldSortSettings=   -1  'True
       BoundColumnIndex=   ""
       ReplaceColumnIndex=   ""
+      GridLineStyle   =   2
+      HeaderStyle     =   3
       MethodHoldFields=   -1  'True
       ContScroll      =   -1  'True
       Options         =   8
       RecordsetType   =   3
       AllowEdit       =   0   'False
+      BorderStyle     =   2
       GroupByBoxVisible=   0   'False
       RowHeaders      =   -1  'True
       DataMode        =   1
@@ -107,6 +111,12 @@ Begin VB.Form frmGridTest
       FormatStyle(6)  =   "frmGridTest.frx":0450
       ImageCount      =   0
       PrinterProperties=   "frmGridTest.frx":0530
+   End
+   Begin VB.Timer tmrSwitch
+      Enabled         =   0   'False
+      Interval        =   1
+      Left            =   11280
+      Top             =   6600
    End
    Begin VB.Label labStatus 
       Height          =   252
@@ -559,6 +569,11 @@ Private Sub pvInitColumns()
     pvAddColumn "Address2", 2000, "Допълнителен адрес"
     pvAddColumn "CgForInvoiceName", 2000, "Контрагент за фактуриране"
     pvAddColumn "RequiredInvDoc", 800, "Данъчен документ"
+    '--- value lists of Dreem's ctxContragents
+    With geList.Columns
+        AddValueList .Item("WayOfPayment"), "1|В брой|2|По банков път|3|С карта|4|Наложен платеж|5|Авансов отчет|6|Online плащане|7|По договор|8|Пощенски паричен превод", Pairs:=True
+        AddValueList .Item("RequiredInvDoc"), "0|(Не е настроен)|1|Фактура|2|Отчет за продажби", Pairs:=True
+    End With
     With geList
         .GroupByBoxVisible = (chkGroup.Value = vbChecked)
         '--- the form opens grouped by type and sorted by name, loads keep the groups and sort keys of the user
@@ -675,11 +690,17 @@ Private Sub cboDb_Click()
 End Sub
 
 Private Sub cboList_Click()
-    Dim oForm           As frmInvDocs
-
     If m_bAuto Or cboList.Text = STR_LIST_CG Then
         Exit Sub
     End If
+    '--- unloading the form inside the click of its combo kills the process, the switch runs after the click
+    tmrSwitch.Enabled = True
+End Sub
+
+Private Sub tmrSwitch_Timer()
+    Dim oForm           As frmInvDocs
+
+    tmrSwitch.Enabled = False
     '--- the other list opens in a new form on the same database in place of this one
     Set oForm = New frmInvDocs
     oForm.frInit m_sDbFile, vbNullString, CacheSizeMB:=m_lCacheSizeMB
@@ -727,6 +748,7 @@ End Sub
 '=========================================================================
 
 Private Sub Form_Load()
+    ApplyIconFont Me
     pvInitColumns
 End Sub
 
@@ -735,6 +757,14 @@ Private Sub Form_Activate()
         Exit Sub
     End If
     pvLoad
+End Sub
+
+Private Sub Form_KeyDown(KeyCode As Integer, Shift As Integer)
+    If KeyCode = vbKeyF11 And Shift = 0 Then
+        KeyCode = 0
+        txtFilter.Text = vbNullString
+        txtFilter.SetFocus
+    End If
 End Sub
 
 Private Sub Form_Resize()

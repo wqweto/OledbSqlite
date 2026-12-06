@@ -30,6 +30,11 @@ Attribute VB_Exposed = False
 ' columns (the words may be in different columns), see cOsqFts for where
 ' the full-text indexes come from.
 '
+' Field LIKE 'GLOB(pattern)' (or = / <>) matches the column with pattern,
+' where * and ? are wildcards (case ignored as above), for what ADO's LIKE
+' rejects as in 'GLOB(*123)' (ends with 123), | separates alternatives as
+' in 'GLOB(*123|*45*)' (one row of criteria instead of several).
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -41,8 +46,10 @@ Private Const STR_MODULE_NAME As String = "cOsqView"
 
 Private Const DBCOMPAREOPS_MODIFIERS    As Long = DBCOMPAREOPS_CASESENSITIVE Or DBCOMPAREOPS_CASEINSENSITIVE
 Private Const STR_MATCH_PREFIX          As String = "MATCH("
-Private Const STR_MATCH_SUFFIX          As String = ")"
 Private Const STR_MATCH_ALL             As String = "*"
+Private Const STR_GLOB_PREFIX           As String = "GLOB("
+Private Const STR_GLOB_SEPARATOR        As String = "|"
+Private Const STR_MARKER_SUFFIX         As String = ")"
 
 Private m_pHeader                   As LongPtr
 Private m_oRowset                   As cOsqRowset
@@ -418,7 +425,7 @@ Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As L
 End Function
 
 '--- SQL condition for one criteria binding, empty for DBCOMPAREOPS_IGNORE, values become parameters,
-'--- bHasMatch is set by 'MATCH(query)' criteria
+'--- bHasMatch is set by 'MATCH(query)' criteria, 'GLOB(pattern|pattern)' criteria become GLOBs with wildcards
 Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vValue As Variant, aParams() As Variant, lParamCount As Long, _
             bHasMatch As Boolean, sExpr As String) As Long
     Dim lBaseOp         As Long
@@ -430,6 +437,8 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
     Dim aOrdinals()     As Long
     Dim lCount          As Long
     Dim sParam          As String
+    Dim vAlts           As Variant
+    Dim vAlt            As Variant
     Dim uGuid           As VBGUID
 
     sExpr = vbNullString
@@ -464,8 +473,8 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
         Exit Function
     End If
     If bText And (lBaseOp = DBCOMPAREOPS_EQ Or lBaseOp = DBCOMPAREOPS_NE) And VarType(vValue) = vbString Then
-        If Left$(vValue, Len(STR_MATCH_PREFIX)) = STR_MATCH_PREFIX And Right$(vValue, Len(STR_MATCH_SUFFIX)) = STR_MATCH_SUFFIX Then
-            sPattern = Mid$(vValue, Len(STR_MATCH_PREFIX) + 1, Len(vValue) - Len(STR_MATCH_PREFIX) - Len(STR_MATCH_SUFFIX))
+        If Left$(vValue, Len(STR_MATCH_PREFIX)) = STR_MATCH_PREFIX And Right$(vValue, Len(STR_MARKER_SUFFIX)) = STR_MARKER_SUFFIX Then
+            sPattern = Mid$(vValue, Len(STR_MATCH_PREFIX) + 1, Len(vValue) - Len(STR_MATCH_PREFIX) - Len(STR_MARKER_SUFFIX))
             lCount = pvParseMatchColumns(lOrdinal, sPattern, aOrdinals)
             If lCount = 0 Then
                 pvBuildCondition = DB_E_CANTFILTER
@@ -475,6 +484,24 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
             sExpr = m_oRowset.frGetMatchExpr(aOrdinals, lCount, sPattern, sParam)
             aParams(lParamCount - 1) = sPattern
             bHasMatch = True
+            If lBaseOp = DBCOMPAREOPS_NE Then
+                sExpr = "NOT (" & sExpr & ")"
+            End If
+            Exit Function
+        End If
+        If Left$(vValue, Len(STR_GLOB_PREFIX)) = STR_GLOB_PREFIX And Right$(vValue, Len(STR_MARKER_SUFFIX)) = STR_MARKER_SUFFIX Then
+            sPattern = Mid$(vValue, Len(STR_GLOB_PREFIX) + 1, Len(vValue) - Len(STR_GLOB_PREFIX) - Len(STR_MARKER_SUFFIX))
+            vAlts = Split(sPattern, STR_GLOB_SEPARATOR)
+            If UBound(vAlts) < 0 Then
+                vAlts = Array(vbNullString)
+            End If
+            For Each vAlt In vAlts
+                sParam = pvAddParam(pvGetGlobPattern(CStr(vAlt), CaseSensitive:=bCaseSensitive, Wildcards:=True), aParams, lParamCount)
+                sExpr = sExpr & IIf(LenB(sExpr) <> 0, " OR ", vbNullString) & sColumn & " GLOB " & sParam
+            Next
+            If UBound(vAlts) > 0 Then
+                sExpr = "(" & sExpr & ")"
+            End If
             If lBaseOp = DBCOMPAREOPS_NE Then
                 sExpr = "NOT (" & sExpr & ")"
             End If
@@ -594,8 +621,8 @@ Private Function pvAddParam(vValue As Variant, aParams() As Variant, lParamCount
     pvAddParam = "?" & lParamCount
 End Function
 
-'--- GLOB pattern matching sText literally, a letter becomes a [Xx] class unless CaseSensitive
-Private Function pvGetGlobPattern(sText As String, ByVal CaseSensitive As Boolean) As String
+'--- GLOB pattern matching sText literally (but * and ? with Wildcards), a letter becomes a [Xx] class unless CaseSensitive
+Private Function pvGetGlobPattern(sText As String, ByVal CaseSensitive As Boolean, Optional ByVal Wildcards As Boolean) As String
     Dim lIdx            As Long
     Dim sChar           As String
     Dim sUpper          As String
@@ -604,7 +631,13 @@ Private Function pvGetGlobPattern(sText As String, ByVal CaseSensitive As Boolea
     For lIdx = 1 To Len(sText)
         sChar = Mid$(sText, lIdx, 1)
         Select Case sChar
-        Case "*", "?", "["
+        Case "*", "?"
+            If Wildcards Then
+                pvGetGlobPattern = pvGetGlobPattern & sChar
+            Else
+                pvGetGlobPattern = pvGetGlobPattern & "[" & sChar & "]"
+            End If
+        Case "["
             pvGetGlobPattern = pvGetGlobPattern & "[" & sChar & "]"
         Case Else
             sUpper = UCase$(sChar)

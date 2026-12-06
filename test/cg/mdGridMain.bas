@@ -23,6 +23,24 @@ Private Declare Function CommandLineToArgv Lib "shell32" Alias "CommandLineToArg
 Private Declare Function LocalFree Lib "kernel32" (ByVal hMem As LongPtr) As LongPtr
 Private Declare Function QueryPerformanceCounter Lib "kernel32" (lpPerformanceCount As Currency) As Long
 Private Declare Function QueryPerformanceFrequency Lib "kernel32" (lpFrequency As Currency) As Long
+Private Declare Function SystemParametersInfo Lib "user32" Alias "SystemParametersInfoW" (ByVal uiAction As Long, ByVal uiParam As Long, pvParam As Any, ByVal fWinIni As Long) As Long
+
+Private Type LOGFONT
+    lfHeight            As Long
+    lfWidth             As Long
+    lfEscapement        As Long
+    lfOrientation       As Long
+    lfWeight            As Long
+    lfItalic            As Byte
+    lfUnderline         As Byte
+    lfStrikeOut         As Byte
+    lfCharSet           As Byte
+    lfOutPrecision      As Byte
+    lfClipPrecision     As Byte
+    lfQuality           As Byte
+    lfPitchAndFamily    As Byte
+    lfFaceName(0 To 63) As Byte
+End Type
 
 '=========================================================================
 ' Constants and member variables
@@ -95,33 +113,47 @@ Public Function GetDbFile(sName As String) As String
     GetDbFile = App.Path & "\test_" & LCase$(sName) & ".db"
 End Function
 
-'--- as Dreem's name tool: any of vFields, after a leading / only sCodeField, | separates alternatives, with UseMatch
-'--- and no word starting with * the words become FTS prefixes in one query as in Name LIKE 'MATCH(*: aaa* bbb*)'
-'--- matched in each text column, in a single field as in Code LIKE 'MATCH(aaa*)', alternatives as in
-'--- 'MATCH(*: (aaa* bbb*) OR (ccc*))' (AND, OR and NOT stay operators), else see pvBuildLikeFilter
+'--- as Dreem's name tool: any of vFields, after a leading / only sCodeField, | separates alternatives, with UseMatch the code
+'--- (see pvBuildCodeFilter) OR one FTS query as in 'MATCH(*: (aaa* bbb*) OR (ccc*))', with a word *aaa see pvBuildLikeFilter
 Public Function BuildQuickFilter(ByVal sText As String, vFields As Variant, sCodeField As String, Optional ByVal UseMatch As Boolean) As String
-    Dim vSearch         As Variant
-    Dim vWord           As Variant
-    Dim bContains       As Boolean
+    Dim bCode           As Boolean
     Dim vAlt            As Variant
+    Dim vWord           As Variant
+    Dim bUseLike        As Boolean
+    Dim vField          As Variant
+    Dim sOthers         As String
     Dim sQuery          As String
     Dim lCount          As Long
     Dim sAll            As String
 
     sText = Trim$(sText)
-    vSearch = vFields
     If Left$(sText, 1) = "/" Then
-        vSearch = Array(sCodeField)
+        bCode = True
         sText = Mid$(sText, 2)
+    End If
+    If Not UseMatch Then
+        For Each vAlt In Split(sText, "|")
+            BuildQuickFilter = pvJoinOr(BuildQuickFilter, pvBuildLikeFilter(Trim$(vAlt), IIf(bCode, Array(sCodeField), vFields)))
+        Next
+        Exit Function
+    End If
+    BuildQuickFilter = pvBuildCodeFilter(sText, sCodeField, Words:=bCode)
+    If bCode Then
+        Exit Function
     End If
     For Each vWord In Split(Replace(sText, "|", " "), " ")
         If Left$(vWord, 1) = "*" Then
-            bContains = True
+            bUseLike = True
         End If
     Next
-    If bContains Or Not UseMatch Then
+    If bUseLike Then
+        For Each vField In vFields
+            If vField <> sCodeField Then
+                sOthers = sOthers & IIf(LenB(sOthers) <> 0, "|", vbNullString) & vField
+            End If
+        Next
         For Each vAlt In Split(sText, "|")
-            BuildQuickFilter = pvJoinOr(BuildQuickFilter, pvBuildLikeFilter(Trim$(vAlt), vSearch))
+            BuildQuickFilter = pvJoinOr(BuildQuickFilter, pvBuildLikeFilter(Trim$(vAlt), Split(sOthers, "|"), UseGlob:=True))
         Next
         Exit Function
     End If
@@ -139,11 +171,70 @@ Public Function BuildQuickFilter(ByVal sText As String, vFields As Variant, sCod
     If lCount = 1 Then
         sAll = Mid$(sAll, 2, Len(sAll) - 2)
     End If
-    If UBound(vSearch) > 0 Then
+    If UBound(vFields) > 0 Then
         sAll = "*: " & sAll
     End If
-    BuildQuickFilter = vSearch(0) & " LIKE 'MATCH(" & Replace(sAll, "'", "''") & ")'"
+    '--- vFields(0) is the name, a TEXT code column in two rows of criteria would break ADO as above
+    BuildQuickFilter = pvJoinOr(BuildQuickFilter, vFields(0) & " LIKE 'MATCH(" & Replace(sAll, "'", "''") & ")'")
 End Function
+
+'--- a value list on oCol as Dreem's AddValueListArray: sItems are texts for the values from StartIdx on, or value|text with Pairs
+Public Sub AddValueList(oCol As JSColumn, sItems As String, Optional ByVal StartIdx As Long, Optional ByVal Pairs As Boolean)
+    Dim vItems          As Variant
+    Dim lIdx            As Long
+
+    vItems = Split(sItems, "|")
+    oCol.HasValueList = True
+    With oCol.ValueList
+        .Clear
+        If Pairs Then
+            For lIdx = 0 To UBound(vItems) - 1 Step 2
+                .Add CLng(vItems(lIdx)), vItems(lIdx + 1)
+            Next
+        Else
+            For lIdx = 0 To UBound(vItems)
+                .Add lIdx + StartIdx, vItems(lIdx)
+            Next
+        End If
+    End With
+End Sub
+
+'--- a new StdFont as the font of the icon titles of the system, the default font when it cannot be read
+Public Function GetIconFont() As StdFont
+    Const SPI_GETICONTITLELOGFONT               As Long = &H1F
+    Dim uFont           As LOGFONT
+    Dim sName           As String
+
+    Set GetIconFont = New StdFont
+    If SystemParametersInfo(SPI_GETICONTITLELOGFONT, LenB(uFont), uFont, 0) = 0 Then
+        Exit Function
+    End If
+    sName = uFont.lfFaceName
+    sName = Left$(sName, InStr(sName & vbNullChar, vbNullChar) - 1)
+    With GetIconFont
+        .Name = sName
+        .Size = Abs(uFont.lfHeight) * Screen.TwipsPerPixelY / 20
+        .Bold = (uFont.lfWeight >= 700)
+        .Italic = (uFont.lfItalic <> 0)
+        .Charset = uFont.lfCharSet
+    End With
+End Function
+
+'--- the form, all of its controls (but timers) and the column headers of its grids get the icon font of the system
+Public Sub ApplyIconFont(oForm As Form)
+    Dim oCtl            As Control
+
+    Set oForm.Font = GetIconFont()
+    For Each oCtl In oForm.Controls
+        If Not TypeOf oCtl Is Timer Then
+            Set oCtl.Font = GetIconFont()
+        End If
+        If TypeOf oCtl Is GridEX Then
+            Set oCtl.ColumnHeaderFont = GetIconFont()
+        End If
+    Next
+End Sub
+
 Public Function GetTimer() As Double
     Dim cyCounter       As Currency
     Dim cyFrequency     As Currency
@@ -205,25 +296,63 @@ Private Function pvGetArgValue(aArgs() As String, sName As String) As String
     Next
 End Function
 
-'--- all words in one field as in (Name LIKE '*aaa*' AND Name LIKE '*bbb*') OR (Code LIKE '*aaa*' AND Code LIKE '*bbb*')
-Private Function pvBuildLikeFilter(sText As String, vFields As Variant) As String
+'--- the code ends with each one-word alternative of sText (contains it with a trailing *) in one row of criteria as in
+'--- Code LIKE 'GLOB(*aaa|*bbb*)', with Words other alternatives go through pvBuildLikeFilter, else they are left out
+Private Function pvBuildCodeFilter(sText As String, sCodeField As String, Optional ByVal Words As Boolean) As String
+    Dim vAlt            As Variant
+    Dim sAlt            As String
+    Dim sTerm           As String
+    Dim sOther          As String
+    Dim sPatterns       As String
+
+    For Each vAlt In Split(sText, "|")
+        sAlt = Trim$(vAlt)
+        sTerm = pvStripStars(sAlt)
+        If InStr(sAlt, " ") > 0 Then
+            If Words Then
+                sOther = pvJoinOr(sOther, pvBuildLikeFilter(sAlt, Array(sCodeField), UseGlob:=True, Suffix:=True))
+            End If
+        ElseIf LenB(sTerm) <> 0 Then
+            sPatterns = sPatterns & IIf(LenB(sPatterns) <> 0, "|", vbNullString) & "*" & sTerm & IIf(Right$(sAlt, 1) = "*", "*", vbNullString)
+        End If
+    Next
+    If LenB(sPatterns) <> 0 Then
+        pvBuildCodeFilter = sCodeField & " LIKE 'GLOB(" & Replace(sPatterns, "'", "''") & ")'"
+    End If
+    pvBuildCodeFilter = pvJoinOr(pvBuildCodeFilter, sOther)
+End Function
+
+'--- all words in one field as in (Name LIKE '*aaa*' AND Name LIKE '*bbb*') OR (Code ...), with UseGlob the patterns are in
+'--- 'GLOB(...)' and *aaa (with Suffix also aaa) ends the field as in Code LIKE 'GLOB(*aaa)' (ADO rejects LIKE '*aaa')
+Private Function pvBuildLikeFilter(sText As String, vFields As Variant, Optional ByVal UseGlob As Boolean, Optional ByVal Suffix As Boolean) As String
     Dim vField          As Variant
     Dim sGroup          As String
     Dim vWord           As Variant
     Dim sTerm           As String
+    Dim bLeading        As Boolean
+    Dim bTrailing       As Boolean
+    Dim sPattern        As String
+    Dim sCond           As String
 
     For Each vField In vFields
         sGroup = vbNullString
         For Each vWord In Split(sText, " ")
             sTerm = vWord
-            Do While Left$(sTerm, 1) = "*"
-                sTerm = Mid$(sTerm, 2)
-            Loop
-            Do While Right$(sTerm, 1) = "*"
-                sTerm = Left$(sTerm, Len(sTerm) - 1)
-            Loop
+            bLeading = (Left$(sTerm, 1) = "*")
+            bTrailing = (Right$(sTerm, 1) = "*")
+            sTerm = pvStripStars(sTerm)
             If LenB(sTerm) <> 0 Then
-                sGroup = sGroup & IIf(LenB(sGroup) <> 0, " AND ", vbNullString) & vField & " LIKE '*" & Replace(sTerm, "'", "''") & "*'"
+                If UseGlob And Not bTrailing And (bLeading Or Suffix) Then
+                    sPattern = "*" & sTerm
+                Else
+                    sPattern = "*" & sTerm & "*"
+                End If
+                If UseGlob Then
+                    sCond = vField & " LIKE 'GLOB(" & Replace(sPattern, "'", "''") & ")'"
+                Else
+                    sCond = vField & " LIKE '" & Replace(sPattern, "'", "''") & "'"
+                End If
+                sGroup = sGroup & IIf(LenB(sGroup) <> 0, " AND ", vbNullString) & sCond
             End If
         Next
         If InStr(sGroup, " AND ") > 0 Then
@@ -252,6 +381,18 @@ Private Function pvBuildMatchQuery(sText As String) As String
         End If
     Next
 End Function
+
+'--- sTerm without its leading and trailing *
+Private Function pvStripStars(sTerm As String) As String
+    pvStripStars = sTerm
+    Do While Left$(pvStripStars, 1) = "*"
+        pvStripStars = Mid$(pvStripStars, 2)
+    Loop
+    Do While Right$(pvStripStars, 1) = "*"
+        pvStripStars = Left$(pvStripStars, Len(pvStripStars) - 1)
+    Loop
+End Function
+
 Private Function pvJoinOr(sLeft As String, sRight As String) As String
     If LenB(sLeft) = 0 Then
         pvJoinOr = sRight

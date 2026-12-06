@@ -6,6 +6,7 @@ Begin VB.Form frmInvDocs
    ClientLeft      =   60
    ClientTop       =   408
    ClientWidth     =   12600
+   KeyPreview      =   -1  'True
    LinkTopic       =   "Form1"
    ScaleHeight     =   7200
    ScaleWidth      =   12600
@@ -89,11 +90,14 @@ Begin VB.Form frmInvDocs
       HoldSortSettings=   -1  'True
       BoundColumnIndex=   ""
       ReplaceColumnIndex=   ""
+      GridLineStyle   =   2
+      HeaderStyle     =   3
       MethodHoldFields=   -1  'True
       ContScroll      =   -1  'True
       Options         =   8
       RecordsetType   =   3
       AllowEdit       =   0   'False
+      BorderStyle     =   2
       GroupByBoxVisible=   0   'False
       RowHeaders      =   -1  'True
       DataMode        =   1
@@ -107,6 +111,12 @@ Begin VB.Form frmInvDocs
       FormatStyle(6)  =   "frmInvDocs.frx":0450
       ImageCount      =   0
       PrinterProperties=   "frmInvDocs.frx":0530
+   End
+   Begin VB.Timer tmrSwitch
+      Enabled         =   0   'False
+      Interval        =   1
+      Left            =   11280
+      Top             =   6600
    End
    Begin VB.Label labStatus
       Height          =   252
@@ -225,7 +235,7 @@ Friend Sub frRunAuto(Optional ByVal ServerOnly As Boolean)
         optServer.Value = vServer
         optClient.Value = Not vServer
         pvLoad
-        For Each vText In Array("а", "ал", "ООД", "E1", "/E19", "ет|ал", "ет ал", "ет OR ал", "*ет ал")
+        For Each vText In Array("а", "ал", "ООД", "E1", "/E19", "/*19", "/E1*", "E1|19", "/E19|*11*", "ет|ал", "ет ал", "ет OR ал", "*ет ал")
             txtFilter.Text = vText
             pvApplyFilter
             DoEvents
@@ -632,6 +642,19 @@ Private Sub pvInitColumns()
     pvAddColumn "FactoringCount", 600, "Брой експорти за факторинг", Numeric:=True, RightAlign:=True
     pvAddColumn "CgTypeName", 1000, "Тип контрагент"
     pvAddColumn "TransportDocNo", 600, "No по маршрут", Numeric:=True, RightAlign:=True
+    '--- value lists of Dreem's ctxInvDocuments (AddDocStateColumn, AddSecurityLevelColumn and AddValueListArray)
+    With geList.Columns
+        AddValueList .Item("State"), "#UNKNOWN#|Редакция|Приключен|Анулиран"
+        AddValueList .Item("SecurityLevel"), "Няма|Цени|Документи|Цени и документи", StartIdx:=1
+        .Item("SecurityLevel").ValueList.Add 0, "(Няма)"
+        AddValueList .Item("FetchCount"), "Непубликуван|Публикуван|Получен"
+        AddValueList .Item("ConsumeInPeriod"), "Липсва отметка за СД%|Неопределен период|Липсва СД|Не|Да"
+        AddValueList .Item("LnkInPeriod"), "Липсва отметка за Фактурирано%|Неопределен период|Липсва фактурирано|Не|Да"
+        AddValueList .Item("SrcInPeriod"), "Липсва отметка за ДП%|Неопределен период|Липсва ДП|Не|Да"
+        AddValueList .Item("WayOfPayment"), "1|В брой|2|По банков път|3|С карта|4|Наложен платеж|6|Online плащане|7|По договор|8|Пощенски паричен превод", Pairs:=True
+        AddValueList .Item("RequiredInvDoc"), "Няма|Фактура|Отчет за продажби"
+        AddValueList .Item("DeliveryStatus"), "1|Натоварена|2|Доставена|3|Върната", Pairs:=True
+    End With
     With geList
         .GroupByBoxVisible = (chkGroup.Value = vbChecked)
         '--- the form opens grouped by doc. type with the latest documents first, loads keep the groups and sort keys of the user
@@ -728,11 +751,17 @@ Private Sub cboDb_Click()
 End Sub
 
 Private Sub cboList_Click()
-    Dim oForm           As frmGridTest
-
     If m_bAuto Or cboList.Text = STR_LIST_INVDOCS Then
         Exit Sub
     End If
+    '--- unloading the form inside the click of its combo kills the process, the switch runs after the click
+    tmrSwitch.Enabled = True
+End Sub
+
+Private Sub tmrSwitch_Timer()
+    Dim oForm           As frmGridTest
+
+    tmrSwitch.Enabled = False
     '--- the other list opens in a new form on the same database in place of this one
     Set oForm = New frmGridTest
     oForm.frInit m_sDbFile, vbNullString, CacheSizeMB:=m_lCacheSizeMB
@@ -780,6 +809,7 @@ End Sub
 '=========================================================================
 
 Private Sub Form_Load()
+    ApplyIconFont Me
     pvInitColumns
 End Sub
 
@@ -788,6 +818,14 @@ Private Sub Form_Activate()
         Exit Sub
     End If
     pvLoad
+End Sub
+
+Private Sub Form_KeyDown(KeyCode As Integer, Shift As Integer)
+    If KeyCode = vbKeyF11 And Shift = 0 Then
+        KeyCode = 0
+        txtFilter.Text = vbNullString
+        txtFilter.SetFocus
+    End If
 End Sub
 
 Private Sub Form_Resize()

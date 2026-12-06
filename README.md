@@ -64,6 +64,12 @@ There is **no registered OLE DB provider**. `SqliteOpenConnection` creates light
   ```
 
   The database's own FTS tables are used when present. Otherwise a temporary index is built on first use, and temp triggers keep it in sync with the connection's own writes.
+- **GLOB patterns** on server-side recordsets. A criterion of the form `LIKE 'GLOB(pattern)'` matches the column with `*` and `?` wildcards anywhere, case-insensitive, for what ADO's `LIKE` rejects (`LIKE '*123'` gives error 3001 on both cursors):
+
+  ```vb
+  rs.Filter = "Code LIKE 'GLOB(*123)'"                ' ends with 123
+  rs.Filter = "Code LIKE 'GLOB(*123|*45*)'"           ' ends with 123 or contains 45
+  ```
 
 ## Data types
 
@@ -154,6 +160,7 @@ These all run as SQL on the server-side cursor. The grid shows the result right 
 rs.Filter = "City = 'Sofia' AND Balance > 1000"
 rs.Filter = "Name LIKE 'Smith*'"                  ' ADO wildcards, case-insensitive
 rs.Filter = "Name LIKE 'MATCH(*: smith london)'"  ' full-text, any text column
+rs.Filter = "Code LIKE 'GLOB(*123)'"              ' ends with, ADO rejects LIKE '*123'
 rs.Filter = adFilterNone
 rs.Sort = "City, Balance DESC"
 rs.Find "Code = 'C-1042'", , adSearchForward, adBookmarkFirst
