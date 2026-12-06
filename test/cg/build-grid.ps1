@@ -39,8 +39,8 @@ Remove-Exe $exe
 Remove-Exe $staticExe
 #--- static: SQLite of cobj\. VB writes sqlite3win32helper.obj last and LINK starts right after it, so an object that
 #--- is not the cobj (VB still writing it, a copy that lost) is copied over again at once until /make ends
-$job = Start-Job -ArgumentList $bin -ScriptBlock {
-    param($bin)
+$job = Start-Job -ArgumentList $bin, $root -ScriptBlock {
+    param($bin, $root)
     while ($true) {
         foreach ($name in 'sqlite3win32stubs', 'sqlite3win32helper') {
             $obj = Join-Path $bin "$name.obj"
