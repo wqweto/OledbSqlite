@@ -563,12 +563,7 @@ Private Function pvUnquoteName(sName As String) As String
 End Function
 
 Private Function pvIsTextColumn(ByVal lOrdinal As Long) As Boolean
-    If lOrdinal >= 1 And lOrdinal <= UBound(m_aColumnTypes) Then
-        Select Case m_aColumnTypes(lOrdinal)
-        Case DBTYPE_WSTR, DBTYPE_STR, DBTYPE_BSTR
-            pvIsTextColumn = True
-        End Select
-    End If
+    pvIsTextColumn = m_oRowset.frIsFullTextColumn(lOrdinal)
 End Function
 
 Private Function pvAddParam(vValue As Variant, aParams() As Variant, lParamCount As Long) As String

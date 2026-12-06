@@ -368,11 +368,10 @@ Friend Function frGetMatchExpr(aOrdinals() As Long, ByVal lCount As Long, sQuery
     ReDim aNames(0 To m_lColumnCount) As String
     ReDim aExprs(0 To m_lColumnCount) As String
     For lIdx = 0 To m_lColumnCount - 1
-        Select Case m_aColumnTypes(lIdx + 1)
-        Case DBTYPE_WSTR, DBTYPE_STR, DBTYPE_BSTR
+        If frIsFullTextColumn(lIdx + 1) Then
             aNames(lIdx) = m_aColumns(lIdx).Name
             aExprs(lIdx) = frGetColumnExpr(lIdx + 1)
-        End Select
+        End If
     Next
     ReDim aWanted(0 To lCount) As Long
     For lIdx = 0 To lCount - 1
@@ -380,6 +379,19 @@ Friend Function frGetMatchExpr(aOrdinals() As Long, ByVal lCount As Long, sQuery
     Next
     frGetMatchExpr = m_oSession.frDataSource.frFts.frGetMatchExpr(sSchema, sTable, m_sTableSql, m_sRowid, aNames, aExprs, m_lColumnCount, aWanted, lCount, _
         bTrack, sQuery, sParam)
+End Function
+
+'--- column lOrdinal is a text column with words for full-text search, GUIDs (UNIQUEIDENTIFIER) are text without them
+Friend Function frIsFullTextColumn(ByVal lOrdinal As Long) As Boolean
+    Dim sDecl           As String
+
+    If lOrdinal >= 1 And lOrdinal <= m_lColumnCount Then
+        Select Case m_aColumnTypes(lOrdinal)
+        Case DBTYPE_WSTR, DBTYPE_STR, DBTYPE_BSTR
+            sDecl = UCase$(m_aColumns(lOrdinal - 1).DeclType)
+            frIsFullTextColumn = InStr(sDecl, "UNIQUEIDENTIFIER") = 0 And InStr(sDecl, "GUID") = 0
+        End Select
+    End If
 End Function
 
 '--- recreates or refills the temp full-text index of the table gone away or stale since a filter was set

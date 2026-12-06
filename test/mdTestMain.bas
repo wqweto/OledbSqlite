@@ -1267,10 +1267,10 @@ Private Sub TestFtsFilter()
 
     On Error GoTo EH
     TestBegin FUNC_NAME
-    sSql = "CREATE TABLE f (id INTEGER PRIMARY KEY, Code VARCHAR(20), Name VARCHAR(100), Note VARCHAR(50));" & _
+    sSql = "CREATE TABLE f (id INTEGER PRIMARY KEY, Code VARCHAR(20), Name VARCHAR(100), Note VARCHAR(50), Uid UNIQUEIDENTIFIER);" & _
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " & _
         "INSERT INTO f SELECT i, CAST(i AS TEXT), 'name ' || (i * 7919 % 2000), CASE WHEN i % 10 = 0 THEN NULL " & _
-        "WHEN i % 3 = 0 THEN 'Алфа ' || i WHEN i % 3 = 1 THEN 'алфа ' || i ELSE 'БЕТА ' || (i % 7) END FROM n;" & _
+        "WHEN i % 3 = 0 THEN 'Алфа ' || i WHEN i % 3 = 1 THEN 'алфа ' || i ELSE 'БЕТА ' || (i % 7) END, '00000000-0000-0000-0000-' || printf('%012d', i) FROM n;" & _
         "CREATE VIEW v AS SELECT * FROM f"
     sFile = pvCreateDb("fts", sSql)
     Set cn = pvOpenConnection(sFile)
@@ -1299,7 +1299,8 @@ Private Sub TestFtsFilter()
             Array("Note LIKE 'MATCH(Name: name 1)'", "id * 7919 % 2000 = 1"), _
             Array("Note LIKE 'MATCH([Code]: 15)'", "id = 15"), _
             Array("Note LIKE 'MATCH(*: алфа OR бета)'", "id % 10 <> 0"), _
-            Array("Note <> 'MATCH({Name Code}: name 1)' AND id < 50", "id < 50 AND NOT (id * 7919 % 2000 = 1 OR id = 1)"))
+            Array("Note <> 'MATCH({Name Code}: name 1)' AND id < 50", "id < 50 AND NOT (id * 7919 % 2000 = 1 OR id = 1)"), _
+            Array("Note LIKE 'MATCH(*: 0000*)'", "0"))
         TraceLog "=== " & FUNC_NAME & " " & vCase(0)
         rs.Filter = vCase(0)
         AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rs), CStr(vCase(0))
@@ -1308,6 +1309,7 @@ Private Sub TestFtsFilter()
         "one temp index for all columns"
     AssertEqual True, LenB(pvFilterError(rs, "Note LIKE 'MATCH({Note id}: 1)'")) <> 0, "match on a number column"
     AssertEqual True, LenB(pvFilterError(rs, "Note LIKE 'MATCH({Note Nope}: 1)'")) <> 0, "match on an unknown column"
+    AssertEqual True, LenB(pvFilterError(rs, "Note LIKE 'MATCH(Uid: 0000*)'")) <> 0, "match on a GUID column"
     TraceLog "=== " & FUNC_NAME & " sort"
     rs.Filter = "Note LIKE 'MATCH(алфа 2*)'"
     rs.Sort = "id DESC"
