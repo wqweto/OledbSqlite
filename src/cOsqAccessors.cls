@@ -109,7 +109,7 @@ Friend Function frCreateAccessor( _
         frCreateAccessor = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lAccessorPtr, 0)
+    Call PokePtr(lAccessorPtr, 0)
     If (lFlags And DBACCESSOR_PASSBYREF) <> 0 Then
         frCreateAccessor = DB_E_BYREFACCESSORNOTSUPPORTED
         Exit Function
@@ -149,7 +149,7 @@ Friend Function frCreateAccessor( _
                 lBad = lBad + 1
             End If
             If lStatusPtr <> 0 Then
-                Call ApiPokeLong(lStatusPtr + lIdx * 4, lStatus)
+                Call PokeLong(lStatusPtr + lIdx * 4, lStatus)
             End If
         Next
     End If
@@ -162,7 +162,7 @@ Friend Function frCreateAccessor( _
     End If
     m_aAccessors(m_lCount) = uAccessor
     m_lCount = m_lCount + 1
-    Call ApiPokePtr(lAccessorPtr, m_lCount)
+    Call PokePtr(lAccessorPtr, m_lCount)
     Exit Function
 EH:
     frCreateAccessor = ComError(FUNC_NAME)
@@ -176,7 +176,7 @@ Friend Function frAddRefAccessor(ByVal hAccessor As LongPtr, ByVal lRefCountPtr 
     With m_aAccessors(hAccessor - 1)
         .RefCount = .RefCount + 1
         If lRefCountPtr <> 0 Then
-            Call ApiPokeLong(lRefCountPtr, .RefCount)
+            Call PokeLong(lRefCountPtr, .RefCount)
         End If
     End With
 End Function
@@ -189,7 +189,7 @@ Friend Function frReleaseAccessor(ByVal hAccessor As LongPtr, ByVal lRefCountPtr
     With m_aAccessors(hAccessor - 1)
         .RefCount = .RefCount - 1
         If lRefCountPtr <> 0 Then
-            Call ApiPokeLong(lRefCountPtr, .RefCount)
+            Call PokeLong(lRefCountPtr, .RefCount)
         End If
         If .RefCount = 0 Then
             Erase .Bindings
@@ -210,9 +210,9 @@ Friend Function frGetBindings(ByVal hAccessor As LongPtr, ByVal lFlagsPtr As Lon
         frGetBindings = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokeLong(lFlagsPtr, DBACCESSOR_INVALID)
-    Call ApiPokePtr(lCountPtr, 0)
-    Call ApiPokePtr(lBindingsPtr, 0)
+    Call PokeLong(lFlagsPtr, DBACCESSOR_INVALID)
+    Call PokePtr(lCountPtr, 0)
+    Call PokePtr(lBindingsPtr, 0)
     If Not frIsValid(hAccessor) Then
         frGetBindings = DB_E_BADACCESSORHANDLE
         Exit Function
@@ -230,9 +230,9 @@ Friend Function frGetBindings(ByVal hAccessor As LongPtr, ByVal lFlagsPtr As Lon
                 Call ApiCopyMemory(lOutPtr + lIdx * m_lBindingSize, VarPtr(uBinding), m_lBindingSize)
             Next
         End If
-        Call ApiPokeLong(lFlagsPtr, .Flags)
-        Call ApiPokePtr(lCountPtr, .Count)
-        Call ApiPokePtr(lBindingsPtr, lOutPtr)
+        Call PokeLong(lFlagsPtr, .Flags)
+        Call PokePtr(lCountPtr, .Count)
+        Call PokePtr(lBindingsPtr, lOutPtr)
     End With
     Exit Function
 EH:

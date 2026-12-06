@@ -2438,7 +2438,7 @@ Private Function SplitArgs(sText As String) As String()
         If lCount > 1 Then
             ReDim aArgs(0 To lCount - 2) As String
             For lIdx = 1 To lCount - 1
-                aArgs(lIdx - 1) = StrFromPtrW(ApiDerefPtr(lArgvPtr + lIdx * PTR_SIZE))
+                aArgs(lIdx - 1) = StrFromPtrW(PeekPtr(lArgvPtr + lIdx * PTR_SIZE))
             Next
         End If
         Call LocalFree(lArgvPtr)

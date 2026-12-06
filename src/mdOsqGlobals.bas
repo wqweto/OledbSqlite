@@ -189,7 +189,7 @@ Public Function StrFromPtrW(ByVal lPtr As LongPtr) As String
     If lPtr = 0 Then
         Exit Function
     End If
-    If ApiDerefInt(lPtr) <> 0 Then
+    If PeekInt(lPtr) <> 0 Then
         Call ApiSysReAllocString(VarPtr(StrFromPtrW), lPtr)
     End If
 End Function

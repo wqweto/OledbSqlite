@@ -96,7 +96,7 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
 
     vValue = Empty
     If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
-        lStatus = ApiDerefLong(lDataPtr + uBinding.obStatus)
+        lStatus = PeekLong(lDataPtr + uBinding.obStatus)
     End If
     Select Case lStatus
     Case DBSTATUS_S_OK
@@ -115,7 +115,7 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     lSrcPtr = lDataPtr + uBinding.obValue
     bByRef = (lType And DBTYPE_BYREF) <> 0
     If bByRef Then
-        lSrcPtr = ApiDerefPtr(lSrcPtr)
+        lSrcPtr = PeekPtr(lSrcPtr)
         lType = lType And Not DBTYPE_BYREF
         If lSrcPtr = 0 Then
             vValue = Null
@@ -123,7 +123,7 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
         End If
     End If
     If (uBinding.dwPart And DBPART_LENGTH) <> 0 Then
-        lLen = ApiDerefPtr(lDataPtr + uBinding.obLength)
+        lLen = PeekPtr(lDataPtr + uBinding.obLength)
         '--- a length past the buffer of a by-value binding is bad data (as in ADO's stale filter buffers), never read past it
         If lLen < 0 Or (Not bByRef And lLen > uBinding.cbMaxLen And (lType = DBTYPE_WSTR Or lType = DBTYPE_STR Or lType = DBTYPE_BYTES)) Then
             GetBindingValue = DBSTATUS_E_CANTCONVERTVALUE
@@ -303,7 +303,7 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
         lStatus = DBSTATUS_S_ISNULL
         If (uBinding.dwPart And DBPART_VALUE) <> 0 And lType = DBTYPE_VARIANT Then
             Call ApiZeroMemory(lValuePtr, 16)
-            Call ApiPokeInt(lValuePtr, vbNull)
+            Call PokeInt(lValuePtr, vbNull)
         End If
     ElseIf lType = DBTYPE_VARIANT Then
         If (uBinding.dwPart And DBPART_VALUE) <> 0 Then
@@ -317,7 +317,7 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
         lStreamPtr = oStream.frInit(vValue)
         lLen = oStream.frSize
         If (uBinding.dwPart And DBPART_VALUE) <> 0 Then
-            Call ApiPokePtr(lValuePtr, lStreamPtr)
+            Call PokePtr(lValuePtr, lStreamPtr)
         Else
             UnkRelease lStreamPtr
         End If
@@ -328,7 +328,7 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
         ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 Then
             Call ApiCopyMemory(lValuePtr, VarPtr(uGuid), 16)
         End If
-    ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 And pvIsFastType(lType, ApiDerefInt(VarPtr(vValue))) Then
+    ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 And pvIsFastType(lType, PeekInt(VarPtr(vValue))) Then
         lStatus = pvSetFastValue(lType, lValuePtr, uBinding.cbMaxLen, VarPtr(vValue), lLen)
     ElseIf (lType And DBTYPE_BYREF) <> 0 Then
         '--- client owned memory: the consumer frees the buffer with IMalloc
@@ -345,7 +345,7 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
                 End If
             End If
             If (uBinding.dwPart And DBPART_VALUE) <> 0 Then
-                Call ApiPokePtr(lValuePtr, lBufferPtr)
+                Call PokePtr(lValuePtr, lBufferPtr)
             Else
                 FreeMem lBufferPtr
             End If
@@ -362,10 +362,10 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
         End If
     End If
     If (uBinding.dwPart And DBPART_LENGTH) <> 0 Then
-        Call ApiPokePtr(lDataPtr + uBinding.obLength, lLen)
+        Call PokePtr(lDataPtr + uBinding.obLength, lLen)
     End If
     If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
-        Call ApiPokeLong(lDataPtr + uBinding.obStatus, lStatus)
+        Call PokeLong(lDataPtr + uBinding.obStatus, lStatus)
     End If
     SetBindingValue = lStatus
 End Function
@@ -492,9 +492,9 @@ Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr,
         Call ApiCopyMemory(lValuePtr, lVariantPtr + 8, 2)
         lLen = 2
     Case DBTYPE_WSTR
-        lStrPtr = ApiDerefPtr(lVariantPtr + 8)
+        lStrPtr = PeekPtr(lVariantPtr + 8)
         If lStrPtr <> 0 Then
-            lLen = ApiDerefLong(lStrPtr - 4)
+            lLen = PeekLong(lStrPtr - 4)
         End If
         lCopy = lLen
         If lCopy + 2 > lMaxLen Then
@@ -503,15 +503,15 @@ Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr,
         End If
         If lCopy >= 0 Then
             Call ApiCopyMemory(lValuePtr, lStrPtr, lCopy)
-            Call ApiPokeInt(lValuePtr + lCopy, 0)
+            Call PokeInt(lValuePtr + lCopy, 0)
         End If
     Case DBTYPE_BSTR
         '--- the consumer frees the copy, the length part of a BSTR is the size of the pointer
-        lStrPtr = ApiDerefPtr(lVariantPtr + 8)
+        lStrPtr = PeekPtr(lVariantPtr + 8)
         If lStrPtr <> 0 Then
-            lLen = ApiDerefLong(lStrPtr - 4)
+            lLen = PeekLong(lStrPtr - 4)
         End If
-        Call ApiPokePtr(lValuePtr, ApiSysAllocStringLen(lStrPtr, lLen \ 2))
+        Call PokePtr(lValuePtr, ApiSysAllocStringLen(lStrPtr, lLen \ 2))
         lLen = PTR_SIZE
     Case Else
         Call ApiCopyMemory(lValuePtr, lVariantPtr + 8, 8)

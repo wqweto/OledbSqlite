@@ -56,11 +56,11 @@ Public Function GetSchemaList(ByVal lCountPtr As LongPtr, ByVal lSchemasPtr As L
     For lIdx = 0 To lCount - 1
         uGuid = GuidFromString(CStr(vSchemas(lIdx)))
         Call ApiCopyMemory(lGuidsPtr + lIdx * LNG_GUID_SIZE, VarPtr(uGuid), LNG_GUID_SIZE)
-        Call ApiPokeLong(lMasksPtr + lIdx * 4, 2 ^ pvGetRestrictionCount(uGuid) - 1)
+        Call PokeLong(lMasksPtr + lIdx * 4, 2 ^ pvGetRestrictionCount(uGuid) - 1)
     Next
-    Call ApiPokeLong(lCountPtr, lCount)
-    Call ApiPokePtr(lSchemasPtr, lGuidsPtr)
-    Call ApiPokePtr(lRestrictionsPtr, lMasksPtr)
+    Call PokeLong(lCountPtr, lCount)
+    Call PokePtr(lSchemasPtr, lGuidsPtr)
+    Call PokePtr(lRestrictionsPtr, lMasksPtr)
 End Function
 
 '--- IDBSchemaRowset::GetRowset, restrictions are VARIANTs (VT_EMPTY for none) compared as text

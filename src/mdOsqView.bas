@@ -58,7 +58,7 @@ Private Function pvOpenViewChapter(ByVal This As LongPtr, ByVal hSource As LongP
     On Error GoTo EH
     pvOpenViewChapter = pvGetOwner(This).frOpenViewChapter(hSource, phViewChapter)
     If TraceEnabled() Then
-        ComTrace "IViewChapter.OpenViewChapter(ch " & hSource & ")" & IIf(phViewChapter <> 0, " = " & ApiDerefPtr(phViewChapter), vbNullString), pvOpenViewChapter
+        ComTrace "IViewChapter.OpenViewChapter(ch " & hSource & ")" & IIf(phViewChapter <> 0, " = " & PeekPtr(phViewChapter), vbNullString), pvOpenViewChapter
     End If
     Exit Function
 EH:
@@ -129,7 +129,7 @@ Private Function pvCreateAccessor(ByVal This As LongPtr, ByVal dwAccessorFlags A
     On Error GoTo EH
     pvCreateAccessor = pvGetOwner(This).frCreateAccessor(dwAccessorFlags, cBindings, rgBindings, cbRowSize, phAccessor, rgStatus)
     If TraceEnabled() Then
-        ComTrace "IAccessor(view).CreateAccessor(&H" & Hex$(dwAccessorFlags) & ComTraceBindings(cBindings, rgBindings) & ", cb " & cbRowSize & ")" & IIf(phAccessor <> 0, " = " & ApiDerefPtr(phAccessor), vbNullString), pvCreateAccessor
+        ComTrace "IAccessor(view).CreateAccessor(&H" & Hex$(dwAccessorFlags) & ComTraceBindings(cBindings, rgBindings) & ", cb " & cbRowSize & ")" & IIf(phAccessor <> 0, " = " & PeekPtr(phAccessor), vbNullString), pvCreateAccessor
     End If
     Exit Function
 EH:

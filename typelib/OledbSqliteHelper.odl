@@ -2546,31 +2546,31 @@ library OledbSqliteHelper
                     [in] LONG_PTR Src);
         //--- GetMemX/PutMemX return S_OK, the retval form reads memory as a function
         [entry("GetMem1")]
-        HRESULT _stdcall ApiDerefByte(
+        HRESULT _stdcall PeekByte(
                     [in] LONG_PTR Ptr,
                     [out, retval] unsigned char *Value);
         [entry("GetMem2")]
-        HRESULT _stdcall ApiDerefInt(
+        HRESULT _stdcall PeekInt(
                     [in] LONG_PTR Ptr,
                     [out, retval] short *Value);
         [entry("GetMem4")]
-        HRESULT _stdcall ApiDerefLong(
+        HRESULT _stdcall PeekLong(
                     [in] LONG_PTR Ptr,
                     [out, retval] long *Value);
         [entry("GetMem4")]
-        HRESULT _stdcall ApiDerefPtr(
+        HRESULT _stdcall PeekPtr(
                     [in] LONG_PTR Ptr,
                     [out, retval] LONG_PTR *Value);
         [entry("PutMem2")]
-        HRESULT _stdcall ApiPokeInt(
+        HRESULT _stdcall PokeInt(
                     [in] LONG_PTR Ptr,
                     [in] short Value);
         [entry("PutMem4")]
-        HRESULT _stdcall ApiPokeLong(
+        HRESULT _stdcall PokeLong(
                     [in] LONG_PTR Ptr,
                     [in] long Value);
         [entry("PutMem4")]
-        HRESULT _stdcall ApiPokePtr(
+        HRESULT _stdcall PokePtr(
                     [in] LONG_PTR Ptr,
                     [in] LONG_PTR Value);
     };

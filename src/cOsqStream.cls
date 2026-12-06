@@ -71,7 +71,7 @@ Friend Function frRead(ByVal lBufferPtr As LongPtr, ByVal lCount As Long, ByVal 
 
     On Error GoTo EH
     If lReadPtr <> 0 Then
-        Call ApiPokeLong(lReadPtr, 0)
+        Call PokeLong(lReadPtr, 0)
     End If
     If lBufferPtr = 0 Then
         frRead = STG_E_INVALIDPOINTER
@@ -86,7 +86,7 @@ Friend Function frRead(ByVal lBufferPtr As LongPtr, ByVal lCount As Long, ByVal 
         m_lPos = m_lPos + lCopy
     End If
     If lReadPtr <> 0 Then
-        Call ApiPokeLong(lReadPtr, lCopy)
+        Call PokeLong(lReadPtr, lCopy)
     End If
     Exit Function
 EH:
@@ -97,7 +97,7 @@ Friend Function frWrite(ByVal lBufferPtr As LongPtr, ByVal lCount As Long, ByVal
     Const STG_E_ACCESSDENIED                    As Long = &H80030005
 
     If lWrittenPtr <> 0 Then
-        Call ApiPokeLong(lWrittenPtr, 0)
+        Call PokeLong(lWrittenPtr, 0)
     End If
     frWrite = STG_E_ACCESSDENIED
 End Function

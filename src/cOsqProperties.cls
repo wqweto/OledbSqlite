@@ -143,8 +143,8 @@ Friend Function frGetProperties( _
         frGetProperties = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokeLong(lSetCountPtr, 0)
-    Call ApiPokePtr(lSetsPtr, 0)
+    Call PokeLong(lSetCountPtr, 0)
+    Call PokePtr(lSetsPtr, 0)
     If pvValidateIdSets(lIdSetCount, lIdSetsPtr) <> S_OK Then
         frGetProperties = E_INVALIDARG
         Exit Function
@@ -179,8 +179,8 @@ Friend Function frGetProperties( _
             pvFillPropSet lOutPtr + lIdx * m_lPropSetSize, eSet, uIdSet.guidPropertySet, uIdSet.cPropertyIDs, uIdSet.rgPropertyIDs, lGood, lBad
         Next
     End If
-    Call ApiPokeLong(lSetCountPtr, lOutCount)
-    Call ApiPokePtr(lSetsPtr, lOutPtr)
+    Call PokeLong(lSetCountPtr, lOutCount)
+    Call PokePtr(lSetsPtr, lOutPtr)
     frGetProperties = pvGetResult(lGood, lBad)
     Exit Function
 EH:
@@ -233,7 +233,7 @@ Friend Function frSetProperties( _
             lPropPtr = uSet.rgProperties + lJdx * m_lPropSize
             Call ApiCopyMemory(VarPtr(uProp), lPropPtr, m_lPropSize)
             lStatus = pvSetProp(eSet, uProp, lPropPtr + m_lPropValueOffset, ReadOnlyMask)
-            Call ApiPokeLong(lPropPtr + m_lPropStatusOffset, lStatus)
+            Call PokeLong(lPropPtr + m_lPropStatusOffset, lStatus)
             If TraceEnabled() Then
                 Call ApiVariantCopy(VarPtr(vTrace), lPropPtr + m_lPropValueOffset)
                 TraceLog "    SetProperty " & GetPropSetName(uSet.guidPropertySet) & "." & uProp.dwPropertyID & "=" & vTrace & IIf(uProp.dwOptions = DBPROPOPTIONS_OPTIONAL, " (opt)", vbNullString) & " -> status " & lStatus
@@ -278,10 +278,10 @@ Friend Function frGetPropertyInfo( _
         frGetPropertyInfo = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokeLong(lInfoSetCountPtr, 0)
-    Call ApiPokePtr(lInfoSetsPtr, 0)
+    Call PokeLong(lInfoSetCountPtr, 0)
+    Call PokePtr(lInfoSetsPtr, 0)
     If lDescBufferPtr <> 0 Then
-        Call ApiPokePtr(lDescBufferPtr, 0)
+        Call PokePtr(lDescBufferPtr, 0)
     End If
     If pvValidateIdSets(lIdSetCount, lIdSetsPtr) <> S_OK Then
         frGetPropertyInfo = E_INVALIDARG
@@ -335,10 +335,10 @@ Friend Function frGetPropertyInfo( _
             End If
         Next
     End If
-    Call ApiPokeLong(lInfoSetCountPtr, lOutCount)
-    Call ApiPokePtr(lInfoSetsPtr, lOutPtr)
+    Call PokeLong(lInfoSetCountPtr, lOutCount)
+    Call PokePtr(lInfoSetsPtr, lOutPtr)
     If lDescBufferPtr <> 0 Then
-        Call ApiPokePtr(lDescBufferPtr, lDescPtr)
+        Call PokePtr(lDescBufferPtr, lDescPtr)
     End If
     frGetPropertyInfo = pvGetResult(lGood, lBad)
     Exit Function
@@ -429,7 +429,7 @@ Private Sub pvFillPropSet( _
     End If
     For lIdx = 0 To lCount - 1
         If lIdCount <> 0 Then
-            lID = ApiDerefLong(lIdsPtr + lIdx * 4)
+            lID = PeekLong(lIdsPtr + lIdx * 4)
             lEntry = -1
             If eSet >= 0 Then
                 lEntry = pvFind(eSet, lID)
@@ -535,7 +535,7 @@ Private Sub pvFillInfoSet( _
     End If
     For lIdx = 0 To lCount - 1
         If lIdCount <> 0 Then
-            lID = ApiDerefLong(lIdsPtr + lIdx * 4)
+            lID = PeekLong(lIdsPtr + lIdx * 4)
             lEntry = -1
             If eSet >= 0 Then
                 lEntry = pvFind(eSet, lID)

@@ -460,7 +460,7 @@ Private Sub pvSortKeyFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, By
     Dim lSize           As Long
 
     On Error GoTo EH
-    hValue = ApiDerefPtr(lArgsPtr)
+    hValue = PeekPtr(lArgsPtr)
     If stub_sqlite3_value_type(hValue) = SQLITE_NULL Then
         stub_sqlite3_result_null hContext
         Exit Sub
@@ -493,7 +493,7 @@ Private Sub pvGuidFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, ByVal
     Dim uGuid           As VBGUID
 
     On Error GoTo EH
-    If pvGetGuidArg(ApiDerefPtr(lArgsPtr), uGuid) Then
+    If pvGetGuidArg(PeekPtr(lArgsPtr), uGuid) Then
         stub_sqlite3_result_blob hContext, VarPtr(uGuid), 16, SQLITE_TRANSIENT
     Else
         stub_sqlite3_result_null hContext
@@ -509,7 +509,7 @@ Private Sub pvGuidStrFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, By
     Dim sText           As String
 
     On Error GoTo EH
-    If pvGetGuidArg(ApiDerefPtr(lArgsPtr), uGuid) Then
+    If pvGetGuidArg(PeekPtr(lArgsPtr), uGuid) Then
         sText = GuidToString(uGuid)
         stub_sqlite3_result_text16 hContext, StrPtr(sText), LenB(sText), SQLITE_TRANSIENT
     Else

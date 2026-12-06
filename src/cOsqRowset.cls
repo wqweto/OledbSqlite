@@ -418,7 +418,7 @@ Friend Function frOpenChapter(sWhere As String, aParams() As Variant, ByVal lPar
         frOpenChapter = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lChapterPtr, 0)
+    Call PokePtr(lChapterPtr, 0)
     frOpenChapter = pvGetChapterIndex(hSource, lSource)
     If frOpenChapter < 0 Then
         Exit Function
@@ -509,7 +509,7 @@ Friend Function frOpenChapter(sWhere As String, aParams() As Variant, ByVal lPar
             TraceLog "    chapter " & lChap + 1 & ": " & .Count & " rows"
         End If
     End With
-    Call ApiPokePtr(lChapterPtr, lChap + 1)
+    Call PokePtr(lChapterPtr, lChap + 1)
     Exit Function
 EH:
     SqliteFinalize hStmt
@@ -532,7 +532,7 @@ Friend Function frAddRefRows(ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr,
         Exit Function
     End If
     For lIdx = 0 To lCount - 1
-        hRow = ApiDerefPtr(lRowsPtr + lIdx * PTR_SIZE)
+        hRow = PeekPtr(lRowsPtr + lIdx * PTR_SIZE)
         If pvIsValidRow(hRow) Then
             With m_aRows(hRow - 1)
                 .RefCount = .RefCount + 1
@@ -658,7 +658,7 @@ Friend Function frGetNextRows(ByVal hChapter As LongPtr, ByVal lOffset As LongPt
         frGetNextRows = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lObtainedPtr, 0)
+    Call PokePtr(lObtainedPtr, 0)
     If m_eMode = ucsRsmForward Then
         frGetNextRows = pvFetchForward(lOffset, lCount, lObtainedPtr, lRowsPtr)
         Exit Function
@@ -682,7 +682,7 @@ Friend Function frGetNextRows(ByVal hChapter As LongPtr, ByVal lOffset As LongPt
     Else
         frGetNextRows = pvFetchKeyset(lChap, lRank, lCount, lObtainedPtr, lRowsPtr)
     End If
-    lObtained = ApiDerefPtr(lObtainedPtr)
+    lObtained = PeekPtr(lObtainedPtr)
     If lChap >= 0 Then
         If lObtained = 0 Then
             m_aChapters(lChap).FetchRank = IIf(lCount > 0, m_aChapters(lChap).Count, 0)
@@ -692,7 +692,7 @@ Friend Function frGetNextRows(ByVal hChapter As LongPtr, ByVal lOffset As LongPt
             m_aChapters(lChap).FetchRank = lRank - lObtained
         End If
     ElseIf lObtained > 0 Then
-        hRow = ApiDerefPtr(ApiDerefPtr(lRowsPtr) + (lObtained - 1) * PTR_SIZE)
+        hRow = PeekPtr(PeekPtr(lRowsPtr) + (lObtained - 1) * PTR_SIZE)
         m_lFetchPos = m_aRows(hRow - 1).Position + IIf(lCount > 0, 0, -1)
     ElseIf lCount > 0 Then
         m_lFetchPos = m_lKeyCount
@@ -718,7 +718,7 @@ Friend Function frReleaseRows(ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr
         Exit Function
     End If
     For lIdx = 0 To lCount - 1
-        hRow = ApiDerefPtr(lRowsPtr + lIdx * PTR_SIZE)
+        hRow = PeekPtr(lRowsPtr + lIdx * PTR_SIZE)
         If pvIsValidRow(hRow) Then
             With m_aRows(hRow - 1)
                 .RefCount = .RefCount - 1
@@ -802,7 +802,7 @@ Friend Function frCompare(ByVal hChapter As LongPtr, ByVal lSize1 As LongPtr, By
     End If
     '--- DBBMK_FIRST/DBBMK_LAST compare only for equality
     If lSize1 = 1 Or lSize2 = 1 Then
-        If lSize1 = lSize2 And ApiDerefByte(lBookmark1Ptr) = ApiDerefByte(lBookmark2Ptr) Then
+        If lSize1 = lSize2 And PeekByte(lBookmark1Ptr) = PeekByte(lBookmark2Ptr) Then
             lResult = DBCOMPARE_EQ
         Else
             lResult = DBCOMPARE_NE
@@ -814,7 +814,7 @@ Friend Function frCompare(ByVal hChapter As LongPtr, ByVal lSize1 As LongPtr, By
     Else
         lResult = DBCOMPARE_EQ
     End If
-    Call ApiPokeLong(lComparisonPtr, lResult)
+    Call PokeLong(lComparisonPtr, lResult)
 End Function
 
 Friend Function frGetRowsAt(ByVal hReserved As LongPtr, ByVal hChapter As LongPtr, ByVal lSize As LongPtr, ByVal lBookmarkPtr As LongPtr, ByVal lOffset As LongPtr, ByVal lCount As LongPtr, ByVal lObtainedPtr As LongPtr, ByVal lRowsPtr As LongPtr) As Long
@@ -827,7 +827,7 @@ Friend Function frGetRowsAt(ByVal hReserved As LongPtr, ByVal hChapter As LongPt
         frGetRowsAt = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lObtainedPtr, 0)
+    Call PokePtr(lObtainedPtr, 0)
     frGetRowsAt = pvGetChapterIndex(hChapter, lChap)
     If frGetRowsAt < 0 Then
         Exit Function
@@ -865,10 +865,10 @@ Friend Function frGetRowsByBookmark(ByVal hChapter As LongPtr, ByVal lCount As L
     End If
     For lIdx = 0 To lCount - 1
         hRow = 0
-        lSize = ApiDerefPtr(lSizesPtr + lIdx * PTR_SIZE)
+        lSize = PeekPtr(lSizesPtr + lIdx * PTR_SIZE)
         lStatus = DBROWSTATUS_E_INVALID
         If lSize = LNG_BOOKMARK_SIZE Then
-            If pvGetBookmarkPos(lSize, ApiDerefPtr(lBookmarksPtr + lIdx * PTR_SIZE), lPos) <> S_OK Then
+            If pvGetBookmarkPos(lSize, PeekPtr(lBookmarksPtr + lIdx * PTR_SIZE), lPos) <> S_OK Then
                 lStatus = DBROWSTATUS_E_INVALID
             ElseIf pvIsDeletedPos(lPos) Then
                 lStatus = DBROWSTATUS_E_DELETED
@@ -877,9 +877,9 @@ Friend Function frGetRowsByBookmark(ByVal hChapter As LongPtr, ByVal lCount As L
                 lStatus = DBROWSTATUS_S_OK
             End If
         End If
-        Call ApiPokePtr(lRowsPtr + lIdx * PTR_SIZE, hRow)
+        Call PokePtr(lRowsPtr + lIdx * PTR_SIZE, hRow)
         If lStatusPtr <> 0 Then
-            Call ApiPokeLong(lStatusPtr + lIdx * 4, lStatus)
+            Call PokeLong(lStatusPtr + lIdx * 4, lStatus)
         End If
         If lStatus = DBROWSTATUS_S_OK Then
             lGood = lGood + 1
@@ -911,17 +911,17 @@ Friend Function frHash(ByVal hChapter As LongPtr, ByVal lCount As LongPtr, ByVal
         Exit Function
     End If
     For lIdx = 0 To lCount - 1
-        lSize = ApiDerefPtr(lSizesPtr + lIdx * PTR_SIZE)
+        lSize = PeekPtr(lSizesPtr + lIdx * PTR_SIZE)
         lPos = 0
         lStatus = DBROWSTATUS_E_INVALID
         If lSize = LNG_BOOKMARK_SIZE Then
-            If pvGetBookmarkPos(lSize, ApiDerefPtr(lBookmarksPtr + lIdx * PTR_SIZE), lPos) = S_OK Then
+            If pvGetBookmarkPos(lSize, PeekPtr(lBookmarksPtr + lIdx * PTR_SIZE), lPos) = S_OK Then
                 lStatus = DBROWSTATUS_S_OK
             End If
         End If
-        Call ApiPokePtr(lHashesPtr + lIdx * PTR_SIZE, lPos)
+        Call PokePtr(lHashesPtr + lIdx * PTR_SIZE, lPos)
         If lStatusPtr <> 0 Then
-            Call ApiPokeLong(lStatusPtr + lIdx * 4, lStatus)
+            Call PokeLong(lStatusPtr + lIdx * 4, lStatus)
         End If
         If lStatus = DBROWSTATUS_S_OK Then
             lGood = lGood + 1
@@ -951,11 +951,11 @@ Friend Function frGetApproximatePosition(ByVal hChapter As LongPtr, ByVal lSize 
             lRank = pvGetRowCount(lChap)
         End If
         If lPositionPtr <> 0 Then
-            Call ApiPokePtr(lPositionPtr, lRank)
+            Call PokePtr(lPositionPtr, lRank)
         End If
     End If
     If lRowsPtr <> 0 Then
-        Call ApiPokePtr(lRowsPtr, pvGetRowCount(lChap))
+        Call PokePtr(lRowsPtr, pvGetRowCount(lChap))
     End If
 End Function
 
@@ -969,7 +969,7 @@ Friend Function frGetRowsAtRatio(ByVal hReserved As LongPtr, ByVal hChapter As L
         frGetRowsAtRatio = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lObtainedPtr, 0)
+    Call PokePtr(lObtainedPtr, 0)
     frGetRowsAtRatio = pvGetChapterIndex(hChapter, lChap)
     If frGetRowsAtRatio < 0 Then
         Exit Function
@@ -1014,7 +1014,7 @@ Friend Function frFindNextRow(ByVal hChapter As LongPtr, ByVal hAccessor As Long
         frFindNextRow = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lObtainedPtr, 0)
+    Call PokePtr(lObtainedPtr, 0)
     frFindNextRow = pvGetChapterIndex(hChapter, lChap)
     If frFindNextRow < 0 Then
         Exit Function
@@ -1072,7 +1072,7 @@ Friend Function frFindNextRow(ByVal hChapter As LongPtr, ByVal hAccessor As Long
     Else
         frFindNextRow = pvFetchKeyset(lChap, lFound, lCount, lObtainedPtr, lRowsPtr)
     End If
-    pvSetFetchRank lChap, lFound, lCount, ApiDerefPtr(lObtainedPtr), lRowsPtr
+    pvSetFetchRank lChap, lFound, lCount, PeekPtr(lObtainedPtr), lRowsPtr
     Exit Function
 EH:
     frFindNextRow = ComError(FUNC_NAME)
@@ -1089,7 +1089,7 @@ Friend Function frCreateView(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, 
         frCreateView = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lViewPtr, 0)
+    Call PokePtr(lViewPtr, 0)
     If lUnkOuter <> 0 Then
         frCreateView = DB_E_NOAGGREGATION
         Exit Function
@@ -1112,8 +1112,8 @@ Friend Function frGetView(ByVal hChapter As LongPtr, ByVal riid As LongPtr, ByVa
         frGetView = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lSourcePtr, 0)
-    Call ApiPokePtr(lViewPtr, 0)
+    Call PokePtr(lSourcePtr, 0)
+    Call PokePtr(lViewPtr, 0)
     frGetView = pvGetChapterIndex(hChapter, lChap)
     If frGetView < 0 Then
         Exit Function
@@ -1126,7 +1126,7 @@ Friend Function frGetView(ByVal hChapter As LongPtr, ByVal riid As LongPtr, ByVa
     oView.frSetSpec m_aChapters(lChap).Spec
     frGetView = oView.frInit(Me, riid, lViewPtr)
     If frGetView >= 0 Then
-        Call ApiPokePtr(lSourcePtr, m_aChapters(lChap).Source)
+        Call PokePtr(lSourcePtr, m_aChapters(lChap).Source)
     End If
     Exit Function
 EH:
@@ -1149,7 +1149,7 @@ Friend Function frAddRefChapter(ByVal hChapter As LongPtr, ByVal lRefCountPtr As
     With m_aChapters(lChap)
         .RefCount = .RefCount + 1
         If lRefCountPtr <> 0 Then
-            Call ApiPokeLong(lRefCountPtr, .RefCount)
+            Call PokeLong(lRefCountPtr, .RefCount)
         End If
     End With
 End Function
@@ -1168,7 +1168,7 @@ Friend Function frReleaseChapter(ByVal hChapter As LongPtr, ByVal lRefCountPtr A
     With m_aChapters(lChap)
         .RefCount = .RefCount - 1
         If lRefCountPtr <> 0 Then
-            Call ApiPokeLong(lRefCountPtr, .RefCount)
+            Call PokeLong(lRefCountPtr, .RefCount)
         End If
         If .RefCount = 0 Then
             Erase .Positions
@@ -1208,9 +1208,9 @@ Friend Function frGetColumnInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As Lo
         frGetColumnInfo = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lCountPtr, 0)
-    Call ApiPokePtr(lInfoPtr, 0)
-    Call ApiPokePtr(lStringsBufferPtr, 0)
+    Call PokePtr(lCountPtr, 0)
+    Call PokePtr(lInfoPtr, 0)
+    Call PokePtr(lStringsBufferPtr, 0)
     If m_eMode = ucsRsmForward Then
         lFirst = 1
     End If
@@ -1265,9 +1265,9 @@ Friend Function frGetColumnInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As Lo
         End If
         Call ApiCopyMemory(lOutPtr + (lIdx - lFirst) * lInfoSize, VarPtr(uInfo), lInfoSize)
     Next
-    Call ApiPokePtr(lCountPtr, lCount)
-    Call ApiPokePtr(lInfoPtr, lOutPtr)
-    Call ApiPokePtr(lStringsBufferPtr, lBufferPtr)
+    Call PokePtr(lCountPtr, lCount)
+    Call PokePtr(lInfoPtr, lOutPtr)
+    Call PokePtr(lStringsBufferPtr, lBufferPtr)
     Exit Function
 EH:
     frGetColumnInfo = ComError(FUNC_NAME)
@@ -1319,7 +1319,7 @@ Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As L
                 Next
             End If
         End Select
-        Call ApiPokePtr(lColumnsPtr + lIdx * PTR_SIZE, lOrdinal)
+        Call PokePtr(lColumnsPtr + lIdx * PTR_SIZE, lOrdinal)
         If lOrdinal = DB_INVALIDCOLUMN Then
             lBad = lBad + 1
         Else
@@ -1356,8 +1356,8 @@ Friend Function frGetAvailableColumns(ByVal lCountPtr As LongPtr, ByVal lColumns
         uId.uName = aIds(lIdx)
         Call ApiCopyMemory(lOutPtr + lIdx * lIdSize, VarPtr(uId), lIdSize)
     Next
-    Call ApiPokePtr(lCountPtr, UBound(aIds) + 1)
-    Call ApiPokePtr(lColumnsPtr, lOutPtr)
+    Call PokePtr(lCountPtr, UBound(aIds) + 1)
+    Call PokePtr(lColumnsPtr, lOutPtr)
     Exit Function
 EH:
     frGetAvailableColumns = ComError(FUNC_NAME)
@@ -1382,7 +1382,7 @@ Friend Function frGetColumnsRowset(ByVal lUnkOuter As LongPtr, ByVal lCount As L
         frGetColumnsRowset = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lRowsetPtr, 0)
+    Call PokePtr(lRowsetPtr, 0)
     If lUnkOuter <> 0 Then
         frGetColumnsRowset = DB_E_NOAGGREGATION
         Exit Function
@@ -1440,7 +1440,7 @@ Friend Function frGetReferencedRowset(ByVal lOrdinal As LongPtr, ByVal riid As L
         frGetReferencedRowset = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lRowsetPtr, 0)
+    Call PokePtr(lRowsetPtr, 0)
     If lOrdinal < 0 Or lOrdinal > m_lColumnCount Or (lOrdinal = 0 And m_eMode <> ucsRsmKeyset) Then
         frGetReferencedRowset = DB_E_BADORDINAL
     ElseIf lOrdinal > 0 Then
@@ -1455,7 +1455,7 @@ Friend Function frGetSpecification(ByVal riid As LongPtr, ByVal lSpecificationPt
         frGetSpecification = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lSpecificationPtr, 0)
+    Call PokePtr(lSpecificationPtr, 0)
     If Not m_oCommand Is Nothing Then
         frGetSpecification = m_oCommand.frQueryInterface(riid, lSpecificationPtr)
     Else
@@ -1491,9 +1491,9 @@ Friend Function frDeleteRows(ByVal hReserved As LongPtr, ByVal lCount As LongPtr
         Exit Function
     End If
     For lIdx = 0 To lCount - 1
-        lStatus = pvDeleteRow(ApiDerefPtr(lRowsPtr + lIdx * PTR_SIZE))
+        lStatus = pvDeleteRow(PeekPtr(lRowsPtr + lIdx * PTR_SIZE))
         If lStatusPtr <> 0 Then
-            Call ApiPokeLong(lStatusPtr + lIdx * 4, lStatus)
+            Call PokeLong(lStatusPtr + lIdx * 4, lStatus)
         End If
         If lStatus = DBROWSTATUS_S_OK Then
             lGood = lGood + 1
@@ -1570,7 +1570,7 @@ Friend Function frInsertRow(ByVal hChapter As LongPtr, ByVal hAccessor As LongPt
 
     On Error GoTo EH
     If lRowPtr <> 0 Then
-        Call ApiPokePtr(lRowPtr, 0)
+        Call PokePtr(lRowPtr, 0)
     End If
     frInsertRow = pvGetChapterIndex(hChapter, lChap)
     If frInsertRow < 0 Then
@@ -1606,7 +1606,7 @@ Friend Function frInsertRow(ByVal hChapter As LongPtr, ByVal hAccessor As LongPt
         pvApplyImmediate lPend
     End If
     If lRowPtr <> 0 Then
-        Call ApiPokePtr(lRowPtr, pvGetKeysetRow(lPos))
+        Call PokePtr(lRowPtr, pvGetKeysetRow(lPos))
     End If
     Exit Function
 EH:
@@ -1652,22 +1652,22 @@ Friend Function frGetPendingRows(ByVal hReserved As LongPtr, ByVal lRowStatus As
     For lIdx = 0 To m_lPendingCount - 1
         If (m_aPending(lIdx).Status And lRowStatus) <> 0 Then
             If lRowArray <> 0 Then
-                Call ApiPokePtr(lRowArray + lOut * PTR_SIZE, pvGetKeysetRow(m_aPending(lIdx).Position))
+                Call PokePtr(lRowArray + lOut * PTR_SIZE, pvGetKeysetRow(m_aPending(lIdx).Position))
             End If
             If lStatusArray <> 0 Then
-                Call ApiPokeLong(lStatusArray + lOut * 4, m_aPending(lIdx).Status)
+                Call PokeLong(lStatusArray + lOut * 4, m_aPending(lIdx).Status)
             End If
             lOut = lOut + 1
         End If
     Next
     If lCountPtr <> 0 Then
-        Call ApiPokePtr(lCountPtr, lCount)
+        Call PokePtr(lCountPtr, lCount)
     End If
     If lRowsPtr <> 0 Then
-        Call ApiPokePtr(lRowsPtr, lRowArray)
+        Call PokePtr(lRowsPtr, lRowArray)
     End If
     If lStatusPtr <> 0 Then
-        Call ApiPokePtr(lStatusPtr, lStatusArray)
+        Call PokePtr(lStatusPtr, lStatusArray)
     End If
     Exit Function
 EH:
@@ -1690,7 +1690,7 @@ Friend Function frGetRowStatus(ByVal hReserved As LongPtr, ByVal lCount As LongP
         Exit Function
     End If
     For lIdx = 0 To lCount - 1
-        hRow = ApiDerefPtr(lRowsPtr + lIdx * PTR_SIZE)
+        hRow = PeekPtr(lRowsPtr + lIdx * PTR_SIZE)
         lStatus = DBPENDINGSTATUS_INVALIDROW
         If pvIsValidRow(hRow) Then
             If Not pvIsDeletedPos(m_aRows(hRow - 1).Position) Then
@@ -1701,7 +1701,7 @@ Friend Function frGetRowStatus(ByVal hReserved As LongPtr, ByVal lCount As LongP
                 End If
             End If
         End If
-        Call ApiPokeLong(lStatusPtr + lIdx * 4, lStatus)
+        Call PokeLong(lStatusPtr + lIdx * 4, lStatus)
         If lStatus = DBPENDINGSTATUS_INVALIDROW Then
             lBad = lBad + 1
         Else
@@ -1804,7 +1804,7 @@ Friend Function frResynchRows(ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr
     Else
         ReDim aRows(0 To lCount - 1) As LongPtr
         For lIdx = 0 To lCount - 1
-            aRows(lIdx) = ApiDerefPtr(lRowsPtr + lIdx * PTR_SIZE)
+            aRows(lIdx) = PeekPtr(lRowsPtr + lIdx * PTR_SIZE)
         Next
     End If
     If lCount = 0 Then
@@ -1822,10 +1822,10 @@ Friend Function frResynchRows(ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr
             If lStatus <> DBROWSTATUS_E_INVALID Then
                 m_aRows(aRows(lIdx) - 1).RefCount = m_aRows(aRows(lIdx) - 1).RefCount + 1
             End If
-            Call ApiPokePtr(lRowArray + lIdx * PTR_SIZE, aRows(lIdx))
+            Call PokePtr(lRowArray + lIdx * PTR_SIZE, aRows(lIdx))
         End If
         If lStatusArray <> 0 Then
-            Call ApiPokeLong(lStatusArray + lIdx * 4, lStatus)
+            Call PokeLong(lStatusArray + lIdx * 4, lStatus)
         End If
         If lStatus = DBROWSTATUS_S_OK Then
             lGood = lGood + 1
@@ -1834,13 +1834,13 @@ Friend Function frResynchRows(ByVal lCount As LongPtr, ByVal lRowsPtr As LongPtr
         End If
     Next
     If lCountPtr <> 0 Then
-        Call ApiPokePtr(lCountPtr, lCount)
+        Call PokePtr(lCountPtr, lCount)
     End If
     If lRowsOutPtr <> 0 Then
-        Call ApiPokePtr(lRowsOutPtr, lRowArray)
+        Call PokePtr(lRowsOutPtr, lRowArray)
     End If
     If lStatusOutPtr <> 0 Then
-        Call ApiPokePtr(lStatusOutPtr, lStatusArray)
+        Call PokePtr(lStatusOutPtr, lStatusArray)
     End If
     frResynchRows = pvGetResult(lGood, lBad)
     Exit Function
@@ -1861,10 +1861,10 @@ Friend Function frGetIndexInfo(ByVal lKeyColumnsPtr As LongPtr, ByVal lColumnDes
         frGetIndexInfo = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lKeyColumnsPtr, 0)
-    Call ApiPokePtr(lColumnDescPtr, 0)
-    Call ApiPokeLong(lPropSetCountPtr, 0)
-    Call ApiPokePtr(lPropSetsPtr, 0)
+    Call PokePtr(lKeyColumnsPtr, 0)
+    Call PokePtr(lColumnDescPtr, 0)
+    Call PokeLong(lPropSetCountPtr, 0)
+    Call PokePtr(lPropSetsPtr, 0)
     If m_lIndexColumnCount = 0 Then
         frGetIndexInfo = DB_E_NOINDEX
         Exit Function
@@ -1875,8 +1875,8 @@ Friend Function frGetIndexInfo(ByVal lKeyColumnsPtr As LongPtr, ByVal lColumnDes
         uDesc.eIndexColOrder = IIf(m_aIndexColumns(lIdx).Descending, DBINDEX_COL_ORDER_DESC, DBINDEX_COL_ORDER_ASC)
         Call ApiCopyMemory(lDescPtr + lIdx * LenB(uDesc), VarPtr(uDesc), LenB(uDesc))
     Next
-    Call ApiPokePtr(lKeyColumnsPtr, m_lIndexColumnCount)
-    Call ApiPokePtr(lColumnDescPtr, lDescPtr)
+    Call PokePtr(lKeyColumnsPtr, m_lIndexColumnCount)
+    Call PokePtr(lColumnDescPtr, lDescPtr)
     Exit Function
 EH:
     frGetIndexInfo = ComError(FUNC_NAME)
@@ -1922,7 +1922,7 @@ Friend Function frSeek(ByVal hAccessor As LongPtr, ByVal lKeyCount As LongPtr, B
             lStatus = GetBindingValue(uBinding, lDataPtr, aKeys(lKey))
             If lStatus <> DBSTATUS_S_OK Then
                 If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
-                    Call ApiPokeLong(lDataPtr + uBinding.obStatus, lStatus)
+                    Call PokeLong(lDataPtr + uBinding.obStatus, lStatus)
                 End If
                 frSeek = DB_E_ERRORSOCCURRED
                 Exit Function
@@ -1958,9 +1958,9 @@ Friend Function frGetIndex(ByVal lIndexIdPtr As LongPtr) As Long
         frGetIndex = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lIndexIdPtr, 0)
+    Call PokePtr(lIndexIdPtr, 0)
     If LenB(m_sIndexName) <> 0 Then
-        Call ApiPokePtr(lIndexIdPtr, pvAllocNameId(m_sIndexName))
+        Call PokePtr(lIndexIdPtr, pvAllocNameId(m_sIndexName))
     End If
     Exit Function
 EH:
@@ -2031,7 +2031,7 @@ End Function
 
 Friend Function frFindConnectionPoint(ByVal riid As LongPtr, ByVal lPointPtr As LongPtr) As Long
     If lPointPtr <> 0 Then
-        Call ApiPokePtr(lPointPtr, 0)
+        Call PokePtr(lPointPtr, 0)
     End If
     frFindConnectionPoint = CONNECT_E_NOCONNECTION
 End Function
@@ -2924,10 +2924,10 @@ Private Function pvFetchKeyset(ByVal lChap As Long, ByVal lStart As Long, ByVal 
         pvFetchKeyset = DB_S_ENDOFROWSET
         Exit Function
     End If
-    lArrayPtr = ApiDerefPtr(lRowsPtr)
+    lArrayPtr = PeekPtr(lRowsPtr)
     If lArrayPtr = 0 Then
         lArrayPtr = AllocMem(lObtained * PTR_SIZE)
-        Call ApiPokePtr(lRowsPtr, lArrayPtr)
+        Call PokePtr(lRowsPtr, lArrayPtr)
     End If
     lPos = pvGetRankPos(lChap, lStart)
     For lIdx = 0 To lObtained - 1
@@ -2941,8 +2941,8 @@ Private Function pvFetchKeyset(ByVal lChap As Long, ByVal lStart As Long, ByVal 
                 Loop
             End If
         End If
-        Call ApiPokePtr(lArrayPtr + lIdx * PTR_SIZE, pvGetKeysetRow(lPos, Chapter:=lChap, Rank:=lStart + lIdx * lStep))
-        Call ApiPokePtr(lObtainedPtr, lIdx + 1)
+        Call PokePtr(lArrayPtr + lIdx * PTR_SIZE, pvGetKeysetRow(lPos, Chapter:=lChap, Rank:=lStart + lIdx * lStep))
+        Call PokePtr(lObtainedPtr, lIdx + 1)
     Next
     If lObtained < lWanted Then
         pvFetchKeyset = DB_S_ENDOFROWSET
@@ -3068,7 +3068,7 @@ Private Sub pvSetFetchRank(ByVal lChap As Long, ByVal lFound As Long, ByVal lCou
             m_aChapters(lChap).FetchRank = lFound - lObtained
         End If
     ElseIf lObtained > 0 Then
-        hRow = ApiDerefPtr(ApiDerefPtr(lRowsPtr) + (lObtained - 1) * PTR_SIZE)
+        hRow = PeekPtr(PeekPtr(lRowsPtr) + (lObtained - 1) * PTR_SIZE)
         m_lFetchPos = m_aRows(hRow - 1).Position + IIf(lCount > 0, 0, -1)
     ElseIf lCount > 0 Then
         m_lFetchPos = m_lKeyCount
@@ -3162,7 +3162,7 @@ Private Function pvGetBookmarkRank(ByVal lChap As Long, ByVal lSize As LongPtr, 
         Exit Function
     End If
     If lSize = 1 Then
-        If ApiDerefByte(lBookmarkPtr) = DBBMK_FIRST Then
+        If PeekByte(lBookmarkPtr) = DBBMK_FIRST Then
             lRank = 1 + lOffset
         Else
             lRank = pvGetRowCount(lChap) + lOffset
@@ -3697,7 +3697,7 @@ Private Function pvReadBindings(ByVal hAccessor As LongPtr, ByVal lDataPtr As Lo
         m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
         lStatus = DBSTATUS_S_OK
         If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
-            lStatus = ApiDerefLong(lDataPtr + uBinding.obStatus)
+            lStatus = PeekLong(lDataPtr + uBinding.obStatus)
         End If
         If uBinding.iOrdinal > 0 And lStatus <> DBSTATUS_S_IGNORE And lStatus <> DBSTATUS_S_DEFAULT Then
             lStatus = GetBindingValue(uBinding, lDataPtr, aValues(pvReadBindings))
@@ -3706,7 +3706,7 @@ Private Function pvReadBindings(ByVal hAccessor As LongPtr, ByVal lDataPtr As Lo
                 pvReadBindings = pvReadBindings + 1
             Else
                 If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
-                    Call ApiPokeLong(lDataPtr + uBinding.obStatus, lStatus)
+                    Call PokeLong(lDataPtr + uBinding.obStatus, lStatus)
                 End If
                 lBad = lBad + 1
             End If
@@ -3818,7 +3818,7 @@ Private Function pvProcessPending(ByVal lCount As Long, ByVal lRowsPtr As LongPt
         If lRowsPtr = 0 Then
             aPos(lIdx) = m_aPending(lIdx).Position
         Else
-            aRows(lIdx) = ApiDerefPtr(lRowsPtr + lIdx * PTR_SIZE)
+            aRows(lIdx) = PeekPtr(lRowsPtr + lIdx * PTR_SIZE)
             If pvIsValidRow(aRows(lIdx)) Then
                 aPos(lIdx) = m_aRows(aRows(lIdx) - 1).Position
             End If
@@ -3850,10 +3850,10 @@ Private Function pvProcessPending(ByVal lCount As Long, ByVal lRowsPtr As LongPt
             ElseIf lStatus <> DBROWSTATUS_E_INVALID Then
                 m_aRows(aRows(lIdx) - 1).RefCount = m_aRows(aRows(lIdx) - 1).RefCount + 1
             End If
-            Call ApiPokePtr(lRowArray + lIdx * PTR_SIZE, aRows(lIdx))
+            Call PokePtr(lRowArray + lIdx * PTR_SIZE, aRows(lIdx))
         End If
         If lStatusArray <> 0 Then
-            Call ApiPokeLong(lStatusArray + lIdx * 4, lStatus)
+            Call PokeLong(lStatusArray + lIdx * 4, lStatus)
         End If
         If lStatus = DBROWSTATUS_S_OK Then
             lGood = lGood + 1
@@ -3862,13 +3862,13 @@ Private Function pvProcessPending(ByVal lCount As Long, ByVal lRowsPtr As LongPt
         End If
     Next
     If lCountPtr <> 0 Then
-        Call ApiPokePtr(lCountPtr, lCount)
+        Call PokePtr(lCountPtr, lCount)
     End If
     If lRowsOutPtr <> 0 Then
-        Call ApiPokePtr(lRowsOutPtr, lRowArray)
+        Call PokePtr(lRowsOutPtr, lRowArray)
     End If
     If lStatusOutPtr <> 0 Then
-        Call ApiPokePtr(lStatusOutPtr, lStatusArray)
+        Call PokePtr(lStatusOutPtr, lStatusArray)
     End If
     pvProcessPending = pvGetResult(lGood, lBad)
 End Function
@@ -4031,13 +4031,13 @@ End Function
 
 Private Sub pvClearOut(ByVal lCountPtr As LongPtr, ByVal lRowsPtr As LongPtr, ByVal lStatusPtr As LongPtr)
     If lCountPtr <> 0 Then
-        Call ApiPokePtr(lCountPtr, 0)
+        Call PokePtr(lCountPtr, 0)
     End If
     If lRowsPtr <> 0 Then
-        Call ApiPokePtr(lRowsPtr, 0)
+        Call PokePtr(lRowsPtr, 0)
     End If
     If lStatusPtr <> 0 Then
-        Call ApiPokePtr(lStatusPtr, 0)
+        Call PokePtr(lStatusPtr, 0)
     End If
 End Sub
 
@@ -4093,7 +4093,7 @@ Private Function pvFetchForward(ByVal lOffset As Long, ByVal lCount As Long, ByV
     If lCount = 0 Then
         Exit Function
     End If
-    lArrayPtr = ApiDerefPtr(lRowsPtr)
+    lArrayPtr = PeekPtr(lRowsPtr)
     If lArrayPtr = 0 Then
         lArrayPtr = AllocMem(lCount * PTR_SIZE)
         bAllocated = True
@@ -4114,13 +4114,13 @@ Private Function pvFetchForward(ByVal lOffset As Long, ByVal lCount As Long, ByV
         Next
         hRow = pvAllocRow(m_lFetchPos, DBROWSTATUS_S_OK)
         m_aRows(hRow - 1).Values = aValues
-        Call ApiPokePtr(lArrayPtr + lIdx * PTR_SIZE, hRow)
-        Call ApiPokePtr(lObtainedPtr, lIdx + 1)
+        Call PokePtr(lArrayPtr + lIdx * PTR_SIZE, hRow)
+        Call PokePtr(lObtainedPtr, lIdx + 1)
     Next
-    If ApiDerefPtr(lObtainedPtr) = 0 And bAllocated Then
+    If PeekPtr(lObtainedPtr) = 0 And bAllocated Then
         FreeMem lArrayPtr
     ElseIf bAllocated Then
-        Call ApiPokePtr(lRowsPtr, lArrayPtr)
+        Call PokePtr(lRowsPtr, lArrayPtr)
     End If
 End Function
 
@@ -4175,7 +4175,7 @@ Private Function pvGetBookmarkPos(ByVal lSize As LongPtr, ByVal lBookmarkPtr As 
         Exit Function
     End If
     If lSize = 1 Then
-        Select Case ApiDerefByte(lBookmarkPtr)
+        Select Case PeekByte(lBookmarkPtr)
         Case DBBMK_FIRST
             lPos = 1
         Case DBBMK_LAST
@@ -4184,7 +4184,7 @@ Private Function pvGetBookmarkPos(ByVal lSize As LongPtr, ByVal lBookmarkPtr As 
             pvGetBookmarkPos = DB_E_BADBOOKMARK
         End Select
     ElseIf lSize = LNG_BOOKMARK_SIZE Then
-        lPos = ApiDerefLong(lBookmarkPtr)
+        lPos = PeekLong(lBookmarkPtr)
         If lPos < 1 Or lPos > m_lKeyCount Then
             pvGetBookmarkPos = DB_E_BADBOOKMARK
         End If
@@ -4195,10 +4195,10 @@ End Function
 
 Private Sub pvSetRowResult(ByVal lRefCountsPtr As LongPtr, ByVal lStatusPtr As LongPtr, ByVal lIdx As Long, ByVal lRefCount As Long, ByVal lStatus As Long)
     If lRefCountsPtr <> 0 Then
-        Call ApiPokeLong(lRefCountsPtr + lIdx * 4, lRefCount)
+        Call PokeLong(lRefCountsPtr + lIdx * 4, lRefCount)
     End If
     If lStatusPtr <> 0 Then
-        Call ApiPokeLong(lStatusPtr + lIdx * 4, lStatus)
+        Call PokeLong(lStatusPtr + lIdx * 4, lStatus)
     End If
 End Sub
 

@@ -220,7 +220,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
         For lIdx = 0 To lBindCount - 1
             m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
             lItem = lRow * lBindCount + lIdx
-            aOps(lItem) = ApiDerefLong(lOpsPtr + lItem * 4)
+            aOps(lItem) = PeekLong(lOpsPtr + lItem * 4)
             If (aOps(lItem) And Not DBCOMPAREOPS_MODIFIERS) <> DBCOMPAREOPS_IGNORE Then
                 lStatus = GetBindingValue(uBinding, lDataPtr + lRow * lRowSize, aValues(lItem))
                 If lStatus <> DBSTATUS_S_OK Then
@@ -271,8 +271,8 @@ Friend Function frGetFilterBindings(ByVal lCountPtr As LongPtr, ByVal lBindingsP
         lOutPtr = AllocMem(lSize)
         Call ApiCopyMemory(lOutPtr, VarPtr(m_baFilterBindings(0)), lSize)
     End If
-    Call ApiPokePtr(lCountPtr, m_lFilterBindCount)
-    Call ApiPokePtr(lBindingsPtr, lOutPtr)
+    Call PokePtr(lCountPtr, m_lFilterBindCount)
+    Call PokePtr(lBindingsPtr, lOutPtr)
     Exit Function
 EH:
     frGetFilterBindings = ComError(FUNC_NAME)
@@ -297,8 +297,8 @@ Friend Function frGetFilter(ByVal hAccessor As LongPtr, ByVal lRowsPtr As LongPt
         frGetFilter = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lRowsPtr, 0)
-    Call ApiPokePtr(lOpsPtr, 0)
+    Call PokePtr(lRowsPtr, 0)
+    Call PokePtr(lOpsPtr, 0)
     If Not m_oAccessors.frIsValid(hAccessor) Then
         frGetFilter = DB_E_BADACCESSORHANDLE
         Exit Function
@@ -323,11 +323,11 @@ Friend Function frGetFilter(ByVal hAccessor As LongPtr, ByVal lRowsPtr As LongPt
                 lStatus = SetBindingValue(uBinding, lDataPtr + lRow * lRowSize, m_aFilterValues(lItem))
             End If
             lJdx = lRow * lBindCount + lIdx
-            Call ApiPokeLong(lOutPtr + lJdx * 4, lOp)
+            Call PokeLong(lOutPtr + lJdx * 4, lOp)
         Next
     Next
-    Call ApiPokePtr(lRowsPtr, m_lFilterRows)
-    Call ApiPokePtr(lOpsPtr, lOutPtr)
+    Call PokePtr(lRowsPtr, m_lFilterRows)
+    Call PokePtr(lOpsPtr, lOutPtr)
     Exit Function
 EH:
     frGetFilter = ComError(FUNC_NAME)
@@ -350,8 +350,8 @@ Friend Function frSetSortOrder(ByVal lCount As LongPtr, ByVal lColumnsPtr As Lon
     ReDim aColumns(0 To lCount) As Long
     ReDim aOrders(0 To lCount) As Long
     For lIdx = 0 To lCount - 1
-        aColumns(lIdx) = ApiDerefPtr(lColumnsPtr + lIdx * PTR_SIZE)
-        aOrders(lIdx) = ApiDerefLong(lOrdersPtr + lIdx * 4)
+        aColumns(lIdx) = PeekPtr(lColumnsPtr + lIdx * PTR_SIZE)
+        aOrders(lIdx) = PeekLong(lOrdersPtr + lIdx * 4)
         If aColumns(lIdx) < 1 Or aColumns(lIdx) > UBound(m_aColumnTypes) Then
             frSetSortOrder = DB_E_BADORDINAL
             Exit Function
@@ -389,13 +389,13 @@ Friend Function frGetSortOrder(ByVal lCountPtr As LongPtr, ByVal lColumnsPtr As 
         lColumnsOut = AllocMem(m_lSortCount * PTR_SIZE)
         lOrdersOut = AllocMem(m_lSortCount * 4)
         For lIdx = 0 To m_lSortCount - 1
-            Call ApiPokePtr(lColumnsOut + lIdx * PTR_SIZE, m_aSortColumns(lIdx))
-            Call ApiPokeLong(lOrdersOut + lIdx * 4, m_aSortOrders(lIdx))
+            Call PokePtr(lColumnsOut + lIdx * PTR_SIZE, m_aSortColumns(lIdx))
+            Call PokeLong(lOrdersOut + lIdx * 4, m_aSortOrders(lIdx))
         Next
     End If
-    Call ApiPokePtr(lCountPtr, m_lSortCount)
-    Call ApiPokePtr(lColumnsPtr, lColumnsOut)
-    Call ApiPokePtr(lOrdersPtr, lOrdersOut)
+    Call PokePtr(lCountPtr, m_lSortCount)
+    Call PokePtr(lColumnsPtr, lColumnsOut)
+    Call PokePtr(lOrdersPtr, lOrdersOut)
     Exit Function
 EH:
     frGetSortOrder = ComError(FUNC_NAME)

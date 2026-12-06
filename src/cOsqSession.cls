@@ -97,7 +97,7 @@ Friend Function frOpenRowset( _
 
     On Error GoTo EH
     If lRowsetPtr <> 0 Then
-        Call ApiPokePtr(lRowsetPtr, 0)
+        Call PokePtr(lRowsetPtr, 0)
     End If
     If lTableIdPtr = 0 And lIndexIdPtr = 0 Then
         frOpenRowset = E_INVALIDARG
@@ -161,7 +161,7 @@ Friend Function frCreateCommand(ByVal lUnkOuter As LongPtr, ByVal riid As LongPt
         frCreateCommand = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lCommandPtr, 0)
+    Call PokePtr(lCommandPtr, 0)
     If lUnkOuter <> 0 Then
         frCreateCommand = DB_E_NOAGGREGATION
         Exit Function
@@ -192,7 +192,7 @@ Friend Function frStartTransaction(ByVal lIsoLevel As Long, ByVal lIsoFlags As L
     m_lTxnLevel = 1
     m_lTxnIsoLevel = lIsoLevel
     If lTxnLevelPtr <> 0 Then
-        Call ApiPokeLong(lTxnLevelPtr, m_lTxnLevel)
+        Call PokeLong(lTxnLevelPtr, m_lTxnLevel)
     End If
     Exit Function
 EH:
@@ -253,12 +253,12 @@ Friend Function frGetTransactionInfo(ByVal lInfoPtr As LongPtr) As Long
         Exit Function
     End If
     Call ApiZeroMemory(lInfoPtr, XACTTRANSINFO_SIZE)
-    Call ApiPokeLong(lInfoPtr + 16, m_lTxnIsoLevel)
+    Call PokeLong(lInfoPtr + 16, m_lTxnIsoLevel)
 End Function
 
 Friend Function frGetOptionsObject(ByVal lOptionsPtr As LongPtr) As Long
     If lOptionsPtr <> 0 Then
-        Call ApiPokePtr(lOptionsPtr, 0)
+        Call PokePtr(lOptionsPtr, 0)
     End If
     frGetOptionsObject = E_NOTIMPL
 End Function
@@ -282,7 +282,7 @@ Friend Function frGetRowset( _
         frGetRowset = E_INVALIDARG
         Exit Function
     End If
-    Call ApiPokePtr(lRowsetPtr, 0)
+    Call PokePtr(lRowsetPtr, 0)
     If lUnkOuter <> 0 Then
         frGetRowset = DB_E_NOAGGREGATION
         Exit Function
