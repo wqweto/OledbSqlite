@@ -1,0 +1,15 @@
+{
+    "files.associations": {
+        "*.bas": "vb",
+        "*.cls": "vb",
+        "*.frm": "vb",
+        "*.ctl": "vb",
+        "*.dsr": "vb",
+        "*.pag": "vb"
+    },
+    "[vb]": {
+        "files.encoding": "windows1251",
+        "files.autoGuessEncoding": false,
+        "files.eol": "\r\n"
+    }
+}
