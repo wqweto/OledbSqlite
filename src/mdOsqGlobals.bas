@@ -40,10 +40,11 @@ Private Declare Function GetErrorInfo Lib "oleaut32" (ByVal dwReserved As Long, 
 Public Const LIB_NAME                       As String = "OledbSqlite"
 #If Win64 Then
 Public Const PTR_SIZE                       As Long = 8
+Public Const NULL_PTR                       As LongPtr = 0
 #Else
 Public Const PTR_SIZE                       As Long = 4
-#End If
 Public Const NULL_PTR                       As Long = 0
+#End If
 
 Private m_sTraceFile                As String
 Private m_lTraceIndent              As Long
