@@ -24,19 +24,21 @@ Set GridEX1.ADORecordset = rs                           ' GridEx се връзв
 
 | Режим | Как работи | SQLite |
 |---|---|---|
-| **IDE / headless `VB6 /make`** | `sqlite3win32stubs.bas` съдържа само `Public Declare Function stub_sqlite3_Xxx Lib "winsqlite3" Alias "sqlite3_Xxx"` (275 stdcall функции, без cdecl/variadic). `sqlite3win32helper.bas` съдържа константите | `winsqlite3.dll` на Windows (10+, версията се меня с update-ите) |
-| **Release (VB6 IDE + custom linker add-in)** | Във `.vbp`: `[VBCompiler] LinkBefore=replace_cobj.bat`. Преди линкване `.obj` файловете на двата модула се заменят с готовите `cobj\*.cobj` (от VBSQLite на Kr00l). Символите `stub_sqlite3_*` сочат към вградения SQLite | **3.51.x**, статично свързан. Не зависи от `winsqlite3.dll`, работи и на XP |
+| **IDE / headless `VB6 /make`** | `sqlite3win32stubs.bas` съдържа `Public Function/Sub stub_sqlite3_Xxx` обвивки около `Private Declare ... Lib "winsqlite3" Alias "sqlite3_Xxx"` (stdcall функции, без cdecl/variadic, като във VBSQLite). `sqlite3win32helper.bas` съдържа константите | `winsqlite3.dll` на Windows (10+, версията се меня с update-ите) |
+| **Release (VB6 IDE + custom linker add-in, или `prj\build-dll.ps1`)** | Във `.vbp`: `[VBCompiler] LinkBefore=replace_cobj.bat`. Преди линкване `.obj` файловете на двата модула се заменят с готовите `bin\cobj\*.cobj`. Символите `stub_sqlite3_*` сочат към вградения SQLite | **3.53.4** с FTS5, статично свързан. Не зависи от `winsqlite3.dll` |
 
-Проверено в `.cobj` файловете: build-ът е с `ENABLE_COLUMN_METADATA`, `THREADSAFE`, FTS3/4, RTREE, math functions и `OMIT_DEPRECATED`. Има всички функции, които ни трябват: `column_table_name`, `column_origin_name`, `column_decltype16`, `table_column_metadata`, `soft_heap_limit64`, `changes64`, `last_insert_rowid`, `libversion_number`, `win32_set_directory16`.
+Обвивките са нужни, защото VB6 вика `Declare` през `DllFunctionCall` в модула, който го вика, а не през модула с декларацията. С обикновени `Public Declare` (до 2026-12-06) замененият `sqlite3win32stubs.obj` не се ползваше и всеки „статичен“ build пак зареждаше winsqlite3.dll. Cobj-ът дефинира naked jump-ове `?stub_sqlite3_X@sqlite3win32stubs@@AAGXXZ`, затова модулът може да съдържа само stub-овете от `sqlite3win32stubs.cpp` на VBSQLite (`DECLFUNC`), иначе LNK2001. Статичен build се проверява по заредените модули (без winsqlite3.dll): низът `winsqlite3` остава в Declare таблицата на VB и в двата build-а.
+
+`cobj\build.bat` строи `.cobj` файловете от изходния код на VBSQLite (`Lib`): stub-овете с VC98, а helper-а с Visual C++ 2015 (v140) през `cobj\osq_sqlite3.c` (`/MD /Zl /GS- /arch:IA32`, `SQLITE_OMIT_SEH`, shim-ове за CRT функциите), така че линкерът на VB6 го свързва с MSVCRT на VC98. Два пъти по-бърз е от VC98 build. Build-ът е с `ENABLE_COLUMN_METADATA`, `THREADSAFE`, FTS3/4/5, RTREE, math functions, `OMIT_DEPRECATED` и `OMIT_AUTOINIT` (`SqliteOpen` вика `sqlite3_initialize`). Има всички функции, които ни трябват: `column_table_name`, `column_origin_name`, `column_decltype16`, `table_column_metadata`, `soft_heap_limit64`, `changes64`, `last_insert_rowid`, `libversion_number`, `win32_set_directory16`.
 
 Какво следва за нас:
-- **Копираме без промени** `sqlite3win32stubs.bas`, `sqlite3win32helper.bas`, `replace_cobj.bat` и `cobj\` и добавяме `[VBCompiler]` секцията в нашия `.vbp`. UTF-8 helper-ите (`ToUtf8Array`/`FromUtf8Array`) идват от `mdGlobals.bas` на TC6 или се преписват. Може да се ползват `*16` вариантите (UTF-16) за имена и текст, за да избегнем конверсиите.
+- **Копирахме** `sqlite3win32stubs.bas` (после с обвивките по-горе), `sqlite3win32helper.bas`, `replace_cobj.bat` и `cobj\` и добавихме `[VBCompiler]` секцията в нашия `.vbp`. Сега `.cobj` файловете се строят от `cobj\build.bat`. UTF-8 helper-ите (`ToUtf8Array`/`FromUtf8Array`) идват от `mdGlobals.bas` на TC6 или се преписват. Може да се ползват `*16` вариантите (UTF-16) за имена и текст, за да избегнем конверсиите.
 - **Разрешени са само декларираните `stub_sqlite3_*` функции.** Нов `Declare` с друго име или достъп до data символ (напр. `sqlite3_temp_directory`) ще работи с winsqlite3, но няма да има символ в вградения build.
 - **Temp директория:** `stub_sqlite3_win32_set_directory16(SQLITE_WIN32_TEMP_DIRECTORY_TYPE, path)`, а не `sqlite3_temp_directory` или `PRAGMA temp_store_directory` (последната липсва при `OMIT_DEPRECATED`).
-- **Версията на двигателя се различава** между разработка (winsqlite3, напр. 3.53.4) и release (3.51.x). Нови SQL възможности се проверяват и с двата.
-- **Тестове в два режима**, както в TC6: срещу изходния код (winsqlite3) и срещу компилираната release DLL (вграден SQLite).
-- **Release се компилира само от VB6 IDE с заредения add-in.** Headless `/make` прескача замяната и полученият бинарен файл вика winsqlite3.
-- **Вграждането става в проекта, който съдържа двата модула.** В отделна ActiveX DLL (основен вариант) SQLite е вграден статично с add-in-а (работи и на XP, reg-free манифест). Ако модулите се включат директно в EXE-то на приложението, то ползва `winsqlite3.dll` без add-in и без регистрация.
+- **Версията на двигателя може да се различава** между разработка (winsqlite3, сега 3.53.4) и release (cobj, сега също 3.53.4). Нови SQL възможности се проверяват и с двата.
+- **Тестове в два режима**, както в TC6: срещу winsqlite3 и с `run-tests.ps1 -Cobj` срещу вградения SQLite (helper cobj-ът се линква в `bin\cobj\winsqlite3.dll` до тестовото EXE).
+- **Release се компилира от VB6 IDE с заредения add-in или с `prj\build-dll.ps1`.** Headless `/make` прескача `LinkBefore`, затова скриптът сам заменя обектите преди LINK и прави `bin\OledbSqlite-static.dll` (cobj) и `bin\OledbSqlite.dll` (winsqlite3, регистрираният).
+- **Вграждането става в проекта, който съдържа двата модула.** В отделна ActiveX DLL (основен вариант) SQLite е вграден статично (reg-free манифест, проверено). Ако модулите се включат директно в EXE-то на приложението, то ползва `winsqlite3.dll` без add-in и без регистрация.
 - **Не са нужни `#If Win64`.** Декларациите вече са съвместими с VB6 x86 и twinBASIC x64 (`Currency` за int64 при x86, enum shim за `LongPtr`).
 - **x64 (twinBASIC) е за по-късно, след етап 5.** Кодът още отсега ползва `LongPtr` за всеки указател и handle и не разчита на x86 размери на структурите. Typelib-ът засега е само x86, а win64 вариант се прави заедно с x64 build-а.
 
@@ -47,7 +49,7 @@ Set GridEX1.ADORecordset = rs                           ' GridEx се връзв
 ### Пакетиране: един изходен код, два начина да се ползва
 | Начин | SQLite | Регистрация |
 |---|---|---|
-| **Отделна ActiveX DLL** (основният случай) | release от IDE с linker add-in → вграден 3.51.x (работи и на XP) | reg-free манифест за публичните класове (`cSqliteFactory`) |
+| **Отделна ActiveX DLL** (основният случай) | release от IDE с linker add-in или `prj\build-dll.ps1` → вграден 3.53.4 с FTS5 | reg-free манифест за публичните класове (`cSqliteFactory`), пример в `README.md` |
 | **Вграден в EXE** (`.bas`/`.cls` се добавят в проекта на приложението) | `winsqlite3.dll` (Windows 10+), без add-in | няма |
 
 Изисквания към кода, за да работи и по двата начина:
@@ -68,6 +70,7 @@ Set GridEX1.ADORecordset = rs                           ' GridEx се връзв
 | `MONEY`, `CURRENCY` | `adCurrency` | |
 | `DECIMAL`, `NUMERIC` | `adDouble` | SQLite ги пази като REAL или INTEGER |
 | съдържа `DATE` или `TIME` | `adDate` / `DBTYPE_DATE` | **Като в RC6.** Четене: ISO текст се парсва, число се тълкува като **VB date serial** (не julian), невалиден текст става NULL. Запис: ISO текст `yyyy-mm-dd hh:nn:ss` (като `GetDateString`/`BindVariant` в TC6) |
+| `UNIQUEIDENTIFIER`, `GUID` | `adGUID` / `DBTYPE_GUID` (16) | Проверява се преди останалите. Пази се като 16-байтов BLOB в реда на `binary(16)` в SQL Server (Data1–3 little-endian, като .NET `Guid.ToByteArray()`), стойността в кеша е `{XXXXXXXX-…}`. GUID текст от стари бази се чете. Записът, ключовете на `Seek` и параметрите `adGUID` стават BLOB. Filter: `=`/`<>` → `col IN (?blob, ?'{UPPER}')`, диапазоните сравняват BLOB-ове, `LIKE` → `osq_guid_str(col) GLOB`. SQL функции `osq_guid(x)` и `osq_guid_str(x)` |
 | `CHAR(n)`, `VARCHAR(n)`, `NVARCHAR(n)` | `adVarWChar(n)` | |
 | `TEXT`, `CLOB` без размер | `adLongVarWChar` (memo) | С опция `TextColumnSize:=N` става фиксиран `adVarWChar(N)` |
 | `BLOB` | `adLongVarBinary` | |
@@ -101,7 +104,7 @@ sequenceDiagram
   participant S as Session (наш)
   participant R as Rowset (наш)
   App->>F: SqliteOpenConnection("Data Source=x.db;CacheSizeMB=100")
-  F->>F: sqlite3_open_v2, PRAGMA cache_size, journal_mode=WAL
+  F->>F: sqlite3_open_v2, PRAGMA cache_size, temp_store=FILE
   F->>ADO: New Connection + WrapDSOandSession(DSO, Session)
   F-->>App: cn
   App->>ADO: rs.Open "t", cn, ..., adCmdTableDirect
@@ -191,8 +194,11 @@ Connection string-ът се чете по правилата на OLE DB (`GetCo
 - **Snapshot на голямо view:** отнема време при отваряне и място на диска колкото резултата.
 
 ## Структура на проекта
+- `README.md` (описание на английски, примери, reg-free манифест), `LICENSE` (MIT), този `PLAN.md` и `MEMORY.md` (бележки за работата).
 - `src/`: целият код на провайдъра (`cSqliteFactory`, `cOsq*`, `mdOsq*`, `sqlite3win32*`).
-- `prj/OledbSqlite.vbp`: release DLL-ът. **Компилира се само от VB6 IDE с custom linker add-in-а** (`LinkBefore=replace_cobj.bat` заменя `.obj` файловете с `bin/cobj/*.cobj`; add-in-ът пуска bat файла от целевата папка, затова той е в `bin/`). Изходът е в `bin/`, а `bin/OledbSqlite.cmp` е target-ът за binary compatibility.
+- `prj/OledbSqlite.vbp`: release DLL-ът. Компилира се от VB6 IDE с custom linker add-in-а (`LinkBefore=replace_cobj.bat` заменя `.obj` файловете с `bin/cobj/*.cobj`; add-in-ът пуска bat файла от целевата папка, затова той е в `bin/`) или headless с `prj/build-dll.ps1`. Изходът е в `bin/`, а `bin/OledbSqlite.cmp` е target-ът за binary compatibility (CLSID `{29F2F761-9B59-4B08-B466-F35DA47AA1F2}`, LIBID `{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}`).
+- `cobj/`: `build.bat` и `osq_sqlite3.c` за `.cobj` файловете на вградения SQLite (вж. по-горе), които отиват в `bin/cobj/`.
+- `test/export-ucsdb.ps1` и `test/convert-guids.ps1`: тестовите данни (вж. „Тестови данни“). `test/cg/build-grid.ps1` и `run-grid.ps1`: GridEX демото.
 - `test/OledbSqliteTest.vbp` + `test/run-tests.ps1`: Standard EXE със същия код и тестовете. Компилира се headless с `VB6 /make` и PDB (`CodeViewDebugInfo`), вика `winsqlite3.dll` и е с Unattended execution, т.е. без MsgBox. `run-tests.ps1` винаги пуска EXE-то под `cdb.exe`: при access violation записва регистрите и стека в `bin/cdb.log` и връща код 4. Спира процеса след `-TimeoutSec`, а `-PageHeap` включва full page heap само за това пускане. Резултатите са в `bin/testrun.log`, а с `-Trace` всяко OLE DB извикване отива в `bin/trace.log`.
 - `typelib/`: OLE DB typelib-ът, само за компилация.
 - Всеки vtable thunk има error handler, който превръща VB грешката в HRESULT + `IErrorInfo`. Така грешка в провайдъра никога не стига до C кода на ADO и не показва диалог.
@@ -289,7 +295,7 @@ Connection string-ът се чете по правилата на OLE DB (`GetCo
   - `usp_nom_Get_Contragents` с NULL за всичките 27 параметъра (широка таблица);
   - `usp_inv_Get_Documents` за последните 3 месеца до 28.11.2026 (голям обем).
 - Тестовите `.db` файлове не влизат в git, защото съдържат клиентски данни.
-- `test\export-ucsdb.ps1` (PowerShell 7, `System.Data.SqlClient` + `sqlite3.exe` от msys64) пуска двете процедури и записва всеки result set като таблица в `bin\test_meik.db` (около 240 MB, около 3 минути). SQL типовете стават декларирани типове, които доставчикът разпознава (`DECIMAL(p,s)`, `MONEY`, `DATETIME`, `NVARCHAR(n)`, `UNIQUEIDENTIFIER` като текст, `BIT`). Резултат: `contragents` е 101 колони × 83 758 реда, `documents` е 141 колони × 43 126 реда.
+- `test\export-ucsdb.ps1` (PowerShell 7, `System.Data.SqlClient` + `sqlite3.exe` от msys64) пуска двете процедури и записва всеки result set като таблица в `bin\test_meik.db` (около 203 MB, около 3 минути). SQL типовете стават декларирани типове, които доставчикът разпознава (`DECIMAL(p,s)`, `MONEY`, `DATETIME`, `NVARCHAR(n)`, `UNIQUEIDENTIFIER` като 16-байтов BLOB, `BIT`). `test\convert-guids.ps1 -Database x.db` превръща GUID текста на по-стара база в BLOB-ове на място + VACUUM (Alda 96,8 → 79,0 MB, Meik 229 → 203 MB). Резултат: `contragents` е 101 колони × 83 758 реда, `documents` е 141 колони × 43 126 реда.
 - `TestRealData` (само с `/perf`, пропуска се без файла) отваря двете таблици server-side и client-side и чете всяко поле на всеки ред. Броят не-NULL стойности трябва да е равен на сбора от `count(col)` в SQLite. Измерено на 2026-12-05:
 
   | Таблица | Курсор | Отваряне | Пълно четене | Памет |
@@ -316,4 +322,17 @@ Connection string-ът се чете по правилата на OLE DB (`GetCo
 - Сега keyset rowset-ът поддържа `IRowsetView` и `IChapteredRowset`, а `cOsqView` превръща `IViewFilter` в WHERE и `IViewSort` в ORDER BY на заявка върху таблицата. `OpenViewChapter` пуска `SELECT rowid … WHERE … ORDER BY …` и прави chapter от позициите в keyset-а. Броят редове е същият като при client курсора за всички филтри.
 - Текстът се сравнява и подрежда като в client курсора на ADO: `CompareStringW` с потребителския locale и `NORM_IGNORECASE | NORM_IGNOREKANATYPE | NORM_IGNOREWIDTH`. За целта всяка връзка регистрира SQL функцията `osq_sortkey()` (ключ от `LCMapString`). `LIKE` става `GLOB` с клас `[Xx]` за всяка буква, защото `LIKE` и `NOCASE` в SQLite не познават кирилица.
 - `rs.Sort` по server курсор минава през `IViewSort`: 0,08 s по `Name` и 0,18 s по `CgTypeName DESC, Name` срещу 0,45 s и 2,3 s при client курсора, с еднаква подредба (контролната сума съвпада). Четенето на всички 83 758 реда на server клонинг с `MoveNext` е около 2,2 s със и без сортиране (`GetRowsAt` и `GetData` на 47 колони за всеки ред), а при client курсора е 0,08 s. Client курсорът изобщо не може да сортира по `TEXT` (дълга) колона, а server изгледът може.
-- Пълнотекстово търсене: `rs.Filter = "Name LIKE 'MATCH(ет* ал*)'"` по server курсор изпълнява заявката в скобите като FTS `MATCH` по колоната. ADO не приема друг оператор във `Filter`, а `LIKE` без `*` в краищата стига до провайдъра като `=`. Затова маркерът е в стойността, а скобите пазят `*` в края. `cOsqFts` ползва FTS3/4/5 таблица на базата с `content=` таблицата, ако има такава. Иначе прави временен FTS4 индекс (`unicode61`) при първото търсене (0,40 s за 83 758 имена, после 1–5 ms на заявка). Временни тригери го поддържат при собствените записи, а `data_version` го презарежда след записи от други връзки. В DLL-а SQLite има FTS3/FTS4, но не и FTS5.
+- Пълнотекстово търсене: `rs.Filter = "Name LIKE 'MATCH(ет* ал*)'"` по server курсор изпълнява заявката в скобите като FTS `MATCH` по колоната. ADO не приема друг оператор във `Filter`, а `LIKE` без `*` в краищата стига до провайдъра като `=`. Затова маркерът е в стойността, а скобите пазят `*` в края. `cOsqFts` ползва FTS3/4/5 таблица на базата с `content=` таблицата, ако има такава. Иначе при първото търсене прави един временен индекс за таблицата върху всички текстови колони (FTS5, ако е компилиран, иначе FTS4, `unicode61`). Временни тригери го поддържат при собствените записи, а `data_version` го презарежда след записи от други връзки. И winsqlite3, и вграденият SQLite в DLL-а имат FTS5.
+- Синтаксис: `MATCH(q)` или `MATCH(Col: q)` търси в една колона, `MATCH({A B}: q)` в която и да е от изброените, а `MATCH(*: q)` във всички текстови колони. GUID колоните не влизат в индекса (шестнайсетичните им токени почти удвояваха построяването).
+- Първото търсене с построяване на индекса е 2–4 s за 56–101 текстови колони (Alda 2,1 s с cobj и 3,1 s с winsqlite3, Meik 3,6 s), после 2–30 ms на заявка. Tokenizer-ът `trigram` на FTS5 е пробван и отхвърлен: 4,5 s/110 MB срещу 1,9 s/22 MB за `unicode61`.
+
+## Памет (Meik, contragents, 83 758 реда × 101 колони, 2026-12-06)
+
+| Recordset | Отваряне | Private bytes |
+| --- | ---: | ---: |
+| SQL Server процедура, `adUseClient` (SQLOLEDB) | 18,4 s | 598 MB |
+| SQLite, `adUseClient` | 6,7 s | 432 MB |
+| SQLite, `adUseServer` | 0,08 s | 89 MB |
+| SQLite, `adUseServer`, `CacheSizeMB=10` | 0,07 s | 15 MB |
+
+При server курсора първият FTS филтър (с построяването) стига 99 MB, а пълното четене на всички полета 138 MB (63 MB с `CacheSizeMB=10`).

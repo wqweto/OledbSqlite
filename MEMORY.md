@@ -1,6 +1,6 @@
 # OledbSqlite — Project Memory
 
-Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
+Detailed roadmap and interface breakdown: [PLAN.md](PLAN.md).
 
 ## Core Goal & Entry Point
 
@@ -51,7 +51,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 ## Target Grid Control
 
-- **Janus GridEx 2000** as built from `C:\Work\Temp\DecompiledGridEX20` (branch `main`). It binds only via `Set GridEX1.ADORecordset = rs` (`DataMode` becomes `jgexADO`), needs `Supports(adBookmark)` + `adMovePrevious`, walks bookmarks in blocks of 100, seeks visible rows by `Bookmark` and expects `rs.Bookmark` to read back equal, never uses `RecordCount`/`AbsolutePosition`/`Sort`/`Filter`; sort/group/find load everything via per-row bookmark seeks. Details in `doc/PLAN.md` → Grid. `MSHFlexGrid` loads all rows when bound and is unsuitable.
+- **Janus GridEx 2000** as built from `C:\Work\Temp\DecompiledGridEX20` (branch `main`). It binds only via `Set GridEX1.ADORecordset = rs` (`DataMode` becomes `jgexADO`), needs `Supports(adBookmark)` + `adMovePrevious`, walks bookmarks in blocks of 100, seeks visible rows by `Bookmark` and expects `rs.Bookmark` to read back equal, never uses `RecordCount`/`AbsolutePosition`/`Sort`/`Filter`; sort/group/find load everything via per-row bookmark seeks. Details in `PLAN.md` → Grid. `MSHFlexGrid` loads all rows when bound and is unsuitable.
 
 ## Naming, Platform and Test Data
 
@@ -69,11 +69,11 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 
 ## Stage Order (decided 2026-12-05)
 
-0 spike → 1 connection → 2 server-side tables read-only → 3 server-side tables updatable → 4 views (server-side snapshot, read-only) → 5 client-side (CCE) → 6 optional extras. Client-side is "as much as possible without complicating the code": reuse the stage-2 forward-only rowset + `IColumnsRowset`, no separate client rowset, no SQL pattern recognition in Command; CCE updates only if they reduce to parameterized commands; Resync is optional (stage 6). Details in `doc/PLAN.md` → Етапи.
+0 spike → 1 connection → 2 server-side tables read-only → 3 server-side tables updatable → 4 views (server-side snapshot, read-only) → 5 client-side (CCE) → 6 optional extras. Client-side is "as much as possible without complicating the code": reuse the stage-2 forward-only rowset + `IColumnsRowset`, no separate client rowset, no SQL pattern recognition in Command; CCE updates only if they reduce to parameterized commands; Resync is optional (stage 6). Details in `PLAN.md` → Етапи.
 
 ## Project Layout and Testing
 
-- `src/` provider code; `prj/OledbSqlite.vbp` release DLL, **built only by the user from the VB6 IDE** with the linker add-in (`bin/cobj/*.cobj`, binary compatibility against `bin/OledbSqlite.cmp`); never `/make` it.
+- `src/` provider code; `prj/OledbSqlite.vbp` release DLL, built by the user from the VB6 IDE with the linker add-in (`bin/cobj/*.cobj`, binary compatibility against `bin/OledbSqlite.cmp`). `prj\build-dll.ps1` builds it headless when asked: `bin\OledbSqlite-static.dll` (`/make` with the sqlite3win32 objects swapped for the cobj ones before LINK) and `bin\OledbSqlite.dll` (winsqlite3, the registered one). VB's Declare table keeps the `winsqlite3` string in both, a static build is checked by its loaded modules.
 - `test/OledbSqliteTest.vbp` (Standard EXE with all of `src/` + tests, Unattended, PDB) built headless by `test/run-tests.ps1 [-Trace] [-NoBuild] [-PageHeap] [-TimeoutSec N]` against `winsqlite3.dll` and always run under `cdb.exe` (AV → stack in `bin/cdb.log`, exit 4); results in `bin/testrun.log`, OLE DB call trace in `bin/trace.log` (QI hits/misses, every method + HRESULT, AddRef/Release counts, object create/free).
 - `test/cg/OledbSqliteGrid.vbp` + `test/cg/run-grid.ps1 [-NoBuild] [-Interactive]`: GridEX 2000 UI test (contragents, columns from Dreem's `ctxContragents.ctl`, quick filter Name/Code like Dreem via `rs.Filter` on a clone), manifest embedded from `OledbSqliteGrid.res` (rc from SDK v7.1A); `/auto` writes `bin\gridtest.log`. Runs with `_NO_DEBUG_HEAP=1` and breaks only on second-chance AVs (`sxd -c2`): the registered GridEX20.ocx (user's decompiled build) throws hundreds of handled first-chance AVs, which is plain VB6 error 91: compiled code calls the vtable of a Nothing object and the runtime turns the AV into err 91 (e.g. `.DataField` with no bound recordset calls `m_oADORecordset.Fields`). Note `BoundsCheck=0` in a .vbp means bounds checks are ON. GridEX defers sort/group via posted messages, so bind timings call `RefreshSort`/`RefreshGroups`. `Set .ADORecordset` drops groups and sort keys unless `.HoldSortSettings = True` is set right before each assignment (the design-time property alone is not enough), together with `.HoldFields` for the columns. Server-side `rs.Filter`/`rs.Sort` go through `IRowsetView` (see Server-side Filter/Sort below): filter 0.013-0.037 s + bind 0.02-0.04 s on 83k rows (was 2.2-4.4 s); `rs.Sort` 0.08-0.18 s vs client 0.45-2.3 s with identical order checksums. Reading all 83k rows of a server clone (MoveNext, CacheSize 1) costs ~2.2 s regardless of sort (per-row GetRowsAt + 47-column GetData) vs 0.08 s client.
 - Debugging hangs/crashes: `D:\TEMP\windbg\cdb.exe` (already shows the x86 context of the WOW64 process; `.effmach x86;…` chained in `sxe -c` fails to parse) + `gflags /p /enable OledbSqliteTest.exe /full` for page heap; disable it afterwards. Offline disassembly of ADO/CCE: `cdb -z "…\msadce.dll" -c "uf msadce!Func;q"` with `srv*` symbols.
@@ -83,7 +83,7 @@ Detailed roadmap and interface breakdown: [doc/PLAN.md](doc/PLAN.md).
 - `WrapDSOandSession` works with lightweight DSO/Session and **takes over the passed references without AddRef** (releasing them afterwards caused a use-after-free in `cn.Close` that surfaced as a random exit hang in `RtlpFreeHeap`).
 - After `Initialize`, ADO sets `DBPROP_INIT_TIMEOUT` and `DBPROP_INIT_OLEDBSERVICES`; DBINIT stays writable, so the wrap returns `S_OK`.
 - `cn.Provider`/`cn.ConnectionString` fail for any `IPersist::GetClassID` result (ADO instantiates the CLSID); accepted limitation, `GetClassID` returns `E_NOTIMPL`.
-- Server-side `adCmdTableDirect` goes through `IOpenRowset::OpenRowset(IID_IUnknown)`; requested properties and the QI order are listed in `doc/PLAN.md` → Резултати от spike-а. `cn.Execute` creates a command via `IDBCreateCommand(IID_ICommand)`.
+- Server-side `adCmdTableDirect` goes through `IOpenRowset::OpenRowset(IID_IUnknown)`; requested properties and the QI order are listed in `PLAN.md` → Резултати от spike-а. `cn.Execute` creates a command via `IDBCreateCommand(IID_ICommand)`.
 - Remaining open question for stage 2: `DBTYPE_I8` (`adBigInt`) in VB6 `Field.Value` and GridEx.
 ## Stage 1 Connection Results (2026-12-05)
 
