@@ -103,6 +103,9 @@ Two SQL functions convert GUIDs inside SQL:
 | `TempDirectory` | system temp | Folder for SQLite temp files |
 | `BusyTimeoutMs` | 5000 | Wait on a database locked by another connection |
 | `TextColumnSize` | 0 | Report `TEXT` columns as `adVarWChar(n)` instead of memo fields |
+| `JournalMode` | (file's own) | `WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY` or `OFF`, set on read/write connections |
+
+`JournalMode=WAL` lets readers and a writer work at the same time: a commit does not wait for open readers, and they keep seeing their snapshot. Use it when, for example, a background job refreshes the cache while a grid reads it. WAL is stored in the database file, so later connections, read-only ones included, open it in WAL until `JournalMode=Delete` turns it back. Keep the default for files on network shares, where WAL does not work, and on read-only media.
 
 ## Using it
 

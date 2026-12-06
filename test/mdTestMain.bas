@@ -98,6 +98,7 @@ Public Sub Main()
     TestFind
     TestChapterValues
     TestGuidColumns
+    TestJournalMode
     If pvHasArg(aArgs, "perf") Then
         TestPerformance
         TestRealData
@@ -1743,6 +1744,55 @@ EH:
 End Sub
 
 '--- ids of the rows of rs from the first one, joined by |
+Private Sub TestJournalMode()
+    Const FUNC_NAME     As String = "TestJournalMode"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim sError          As String
+    Dim cnRead          As ADODB.Connection
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("journal", "CREATE TABLE j (v INTEGER); INSERT INTO j VALUES (1)")
+    pvDeleteFile sFile & "-wal"
+    pvDeleteFile sFile & "-shm"
+    TraceLog "=== " & FUNC_NAME
+    '--- no JournalMode keeps the mode of the file
+    Set cn = pvOpenConnection(sFile)
+    AssertEqual "delete", pvQueryValue(cn, "PRAGMA journal_mode"), "default journal_mode"
+    cn.Close
+    '--- read-only skips it, the file stays in rollback mode
+    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;Mode=Read;JournalMode=WAL")
+    AssertEqual "delete", pvQueryValue(cn, "PRAGMA journal_mode"), "read-only journal_mode"
+    cn.Close
+    sError = pvOpenError("Data Source=""" & sFile & """;JournalMode=fast")
+    AssertTrue InStr(sError, "JournalMode") > 0, "invalid JournalMode: " & sError
+    sError = pvOpenError("Data Source=""" & sFile & """;JournalMode='WAL|OFF'")
+    AssertTrue InStr(sError, "JournalMode") > 0, "invalid JournalMode list: " & sError
+    '--- WAL: a commit does not wait for an open read transaction, which keeps its snapshot
+    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;journalmode = 'wal';BusyTimeoutMs=500")
+    AssertEqual "wal", pvQueryValue(cn, "PRAGMA journal_mode"), "WAL journal_mode"
+    Set cnRead = pvOpenConnection(sFile, ReadOnly:=True)
+    AssertEqual "wal", pvQueryValue(cnRead, "PRAGMA journal_mode"), "WAL stays in the file"
+    cnRead.BeginTrans
+    AssertEqual "1", pvQueryValue(cnRead, "SELECT group_concat(v) FROM j") & vbNullString, "reader before commit"
+    cn.Execute "INSERT INTO j VALUES (2); UPDATE j SET v = v * 10", , adExecuteNoRecords
+    AssertEqual "1", pvQueryValue(cnRead, "SELECT group_concat(v) FROM j") & vbNullString, "reader snapshot after commit"
+    cnRead.CommitTrans
+    AssertEqual "10,20", pvQueryValue(cnRead, "SELECT group_concat(v) FROM (SELECT v FROM j ORDER BY v)") & vbNullString, "reader after its transaction"
+    AssertTrue LenB(Dir$(sFile & "-wal")) <> 0, "-wal file exists"
+    cnRead.Close
+    cn.Close
+    '--- DELETE turns it back
+    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;JournalMode=Delete")
+    AssertEqual "delete", pvQueryValue(cn, "PRAGMA journal_mode"), "back to delete"
+    cn.Close
+    AssertTrue LenB(Dir$(sFile & "-wal")) = 0, "-wal file removed"
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
 Private Function pvGetIds(rs As ADODB.Recordset) As String
     If Not (rs.BOF And rs.EOF) Then
         rs.MoveFirst
@@ -2355,6 +2405,7 @@ Private Sub pvDeleteFile(sFile As String)
         Kill sFile
     End If
 End Sub
+
 '--- arguments in sText split as CommandLineToArgvW does, "quoted" ones may hold spaces
 Private Function SplitArgs(sText As String) As String()
     Dim sCmdLine        As String

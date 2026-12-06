@@ -5,6 +5,7 @@ Detailed roadmap and interface breakdown: [PLAN.md](PLAN.md).
 ## Core Goal & Entry Point
 
 - Factory entry point: GlobalMultiUse `cSqliteFactory`, `Set cn = SqliteOpenConnection("Data Source=x.db;Mode=Read;CacheSizeMB=100")` (connection string only; keys `Data Source`/`Database`/`Filename`, `Mode=Read`, plus the DSO options parsed from the whole string as provider string) returning a standard `ADODB.Connection` (`Open` is a VB6 keyword and cannot be a method name).
+- `JournalMode=WAL|DELETE|TRUNCATE|PERSIST|MEMORY|OFF` (2026-12-06, opt-in, invalid value → `E_INVALIDARG`): `PRAGMA journal_mode` on read/write connections only, none by default. WAL was only ever in the first plan diagram, never in code; kept off by default because it is persistent in the user's file, needs `-shm` write access even for read-only opens and fails on network shares. `TestJournalMode` checks that a commit does not wait for a read transaction that keeps its snapshot.
 - **No registered OLE DB provider:** `ADODB.Connection` is constructed via `ADOConnectionConstruction15.WrapDSOandSession(pDSO, pSession)` over lightweight in-process DataSource and Session objects. (`ADORecordsetConstruction` is also available for standalone rowsets.)
 - **Target use case:** `adUseServer` recordsets supporting `RecordCount`, `MoveFirst`/`MovePrevious`/`MoveLast`, `Bookmark`, `AbsolutePosition`, and complex binding to a grid control (e.g. 100 columns × 100k rows) without caching the whole rowset in memory.
 - Users can freely choose `adUseServer` or `adUseClient` on recordsets opened from `cn`.

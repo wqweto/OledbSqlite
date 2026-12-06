@@ -46,6 +46,9 @@ Private Const STR_MODULE_NAME As String = "cSqliteFactory"
 '   BusyTimeoutMs   -- wait time in ms on a locked database (default 5000)
 '   TextColumnSize  -- size of TEXT columns without CHAR(n) (default 0 i.e.
 '                      reported as long text/memo fields)
+'   JournalMode     -- PRAGMA journal_mode set on read/write connections i.e. WAL,
+'                      DELETE, TRUNCATE, PERSIST, MEMORY or OFF (default none i.e.
+'                      the file keeps its mode, WAL stays set in the file)
 '
 ' Example: Data Source="C:\Data\test.db";Mode=Read;CacheSizeMB=200
 '

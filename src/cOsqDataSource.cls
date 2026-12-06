@@ -32,6 +32,7 @@ Private Const DEF_CACHE_SIZE_MB         As Long = 100
 Private Const LNG_TEMP_CACHE_PERCENT    As Long = 20
 Private Const DEF_ROW_CACHE_ROWS        As Long = 1000
 Private Const DEF_BUSY_TIMEOUT_MS       As Long = 5000
+Private Const STR_JOURNAL_MODES         As String = "|DELETE|TRUNCATE|PERSIST|MEMORY|WAL|OFF|"
 
 Private m_pHeader                   As LongPtr
 Private m_oProps                    As cOsqProperties
@@ -42,6 +43,7 @@ Private m_sTempDirectory            As String
 Private m_lRowCacheRows             As Long
 Private m_lBusyTimeoutMs            As Long
 Private m_lTextColumnSize           As Long
+Private m_sJournalMode              As String
 Private m_oFts                      As cOsqFts
 
 '=========================================================================
@@ -126,6 +128,10 @@ Friend Function frInitialize() As Long
     m_hDb = SqliteOpen(sFile, frIsReadOnly)
     Call stub_sqlite3_busy_timeout(m_hDb, m_lBusyTimeoutMs)
     SqliteExec m_hDb, "PRAGMA cache_size = " & -m_lCacheSizeMB * 1024& & ";PRAGMA temp.cache_size = " & -m_lCacheSizeMB * 1024& * LNG_TEMP_CACHE_PERCENT \ 100 & ";PRAGMA temp_store = FILE"
+    '--- persistent in the file for WAL, a read-only connection keeps the mode of the file
+    If LenB(m_sJournalMode) <> 0 And Not frIsReadOnly Then
+        TraceLog "    journal_mode " & SqliteQueryValue(m_hDb, "PRAGMA journal_mode = " & m_sJournalMode)
+    End If
     With m_oProps
         .frValue(ucsPsDataSourceInfo, DBPROP_DBMSVER) = SqliteGetVersion()
         .frValue(ucsPsDataSourceInfo, DBPROP_DATASOURCENAME) = sFile
@@ -354,6 +360,13 @@ Private Sub pvParseOptions(sText As String)
     m_lRowCacheRows = pvGetLongOption(sText, "rowcacherows", DEF_ROW_CACHE_ROWS)
     m_lBusyTimeoutMs = pvGetLongOption(sText, "busytimeoutms", DEF_BUSY_TIMEOUT_MS)
     m_lTextColumnSize = pvGetLongOption(sText, "textcolumnsize", 0)
+    m_sJournalMode = UCase$(GetConnStrOption(sText, "journalmode"))
+    If LenB(m_sJournalMode) <> 0 Then
+        If InStr(STR_JOURNAL_MODES, "|" & m_sJournalMode & "|") = 0 Or InStr(m_sJournalMode, "|") > 0 Then
+            On Error GoTo 0
+            Err.Raise E_INVALIDARG, , "Invalid JournalMode " & m_sJournalMode & " (expected WAL, DELETE, TRUNCATE, PERSIST, MEMORY or OFF)"
+        End If
+    End If
 End Sub
 
 Private Function pvGetLongOption(sText As String, sKey As String, ByVal lDefault As Long) As Long

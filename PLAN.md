@@ -145,6 +145,7 @@ sequenceDiagram
 | `RowCacheRows` | LRU кеш на провайдъра (около 1000 реда) |
 | `Data Source` (`Database`, `Filename`), `Mode=Read` | файлът и отваряне само за четене |
 | `BusyTimeoutMs`, `TextColumnSize` | `sqlite3_busy_timeout` и размер на TEXT колоните без дължина |
+| `JournalMode` | `PRAGMA journal_mode` (`WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `OFF`) само при връзка за запис. Без ключа файлът остава в режима си. WAL се пази във файла: commit-ът не чака отворените четения, а те виждат своя snapshot. Не е по подразбиране, защото променя чуждия файл и не работи по мрежов дял и на read-only носител |
 
 Connection string-ът се чете по правилата на OLE DB (`GetConnStrOption` в `mdOsqGlobals`): ключовете не различават главни и малки букви, при повторение печели последният, стойностите могат да са в `"` или `'` (нужно е при `;` или интервали в края), а удвоена кавичка вътре е буквална. Така работят и Jet, и SQLOLEDB; само предварителният разбор на ADO за `Provider=` не пази `;` в единични кавички.
 
