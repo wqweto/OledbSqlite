@@ -169,7 +169,8 @@ Private m_sLoadStatus               As String
 ' Methods
 '=========================================================================
 
-Friend Sub frInit(sDbFile As String, sLogFile As String, Optional ByVal CacheSizeMB As Long)
+'--- Filter is the quick filter text the first load applies
+Friend Sub frInit(sDbFile As String, sLogFile As String, Optional ByVal CacheSizeMB As Long, Optional Filter As String)
     Dim lIdx            As Long
 
     m_sDbFile = sDbFile
@@ -189,6 +190,7 @@ Friend Sub frInit(sDbFile As String, sLogFile As String, Optional ByVal CacheSiz
         End If
     Next
     labStatus.Caption = m_sDbFile
+    txtFilter.Text = Filter
 End Sub
 
 '--- loads both cursor locations (only server with ServerOnly) and runs a few quick filters, timings go to the log
@@ -784,7 +786,6 @@ Private Sub txtFilter_KeyDown(KeyCode As Integer, Shift As Integer)
         geList.SetFocus
     End If
 End Sub
-
 
 Private Sub chkAllColumns_Click()
     If m_bAuto Then

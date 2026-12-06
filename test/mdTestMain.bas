@@ -15,6 +15,8 @@ Private Const STR_MODULE_NAME As String = "mdTestMain"
 
 Private Declare Function GetProcessMemoryInfo Lib "kernel32" Alias "K32GetProcessMemoryInfo" (ByVal hProcess As LongPtr, ppsmemCounters As Any, ByVal cb As Long) As Long
 Private Declare Function GetCurrentProcess Lib "kernel32" () As LongPtr
+Private Declare Function CommandLineToArgv Lib "shell32" Alias "CommandLineToArgvW" (ByVal lpCmdLine As LongPtr, pNumArgs As Long) As LongPtr
+Private Declare Function LocalFree Lib "kernel32" (ByVal hMem As LongPtr) As LongPtr
 
 '=========================================================================
 ' Constants and member variables
@@ -42,40 +44,37 @@ Private m_oFactory                  As cSqliteFactory
 
 Public Sub Main()
     Const FUNC_NAME     As String = "Main"
+    Dim aArgs()         As String
     Dim sTraceFile      As String
-    Dim lPos            As Long
+    Dim lCase           As Long
 
     On Error GoTo EH
     TestInit App.Path & "\testrun.log"
-    If InStr(1, Command$, "/trace", vbTextCompare) > 0 Then
+    aArgs = SplitArgs(Command$)
+    If pvHasArg(aArgs, "trace") Then
         sTraceFile = App.Path & "\trace.log"
         If LenB(Dir$(sTraceFile)) <> 0 Then
             Kill sTraceFile
         End If
         pvGetFactory().StartTrace sTraceFile
     End If
-    lPos = InStr(1, Command$, "/chapscan", vbTextCompare)
-    If lPos > 0 Then
-        TestChapterScan OnlyCase:=Val(Mid$(Command$, lPos + Len("/chapscan:")))
+    If pvHasArg(aArgs, "chapscan") Or LenB(pvGetArgValue(aArgs, "chapscan")) <> 0 Then
+        TestChapterScan OnlyCase:=Val(pvGetArgValue(aArgs, "chapscan"))
         TestFinish
         Exit Sub
     End If
-    If InStr(1, Command$, "/memscan:", vbTextCompare) > 0 Then
-        If InStr(1, Command$, "/cachemb:", vbTextCompare) > 0 Then
-            TestMemScan Val(Mid$(Command$, InStr(1, Command$, "/memscan:", vbTextCompare) + 9)), _
-                CacheSizeMB:=Val(Mid$(Command$, InStr(1, Command$, "/cachemb:", vbTextCompare) + 9))
-        Else
-            TestMemScan Val(Mid$(Command$, InStr(1, Command$, "/memscan:", vbTextCompare) + 9))
-        End If
+    lCase = Val(pvGetArgValue(aArgs, "memscan"))
+    If lCase > 0 Then
+        TestMemScan lCase, CacheSizeMB:=Val(pvGetArgValue(aArgs, "cachemb"))
         TestFinish
         Exit Sub
     End If
-    If InStr(1, Command$, "/ftsbuild", vbTextCompare) > 0 Then
+    If pvHasArg(aArgs, "ftsbuild") Then
         TestFtsBuild
         TestFinish
         Exit Sub
     End If
-    If InStr(1, Command$, "/namescan", vbTextCompare) > 0 Then
+    If pvHasArg(aArgs, "namescan") Then
         TestNameScan
         TestFinish
         Exit Sub
@@ -99,7 +98,7 @@ Public Sub Main()
     TestFind
     TestChapterValues
     TestGuidColumns
-    If InStr(1, Command$, "/perf", vbTextCompare) > 0 Then
+    If pvHasArg(aArgs, "perf") Then
         TestPerformance
         TestRealData
         TestChapterScan
@@ -2356,3 +2355,50 @@ Private Sub pvDeleteFile(sFile As String)
         Kill sFile
     End If
 End Sub
+'--- arguments in sText split as CommandLineToArgvW does, "quoted" ones may hold spaces
+Private Function SplitArgs(sText As String) As String()
+    Dim sCmdLine        As String
+    Dim lCount          As Long
+    Dim lArgvPtr        As LongPtr
+    Dim aArgs()         As String
+    Dim lIdx            As Long
+
+    '--- the first item is parsed as the program name with other rules
+    sCmdLine = "x " & sText
+    lArgvPtr = CommandLineToArgv(StrPtr(sCmdLine), lCount)
+    aArgs = Split(vbNullString)
+    If lArgvPtr <> 0 Then
+        If lCount > 1 Then
+            ReDim aArgs(0 To lCount - 2) As String
+            For lIdx = 1 To lCount - 1
+                aArgs(lIdx - 1) = StrFromPtrW(ApiDerefPtr(lArgvPtr + lIdx * PTR_SIZE))
+            Next
+        End If
+        Call LocalFree(lArgvPtr)
+    End If
+    SplitArgs = aArgs
+End Function
+
+'--- the /name switch is given
+Private Function pvHasArg(aArgs() As String, sName As String) As Boolean
+    Dim lIdx            As Long
+
+    For lIdx = 0 To UBound(aArgs)
+        If StrComp(aArgs(lIdx), "/" & sName, vbTextCompare) = 0 Then
+            pvHasArg = True
+            Exit Function
+        End If
+    Next
+End Function
+
+'--- value of a /name:value argument, empty when the argument is missing
+Private Function pvGetArgValue(aArgs() As String, sName As String) As String
+    Dim lIdx            As Long
+
+    For lIdx = 0 To UBound(aArgs)
+        If StrComp(Left$(aArgs(lIdx), Len(sName) + 2), "/" & sName & ":", vbTextCompare) = 0 Then
+            pvGetArgValue = Mid$(aArgs(lIdx), Len(sName) + 3)
+            Exit Function
+        End If
+    Next
+End Function
