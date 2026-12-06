@@ -60,6 +60,11 @@ Public Sub Main()
         TestFinish
         Exit Sub
     End If
+    If InStr(1, Command$, "/namescan", vbTextCompare) > 0 Then
+        TestNameScan
+        TestFinish
+        Exit Sub
+    End If
     TestConnection
     TestExecute
     TestParameters
@@ -952,11 +957,14 @@ Private Sub TestExtras()
     TestLog "  supports find=" & rs.Supports(adFind) & ", resync=" & rs.Supports(adResync) & ", seek=" & rs.Supports(adSeek) & ", index=" & rs.Supports(adIndex)
     AssertEqual vbNullString, pvFindError(rs, "name = 'name 5'"), "server-side Find"
     AssertEqual 5, rs!id.Value, "found row"
+    '--- a column is cached from its first read, one not read yet would show the update
+    AssertEqual 7.5, rs!amount.Value, "value before UPDATE"
     cn.Execute "UPDATE u SET amount = 99 WHERE id = 5", , adExecuteNoRecords
     AssertEqual 7.5, rs!amount.Value, "cached value before Resync"
     AssertEqual vbNullString, pvResyncError(rs), "server-side Resync"
     AssertEqual 99, rs!amount.Value, "resynced value"
     rs.MovePrevious
+    AssertEqual 6, rs!amount.Value, "previous row before UPDATE"
     cn.Execute "UPDATE u SET amount = 44 WHERE id = 4", , adExecuteNoRecords
     AssertEqual 44, rs!amount.UnderlyingValue, "underlying value"
     AssertEqual 6, rs!amount.Value, "value kept"
@@ -1361,6 +1369,8 @@ Private Sub TestChapterValues()
     Dim rs              As ADODB.Recordset
     Dim rsServer        As ADODB.Recordset
     Dim rsClient        As ADODB.Recordset
+    Dim vNames          As Variant
+    Dim lIdx            As Long
     Dim lCount          As Long
 
     On Error GoTo EH
@@ -1381,7 +1391,20 @@ Private Sub TestChapterValues()
     Set rsClient = pvOpenFilterTable(cn, adUseClient, adLockReadOnly)
     rsClient.Filter = "Name LIKE '*1*'"
     rsClient.Sort = "Name"
+    '--- rows loaded with the Name column only are read again for the other columns
+    rsServer.MoveFirst
+    vNames = rsServer.GetRows(adGetRowsRest, , "Name")
+    AssertEqual rsClient.RecordCount & "|" & rsClient!Name.Value, (UBound(vNames, 2) + 1) & "|" & vNames(0, 0), "Name only GetRows"
     AssertEqual vbNullString, pvCompareRows(rsClient, rsServer), "filtered and sorted rows"
+    '--- after loads with Name read only Amount is not converted, it is read with the row after the UPDATE
+    rs.MoveFirst
+    For lIdx = 1 To 400
+        AssertEqual "name " & (lIdx * 7919 Mod 3000), rs!Name.Value, "Name only row " & lIdx
+        rs.MoveNext
+    Next
+    AssertEqual "name " & (401& * 7919 Mod 3000), rs!Name.Value, "Name only row 401"
+    cn.Execute "UPDATE f SET Amount = 12345 WHERE id = 401", , adExecuteNoRecords
+    AssertEqual 12345, rs!Amount.Value, "column dropped from the loads"
     TraceLog "=== " & FUNC_NAME & " edits"
     rsServer.MoveFirst
     Do While Not rsServer.EOF
@@ -1528,6 +1551,94 @@ NextCase:
 EH:
     TestError FUNC_NAME
 End Sub
+
+'--- the Name column only of bin\test_meik.db contragents from fresh server recordsets and from a client one, CacheSize 1,
+'--- MoveFirst/MoveNext twice and GetRows, /namescan
+Private Sub TestNameScan()
+    Const FUNC_NAME     As String = "TestNameScan"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rsClient        As ADODB.Recordset
+    Dim dblTimer        As Double
+    Dim vCase           As Variant
+    Dim rs              As ADODB.Recordset
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = App.Path & "\test_meik.db"
+    If LenB(Dir$(sFile)) = 0 Then
+        TestLog "  skipped: no " & sFile
+        Exit Sub
+    End If
+    Set cn = pvOpenConnection(sFile, ReadOnly:=True)
+    Set rsClient = New ADODB.Recordset
+    rsClient.CursorLocation = adUseClient
+    dblTimer = Timer
+    rsClient.Open "SELECT * FROM contragents", cn, adOpenStatic, adLockReadOnly, adCmdText
+    TestLog "  client open: " & Format$(Timer - dblTimer, "0.000") & " s"
+    For Each vCase In Array(Array(vbNullString, vbNullString), Array("Name LIKE '*иван*'", "Name"))
+        Set rs = New ADODB.Recordset
+        rs.CursorLocation = adUseServer
+        dblTimer = Timer
+        rs.Open "contragents", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+        TestLog "  server open " & Format$(Timer - dblTimer, "0.000") & " s, " & pvMeasureNameScan(rs, vCase(0), vCase(1))
+        rs.Close
+        TestLog "  client " & pvMeasureNameScan(rsClient, vCase(0), vCase(1))
+    Next
+    rsClient.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- us/row reading the Name column only of rs filtered and sorted: moves alone, MoveFirst/MoveNext twice, GetRows
+Private Function pvMeasureNameScan(rs As ADODB.Recordset, ByVal sFilter As String, ByVal sSort As String) As String
+    Dim dblTimer        As Double
+    Dim lCount          As Long
+    Dim oName           As ADODB.Field
+    Dim lPass           As Long
+    Dim vValue          As Variant
+
+    dblTimer = Timer
+    If LenB(sFilter) <> 0 Then
+        rs.Filter = sFilter
+    Else
+        rs.Filter = adFilterNone
+    End If
+    rs.Sort = sSort
+    rs.CacheSize = 1
+    lCount = rs.RecordCount
+    Set oName = rs.Fields("Name")
+    pvMeasureNameScan = "filter '" & sFilter & "' sort '" & sSort & "': " & lCount & " rows, view " & Format$(Timer - dblTimer, "0.000") & _
+        " s, move " & Format$(pvScanRecordset(rs, ReadFields:=False) * 1000000# / lCount, "0.0")
+    For lPass = 1 To 2
+        dblTimer = Timer
+        rs.MoveFirst
+        Do While Not rs.EOF
+            vValue = oName.Value
+            rs.MoveNext
+        Loop
+        pvMeasureNameScan = pvMeasureNameScan & ", Name pass " & lPass & " " & Format$((Timer - dblTimer) * 1000000# / lCount, "0.0")
+    Next
+    dblTimer = Timer
+    rs.MoveFirst
+    vValue = rs.GetRows(adGetRowsRest, , "Name")
+    pvMeasureNameScan = pvMeasureNameScan & ", GetRows " & Format$((Timer - dblTimer) * 1000000# / lCount, "0.0")
+    rs.CacheSize = 100
+    dblTimer = Timer
+    rs.MoveFirst
+    Do While Not rs.EOF
+        vValue = oName.Value
+        rs.MoveNext
+    Loop
+    pvMeasureNameScan = pvMeasureNameScan & ", CacheSize 100: Name " & Format$((Timer - dblTimer) * 1000000# / lCount, "0.0")
+    dblTimer = Timer
+    rs.MoveFirst
+    vValue = rs.GetRows(adGetRowsRest, , "Name")
+    pvMeasureNameScan = pvMeasureNameScan & ", GetRows " & Format$((Timer - dblTimer) * 1000000# / lCount, "0.0") & " us/row"
+    rs.CacheSize = 1
+End Function
 
 '--- seconds for a MoveFirst/MoveNext loop to EOF, optionally reading every field of every row
 Private Function pvScanRecordset(rs As ADODB.Recordset, ByVal ReadFields As Boolean) As Double

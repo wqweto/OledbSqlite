@@ -4,6 +4,7 @@ param(
     [switch]$PageHeap,
     [switch]$Perf,
     [switch]$ChapterScan,
+    [switch]$NameScan,
     [int]$ChapterCase = 0,
     [int]$TimeoutSec = 120,
     [string]$Cdb = 'D:\TEMP\windbg\cdb.exe'
@@ -51,8 +52,9 @@ $cdbArgs = "-y `"$bin;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`""
 if ($Trace) { $cdbArgs += ' /trace' }
 if ($Perf) { $cdbArgs += ' /perf' }
 # perf runs use the normal heap: a debugger-started process gets the slow debug heap without -hd
-if ($Perf -or $ChapterScan) { $cdbArgs = '-hd ' + $cdbArgs }
+if ($Perf -or $ChapterScan -or $NameScan) { $cdbArgs = '-hd ' + $cdbArgs }
 if ($ChapterScan) { $cdbArgs += ' /chapscan' + $(if ($ChapterCase) { ":$ChapterCase" } else { '' }) }
+if ($NameScan) { $cdbArgs += ' /namescan' }
 if ($PageHeap) { & $gflags /p /enable OledbSqliteTest.exe /full | Out-Null }
 try {
     $proc = Start-Process -FilePath $Cdb -ArgumentList $cdbArgs -PassThru -WindowStyle Hidden

@@ -27,6 +27,10 @@ Private Const STR_MODULE_NAME As String = "cOsqRowset"
 '=========================================================================
 
 Private Const LNG_BLOCK_SIZE            As Long = 100
+Private Const LNG_NARROW_COLUMNS        As Long = 10
+Private Const LNG_SEEK_STEPS            As Long = 2
+Private Const LNG_COLUMN_SCAN_RATIO     As Long = 8
+Private Const LNG_COLUMN_CACHE_ROWS     As Long = 1000000
 Private Const LNG_BOOKMARK_SIZE         As Long = 4
 Private Const DBCOL_PROPID_BOOKMARK     As Long = 2
 Private Const DB_INVALIDCOLUMN          As Long = -1
@@ -60,7 +64,14 @@ Private Type UcsOsqBlock
     Stamp                       As Long
     Pins                        As Long
     Values()                    As Variant
+    Converted()                 As Long
     State()                     As Byte
+    Serials()                   As Long
+End Type
+
+Private Type UcsOsqColumnCache
+    Count                       As Long
+    Values()                    As Variant
 End Type
 
 Private Type UcsOsqPending
@@ -113,6 +124,15 @@ Private m_aBlocks()                 As UcsOsqBlock
 Private m_lBlockCount               As Long
 Private m_lStamp                    As Long
 Private m_lNextKey                  As Long
+
+Private m_aColumnSeen()             As Long
+Private m_aLoadColumns()            As Long
+Private m_lLoadColumnCount          As Long
+Private m_lLoadSerial               As Long
+Private m_aColumnCache()            As UcsOsqColumnCache
+Private m_lCachedColumns            As Long
+Private m_lNarrowCost               As Long
+Private m_bCacheColumns             As Boolean
 Private m_hStmt                     As LongPtr
 Private m_bHasRow                   As Boolean
 Private m_bEof                      As Boolean
@@ -218,6 +238,7 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
         pvLoadColumns m_hBlockStmt, 1, SampleTable:=True
         pvLoadKeys hDb
         pvInitBlocks
+        m_bCacheColumns = True
     Else
         m_hStmt = SqlitePrepare(hDb, "SELECT * FROM " & m_sTableSql)
         pvLoadColumns m_hStmt, 0, SampleTable:=True
@@ -492,6 +513,9 @@ Friend Function frGetData(ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByV
     Dim lIdx            As Long
     Dim uBinding        As DBBINDING
     Dim lStatus         As Long
+    Dim lCol            As Long
+    Dim bCached         As Boolean
+    Dim lSerial         As Long
     Dim lGood           As Long
     Dim lBad            As Long
 
@@ -528,17 +552,40 @@ Friend Function frGetData(ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByV
             ElseIf bNew Then
                 lStatus = SetBindingValue(uBinding, lDataPtr, vNull)
             Else
-                If Not bLoaded Then
-                    If Not pvLoadKeysetRow(hRow) Then
-                        frGetData = DB_E_DELETEDROW
-                        Exit Function
+                lCol = uBinding.iOrdinal - 1
+                bCached = False
+                '--- a whole column cached by keyset position needs no row loaded
+                If m_lCachedColumns > 0 Then
+                    If .Position > 0 And .Position <= m_aColumnCache(lCol).Count Then
+                        bCached = Not IsEmpty(m_aColumnCache(lCol).Values(.Position - 1))
                     End If
-                    bLoaded = True
                 End If
-                If .BlockSlot >= 0 Then
-                    lStatus = SetBindingValue(uBinding, lDataPtr, m_aBlocks(.BlockSlot).Values(uBinding.iOrdinal - 1, .BlockIndex))
+                If bCached Then
+                    lStatus = SetBindingValue(uBinding, lDataPtr, m_aColumnCache(lCol).Values(.Position - 1))
                 Else
-                    lStatus = SetBindingValue(uBinding, lDataPtr, .Values(uBinding.iOrdinal - 1))
+                    If Not bLoaded Then
+                        If Not pvLoadKeysetRow(hRow, Accessor:=hAccessor) Then
+                            frGetData = DB_E_DELETEDROW
+                            Exit Function
+                        End If
+                        bLoaded = True
+                    End If
+                    If .BlockSlot >= 0 Then
+                        m_aColumnSeen(lCol) = m_lLoadSerial
+                        lSerial = m_aBlocks(.BlockSlot).Serials(.BlockIndex)
+                        '--- a row loaded with some columns only lacks those not asked for lately
+                        If lSerial > 0 Then
+                            If m_aBlocks(.BlockSlot).Converted(lCol, .BlockIndex) <> lSerial Then
+                                If Not pvReloadKeysetRow(hRow, hAccessor) Then
+                                    frGetData = DB_E_DELETEDROW
+                                    Exit Function
+                                End If
+                            End If
+                        End If
+                        lStatus = SetBindingValue(uBinding, lDataPtr, m_aBlocks(.BlockSlot).Values(lCol, .BlockIndex))
+                    Else
+                        lStatus = SetBindingValue(uBinding, lDataPtr, .Values(lCol))
+                    End If
                 End If
             End If
             Select Case lStatus
@@ -2350,6 +2397,15 @@ Private Sub pvInitBlocks()
     For lIdx = 0 To m_lBlockCount - 1
         m_aBlocks(lIdx).Number = -1
     Next
+    '--- the columns consumers asked for lately are converted when the keyset is read again
+    If m_lLoadSerial = 0 Then
+        ReDim m_aColumnSeen(0 To m_lColumnCount) As Long
+        ReDim m_aLoadColumns(0 To m_lColumnCount) As Long
+        m_lLoadSerial = 1
+    End If
+    ReDim m_aColumnCache(0 To m_lColumnCount) As UcsOsqColumnCache
+    m_lCachedColumns = 0
+    m_lNarrowCost = 0
 End Sub
 
 '--- cache slot for keyset block lBlock, reuses the least recently used unpinned slot (values not loaded yet),
@@ -2384,6 +2440,8 @@ Private Function pvGetBlock(ByVal lBlock As Long) As Long
     With m_aBlocks(lOldest)
         If .Number < 0 Then
             ReDim .Values(0 To m_lColumnCount, 0 To LNG_BLOCK_SIZE - 1) As Variant
+            ReDim .Converted(0 To m_lColumnCount, 0 To LNG_BLOCK_SIZE - 1) As Long
+            ReDim .Serials(0 To LNG_BLOCK_SIZE - 1) As Long
         End If
         ReDim .State(0 To LNG_BLOCK_SIZE - 1) As Byte
         .Number = lBlock
@@ -2392,15 +2450,20 @@ Private Function pvGetBlock(ByVal lBlock As Long) As Long
     pvGetBlock = lOldest
 End Function
 
-'--- loads row lIdx of a cache block and the rows after it up to keyset position lLastPos in the same block
-Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long, ByVal lLastPos As Long)
+'--- loads row lIdx of a cache block and the rows after it up to keyset position lLastPos in the same block, only
+'--- the columns asked for lately are converted from the statement, a Reload adds to the columns of the last load
+Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long, ByVal lLastPos As Long, Optional ByVal Reload As Boolean)
     Const FUNC_NAME     As String = "pvLoadRows"
     Dim hDb             As LongPtr
     Dim lBase           As Long
     Dim lFirst          As Long
     Dim lLast           As Long
     Dim lKey            As Long
+    Dim bAll            As Boolean
+    Dim lSerial         As Long
     Dim cyRowid         As Currency
+    Dim lSteps          As Long
+    Dim lJdx            As Long
     Dim lCol            As Long
 
     On Error GoTo EH
@@ -2418,12 +2481,17 @@ Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long, ByVal lLastPos A
     For lKey = lFirst To lLast
         m_aBlocks(lSlot).State(lKey - lBase) = ucsRwsDeleted
     Next
+    pvBuildLoadColumns Reload:=Reload
+    '--- a row with every column converted has a negative serial and no Converted serials
+    bAll = (m_lLoadColumnCount = m_lColumnCount)
+    lSerial = IIf(bAll, -m_lLoadSerial, m_lLoadSerial)
     Call stub_sqlite3_bind_int64(m_hBlockStmt, 1, m_aKeys(lFirst))
     Call stub_sqlite3_bind_int64(m_hBlockStmt, 2, m_aKeys(lLast))
     lKey = lFirst
     '--- both the keys and the range scan are ordered by rowid, rows deleted since stay ucsRwsDeleted
     Do While SqliteStep(hDb, m_hBlockStmt)
         cyRowid = stub_sqlite3_column_int64(m_hBlockStmt, 0)
+        lSteps = lSteps + 1
         Do While lKey <= lLast
             If m_aKeys(lKey) >= cyRowid Then
                 Exit Do
@@ -2434,9 +2502,14 @@ Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long, ByVal lLastPos A
             Exit Do
         End If
         If m_aKeys(lKey) = cyRowid Then
-            For lCol = 0 To m_lColumnCount - 1
+            For lJdx = 0 To m_lLoadColumnCount - 1
+                lCol = m_aLoadColumns(lJdx)
                 m_aBlocks(lSlot).Values(lCol, lKey - lBase) = SqliteReadColumn(m_hBlockStmt, lCol + 1, m_aColumns(lCol).DbType)
+                If Not bAll Then
+                    m_aBlocks(lSlot).Converted(lCol, lKey - lBase) = lSerial
+                End If
             Next
+            m_aBlocks(lSlot).Serials(lKey - lBase) = lSerial
             m_aBlocks(lSlot).State(lKey - lBase) = ucsRwsPresent
             lKey = lKey + 1
             '--- one more step would move the cursor past the range, to the next cell or page
@@ -2447,14 +2520,24 @@ Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long, ByVal lLastPos A
     Loop
     SqliteReset m_hBlockStmt
     m_lNextKey = lLast + 1
+    '--- a few of many columns read on many rows cost less with a scan of the whole table for each
+    If m_lLoadColumnCount <= LNG_NARROW_COLUMNS And 2 * m_lLoadColumnCount <= m_lColumnCount Then
+        m_lNarrowCost = m_lNarrowCost + lSteps + LNG_SEEK_STEPS
+        If m_lNarrowCost >= m_lKeyCount \ LNG_COLUMN_SCAN_RATIO Then
+            pvCacheLoadColumns
+        End If
+    Else
+        m_lNarrowCost = 0
+    End If
     Exit Sub
 EH:
     SqliteReset m_hBlockStmt
     RaiseError FUNC_NAME
 End Sub
 
-'--- pins the cache block of a keyset row and loads its values, False when the row was deleted
-Private Function pvLoadKeysetRow(ByVal hRow As LongPtr) As Boolean
+'--- pins the cache block of a keyset row and loads its values with the columns of Accessor among them, False when
+'--- the row was deleted
+Private Function pvLoadKeysetRow(ByVal hRow As LongPtr, Optional ByVal Accessor As LongPtr, Optional ByVal Reload As Boolean) As Boolean
     Dim lPos            As Long
     Dim lSlot           As Long
     Dim lIdx            As Long
@@ -2472,13 +2555,136 @@ Private Function pvLoadKeysetRow(ByVal hRow As LongPtr) As Boolean
         m_aRows(hRow - 1).BlockIndex = lIdx
     End If
     If m_aBlocks(lSlot).State(lIdx) = ucsRwsNotLoaded Then
-        pvLoadRows lSlot, lIdx, pvGetReadAheadPos(hRow)
+        If Accessor <> 0 Then
+            pvMarkAccessorColumns Accessor
+        End If
+        pvLoadRows lSlot, lIdx, pvGetReadAheadPos(hRow), Reload:=Reload
     End If
     pvLoadKeysetRow = (m_aBlocks(lSlot).State(lIdx) = ucsRwsPresent)
 End Function
 
-'--- last keyset position to load with a row: the rest of its block when the keyset is read in order, in a
-'--- chapter the positions of the next ranks while they ascend in the block and at least half of the range is used
+'--- loads a cached keyset row again with the columns of accessor hAccessor converted, the rows after it in its
+'--- block lack them too and are read again with it, False when the row was deleted
+Private Function pvReloadKeysetRow(ByVal hRow As LongPtr, ByVal hAccessor As LongPtr) As Boolean
+    Dim lSlot           As Long
+    Dim lIdx            As Long
+
+    lSlot = m_aRows(hRow - 1).BlockSlot
+    For lIdx = m_aRows(hRow - 1).BlockIndex To LNG_BLOCK_SIZE - 1
+        If m_aBlocks(lSlot).State(lIdx) = ucsRwsPresent Then
+            m_aBlocks(lSlot).State(lIdx) = ucsRwsNotLoaded
+        End If
+    Next
+    pvReloadKeysetRow = pvLoadKeysetRow(hRow, Accessor:=hAccessor, Reload:=True)
+End Function
+
+'--- the columns bound by accessor hAccessor count as asked for since the last load
+Private Sub pvMarkAccessorColumns(ByVal hAccessor As LongPtr)
+    Dim lIdx            As Long
+    Dim uBinding        As DBBINDING
+
+    For lIdx = 0 To m_oAccessors.frBindingCount(hAccessor) - 1
+        m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
+        If uBinding.iOrdinal > 0 Then
+            m_aColumnSeen(uBinding.iOrdinal - 1) = m_lLoadSerial
+        End If
+    Next
+End Sub
+
+'--- starts a load that converts the columns asked for since the load before the last one, a column read on no
+'--- row of two loads drops out, a Reload keeps the serial of the last load so its columns only grow
+Private Sub pvBuildLoadColumns(Optional ByVal Reload As Boolean)
+    Dim lSince          As Long
+    Dim lCol            As Long
+
+    '--- the columns of the last load were asked for since the serial before it
+    lSince = m_lLoadSerial - 1
+    If Reload Then
+        lSince = lSince - 1
+    End If
+    m_lLoadColumnCount = 0
+    For lCol = 0 To m_lColumnCount - 1
+        If m_aColumnSeen(lCol) > 0 And m_aColumnSeen(lCol) >= lSince Then
+            m_aLoadColumns(m_lLoadColumnCount) = lCol
+            m_lLoadColumnCount = m_lLoadColumnCount + 1
+        End If
+    Next
+    If Not Reload Then
+        m_lLoadSerial = m_lLoadSerial + 1
+    End If
+End Sub
+
+'--- caches the whole columns of the last load by keyset position, the loads spent on these columns alone would
+'--- have paid for the scans
+Private Sub pvCacheLoadColumns()
+    Dim lJdx            As Long
+    Dim lCol            As Long
+
+    m_lNarrowCost = 0
+    If Not m_bCacheColumns Or m_lIndexColumnCount <> 0 Or m_lKeyCount = 0 Or m_lKeyCount > LNG_COLUMN_CACHE_ROWS Then
+        Exit Sub
+    End If
+    For lJdx = 0 To m_lLoadColumnCount - 1
+        lCol = m_aLoadColumns(lJdx)
+        If m_aColumnCache(lCol).Count = 0 And m_lCachedColumns < LNG_NARROW_COLUMNS Then
+            pvCacheColumn lCol
+        End If
+    Next
+End Sub
+
+'--- reads column lCol of every keyset row with one scan in rowid order, rows whose rowid changed stay uncached
+Private Sub pvCacheColumn(ByVal lCol As Long)
+    Const FUNC_NAME     As String = "pvCacheColumn"
+    Dim hDb             As LongPtr
+    Dim hStmt           As LongPtr
+    Dim lKey            As Long
+    Dim cyRowid         As Currency
+
+    On Error GoTo EH
+    hDb = m_oSession.frDbHandle
+    hStmt = SqlitePrepare(hDb, "SELECT " & m_sRowid & ", " & QuoteIdentifier(m_aColumns(lCol).Name) & " FROM " & m_sTableSql & " ORDER BY " & m_sRowid)
+    ReDim m_aColumnCache(lCol).Values(0 To m_lKeyCount - 1) As Variant
+    Do While SqliteStep(hDb, hStmt)
+        cyRowid = stub_sqlite3_column_int64(hStmt, 0)
+        Do While lKey < m_lKeyCount
+            If m_aKeys(lKey) >= cyRowid Then
+                Exit Do
+            End If
+            lKey = lKey + 1
+        Loop
+        If lKey >= m_lKeyCount Then
+            Exit Do
+        End If
+        If m_aKeys(lKey) = cyRowid Then
+            m_aColumnCache(lCol).Values(lKey) = SqliteReadColumn(hStmt, 1, m_aColumns(lCol).DbType)
+            lKey = lKey + 1
+        End If
+    Loop
+    SqliteFinalize hStmt
+    m_aColumnCache(lCol).Count = m_lKeyCount
+    m_lCachedColumns = m_lCachedColumns + 1
+    Exit Sub
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Sub
+
+'--- the row at keyset position lPos reads its values from the table again
+Private Sub pvForgetCachedValues(ByVal lPos As Long)
+    Dim lCol            As Long
+
+    If m_lCachedColumns = 0 Then
+        Exit Sub
+    End If
+    For lCol = 0 To m_lColumnCount - 1
+        If lPos <= m_aColumnCache(lCol).Count Then
+            m_aColumnCache(lCol).Values(lPos - 1) = Empty
+        End If
+    Next
+End Sub
+
+'--- last keyset position to load with a row: the rest of its block when the keyset is read in order, in a chapter
+'--- read in view order the positions of the next ranks while they ascend in the block and fill at least half of it
 Private Function pvGetReadAheadPos(ByVal hRow As LongPtr) As Long
     Dim lPos            As Long
     Dim lChap           As Long
@@ -2515,6 +2721,12 @@ Private Function pvGetReadAheadPos(ByVal hRow As LongPtr) As Long
         If .Positions(lRank) <> lPos Then
             Exit Function
         End If
+        '--- rows read ahead of random seeks are evicted before they are read, a seek away from the rank before loads its row only
+        If lRank > 1 Then
+            If Not pvIsCachedPos(.Positions(lRank - 1)) Then
+                Exit Function
+            End If
+        End If
         lCount = 1
         Do While lRank + lCount <= .Count
             lNext = .Positions(lRank + lCount)
@@ -2529,6 +2741,20 @@ Private Function pvGetReadAheadPos(ByVal hRow As LongPtr) As Long
             lCount = lCount + 1
         Loop
     End With
+End Function
+
+'--- the row at keyset position lPos is in a cache block
+Private Function pvIsCachedPos(ByVal lPos As Long) As Boolean
+    Dim lBlock          As Long
+    Dim lIdx            As Long
+
+    lBlock = (lPos - 1) \ LNG_BLOCK_SIZE
+    For lIdx = 0 To m_lBlockCount - 1
+        If m_aBlocks(lIdx).Number = lBlock Then
+            pvIsCachedPos = (m_aBlocks(lIdx).State((lPos - 1) Mod LNG_BLOCK_SIZE) <> ucsRwsNotLoaded)
+            Exit Function
+        End If
+    Next
 End Function
 
 '--- new row handle for keyset position lPos (1-based), values are loaded on the first GetData, the chapter
@@ -2641,6 +2867,7 @@ Private Sub pvMarkDeleted(ByVal lPos As Long)
     m_aDeleted(lIdx) = lPos
     m_lDeletedCount = m_lDeletedCount + 1
     pvRemoveFromChapters lPos
+    pvForgetCachedValues lPos
 End Sub
 
 '--- keyset position of the row with rank lRank (1-based among rows not deleted) in chapter lChap, 0 when out of range
@@ -2765,6 +2992,7 @@ Private Sub pvInvalidateRow(ByVal lPos As Long)
     Dim lBlock          As Long
     Dim lIdx            As Long
 
+    pvForgetCachedValues lPos
     lBlock = (lPos - 1) \ LNG_BLOCK_SIZE
     For lIdx = 0 To m_lBlockCount - 1
         If m_aBlocks(lIdx).Number = lBlock Then
