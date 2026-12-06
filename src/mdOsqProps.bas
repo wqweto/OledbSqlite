@@ -4,13 +4,19 @@ Attribute VB_Name = "mdOsqProps"
 ' OledbSqlite
 ' OLE DB property sets and the property catalog of every provider object
 '
+' InitDataSourceProps, InitSessionProps and InitRowsetProps fill a
+' cOsqProperties with the sets each object supports (DBINIT, DATASOURCE,
+' DATASOURCEINFO, SESSION, ROWSET), the property types, defaults and
+' read/write flags. Rowset properties are fixed per mode of the rowset
+' later (cOsqProperties.frFix).
+'
 ' Descriptions follow the names other providers use, because ADO exposes
 ' them as the keys of the Properties collections (e.g. "DBMS Name").
 '
 '=========================================================================
 Option Explicit
 DefObj A-Z
-Private Const STR_MODULE_NAME As String = "mdOsqProps"
+'Private Const STR_MODULE_NAME As String = "mdOsqProps"
 
 '=========================================================================
 ' Public enums

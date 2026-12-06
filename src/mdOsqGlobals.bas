@@ -4,10 +4,22 @@ Attribute VB_Name = "mdOsqGlobals"
 ' OledbSqlite
 ' Shared helpers: memory, strings, GUIDs, error management and tracing
 '
+' Memory comes from CoTaskMemAlloc, so out arrays can go to the consumer.
+' Strings convert between VB, UTF-16 pointers and UTF-8 (SQLite). GUIDs
+' parse from text with or without braces and convert to the 16-byte blobs
+' of GUID columns. QuoteIdentifier and QuoteString build SQL literals.
+'
+' Errors: PushError saves Err (number, source, description, line) before
+' cleanup, PopRaiseError raises it again and PopComError turns it into an
+' HRESULT with IErrorInfo for the OLE DB consumer. TraceLog writes to the
+' file of StartTrace. GetConnStrOption parses connection strings by OLE DB
+' rules: keys case-insensitive, the last of repeated keys wins, values
+' quoted with " or ' and a doubled quote inside is a literal one.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
-Private Const STR_MODULE_NAME As String = "mdOsqGlobals"
+'Private Const STR_MODULE_NAME As String = "mdOsqGlobals"
 
 '=========================================================================
 ' API
@@ -21,8 +33,6 @@ Private Const FORMAT_MESSAGE_IGNORE_INSERTS As Long = &H200
 
 Private Declare Function lstrlenA Lib "kernel32" (ByVal lpString As LongPtr) As Long
 Private Declare Function WideCharToMultiByte Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long, lpMultiByteStr As Any, ByVal cchMultiByte As Long, ByVal lpDefaultChar As LongPtr, ByVal lpUsedDefaultChar As LongPtr) As Long
-Private Declare Sub OutputDebugString Lib "kernel32" Alias "OutputDebugStringW" (ByVal lpOutputString As LongPtr)
-Private Declare Function GetCurrentProcessId Lib "kernel32" () As Long
 Private Declare Function FormatMessage Lib "kernel32" Alias "FormatMessageW" (ByVal dwFlags As Long, ByVal lpSource As LongPtr, ByVal dwMessageId As Long, ByVal dwLanguageId As Long, ByVal lpBuffer As LongPtr, ByVal nSize As Long, ByVal Args As LongPtr) As Long
 Private Declare Function CoTaskMemAlloc Lib "ole32" (ByVal cb As LongPtr) As LongPtr
 Private Declare Sub CoTaskMemFree Lib "ole32" (ByVal pv As LongPtr)
@@ -172,7 +182,7 @@ Public Function AllocMem(ByVal lSize As Long) As LongPtr
 End Function
 
 Public Sub FreeMem(ByVal lPtr As LongPtr)
-    If lPtr <> 0 Then
+    If lPtr <> NULL_PTR Then
         Call CoTaskMemFree(lPtr)
     End If
 End Sub
@@ -186,7 +196,7 @@ End Function
 
 '--- one allocation straight from the zero-terminated source, an empty one stays vbNullString
 Public Function StrFromPtrW(ByVal lPtr As LongPtr) As String
-    If lPtr = 0 Then
+    If lPtr = NULL_PTR Then
         Exit Function
     End If
     If PeekInt(lPtr) <> 0 Then
@@ -196,7 +206,7 @@ End Function
 
 '--- one allocation straight from the source
 Public Function StrFromPtrWLen(ByVal lPtr As LongPtr, ByVal lBytes As Long) As String
-    If lPtr = 0 Or lBytes <= 0 Then
+    If lPtr = NULL_PTR Or lBytes <= 0 Then
         Exit Function
     End If
     Call ApiSysReAllocStringLen(VarPtr(StrFromPtrWLen), lPtr, lBytes \ 2)
@@ -206,7 +216,7 @@ Public Function StrFromPtrUtf8(ByVal lPtr As LongPtr) As String
     Dim lLen            As Long
     Dim lSize           As Long
 
-    If lPtr = 0 Then
+    If lPtr = NULL_PTR Then
         Exit Function
     End If
     lLen = lstrlenA(lPtr)
@@ -222,7 +232,7 @@ End Function
 Public Function StrFromPtrUtf8Len(ByVal lPtr As LongPtr, ByVal lBytes As Long) As String
     Dim lChars          As Long
 
-    If lPtr = 0 Or lBytes <= 0 Then
+    If lPtr = NULL_PTR Or lBytes <= 0 Then
         Exit Function
     End If
     lChars = ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lBytes, 0, 0)
@@ -249,7 +259,7 @@ Public Function GuidFromString(sGuid As String) As VBGUID
 End Function
 
 Public Function GuidFromPtr(ByVal lPtr As LongPtr) As VBGUID
-    If lPtr <> 0 Then
+    If lPtr <> NULL_PTR Then
         Call ApiCopyMemory(VarPtr(GuidFromPtr), lPtr, 16)
     End If
 End Function

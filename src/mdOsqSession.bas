@@ -4,6 +4,14 @@ Attribute VB_Name = "mdOsqSession"
 ' OledbSqlite
 ' Vtable thunks of the session object (cOsqSession)
 '
+' IOpenRowset, IGetDataSource, ISessionProperties, IDBCreateCommand,
+' ITransactionLocal (with ITransaction) and IDBSchemaRowset.
+'
+' Every thunk is ComTrace(<interface.method>, <owner>.frXxx(...)) with an
+' error handler that turns a VB error into an HRESULT and IErrorInfo
+' (ComThunkError), so no error reaches the consumer's C code and no dialog
+' shows. The owner is found from This through the header of the object.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -34,8 +42,8 @@ Public Sub RegisterSessionVtables()
         pvAddr(AddressOf pvGetSchemas)
 End Sub
 
-Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
-    pvAddr = lPfn
+Private Function pvAddr(ByVal lFuncPtr As LongPtr) As LongPtr
+    pvAddr = lFuncPtr
 End Function
 
 Private Function pvGetOwner(ByVal This As LongPtr) As cOsqSession
@@ -120,9 +128,9 @@ EH:
     pvAbort = ComThunkError(STR_MODULE_NAME, "pvAbort")
 End Function
 
-Private Function pvGetTransactionInfo(ByVal This As LongPtr, ByVal pinfo As LongPtr) As Long
+Private Function pvGetTransactionInfo(ByVal This As LongPtr, ByVal pInfo As LongPtr) As Long
     On Error GoTo EH
-    pvGetTransactionInfo = ComTrace("ITransaction.GetTransactionInfo", pvGetOwner(This).frGetTransactionInfo(pinfo))
+    pvGetTransactionInfo = ComTrace("ITransaction.GetTransactionInfo", pvGetOwner(This).frGetTransactionInfo(pInfo))
     Exit Function
 EH:
     pvGetTransactionInfo = ComThunkError(STR_MODULE_NAME, "pvGetTransactionInfo")

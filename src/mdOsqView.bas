@@ -4,6 +4,13 @@ Attribute VB_Name = "mdOsqView"
 ' OledbSqlite
 ' Vtable thunks of the view object (cOsqView)
 '
+' IViewChapter, IViewFilter and IViewSort.
+'
+' Every thunk is ComTrace(<interface.method>, <owner>.frXxx(...)) with an
+' error handler that turns a VB error into an HRESULT and IErrorInfo
+' (ComThunkError), so no error reaches the consumer's C code and no dialog
+' shows. The owner is found from This through the header of the object.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -34,8 +41,8 @@ Public Sub RegisterViewVtables()
         pvAddr(AddressOf pvMapColumnIDs)
 End Sub
 
-Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
-    pvAddr = lPfn
+Private Function pvAddr(ByVal lFuncPtr As LongPtr) As LongPtr
+    pvAddr = lFuncPtr
 End Function
 
 Private Function pvGetOwner(ByVal This As LongPtr) As cOsqView

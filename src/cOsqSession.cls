@@ -16,6 +16,14 @@ Attribute VB_Exposed = False
 ' OledbSqlite
 ' OLE DB session object: opens rowsets, creates commands, local transactions
 '
+' OpenRowset resolves the DBID to [schema.]table or view and lets
+' cOsqRowset pick a keyset, snapshot or forward-only rowset from the
+' requested properties. ITransactionLocal maps to BEGIN, COMMIT and
+' ROLLBACK without nesting (XACT_E_XTIONEXISTS), isolation flags are
+' refused (XACT_E_NOISORETAIN), an open transaction rolls back when the
+' session is released. IDBSchemaRowset (cn.OpenSchema) serves TABLES, COLUMNS,
+' PRIMARY_KEYS and INDEXES from mdOsqSchema.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -27,7 +35,7 @@ Private Const STR_MODULE_NAME As String = "cOsqSession"
 
 Private Const XACTTRANSINFO_SIZE        As Long = 40
 
-Private m_pHeader                   As LongPtr
+Private m_lHeaderPtr                As LongPtr
 Private m_oDataSource               As cOsqDataSource
 Private m_oProps                    As cOsqProperties
 Private m_lTxnLevel                 As Long
@@ -62,30 +70,30 @@ Friend Sub frInit(oDataSource As cOsqDataSource)
 End Sub
 
 Friend Function frGetUnknown() As LongPtr
-    frGetUnknown = ComGetInterface(m_pHeader, ucsIfcOpenRowset)
+    frGetUnknown = ComGetInterface(m_lHeaderPtr, ucsIfcOpenRowset)
 End Function
 
-Friend Function frQueryInterface(ByVal riid As LongPtr, ByVal lObjectPtr As LongPtr) As Long
-    frQueryInterface = ComQueryInterface(m_pHeader, riid, lObjectPtr)
+Friend Function frQueryInterface(ByVal lIidPtr As LongPtr, ByVal lObjectPtr As LongPtr) As Long
+    frQueryInterface = ComQueryInterface(m_lHeaderPtr, lIidPtr, lObjectPtr)
 End Function
 
 '--- IGetDataSource
 
-Friend Function frGetDataSource(ByVal riid As LongPtr, ByVal lDataSourcePtr As LongPtr) As Long
-    If lDataSourcePtr = 0 Then
+Friend Function frGetDataSource(ByVal lIidPtr As LongPtr, ByVal lDataSourcePtr As LongPtr) As Long
+    If lDataSourcePtr = NULL_PTR Then
         frGetDataSource = E_INVALIDARG
         Exit Function
     End If
-    frGetDataSource = m_oDataSource.frQueryInterface(riid, lDataSourcePtr)
+    frGetDataSource = m_oDataSource.frQueryInterface(lIidPtr, lDataSourcePtr)
 End Function
 
 '--- IOpenRowset
 
 Friend Function frOpenRowset( _
-            ByVal lUnkOuter As LongPtr, _
+            ByVal lUnkOuterPtr As LongPtr, _
             ByVal lTableIdPtr As LongPtr, _
             ByVal lIndexIdPtr As LongPtr, _
-            ByVal riid As LongPtr, _
+            ByVal lIidPtr As LongPtr, _
             ByVal lSetCount As Long, _
             ByVal lSetsPtr As LongPtr, _
             ByVal lRowsetPtr As LongPtr) As Long
@@ -96,22 +104,22 @@ Friend Function frOpenRowset( _
     Dim hResult         As Long
 
     On Error GoTo EH
-    If lRowsetPtr <> 0 Then
-        Call PokePtr(lRowsetPtr, 0)
+    If lRowsetPtr <> NULL_PTR Then
+        Call PokePtr(lRowsetPtr, NULL_PTR)
     End If
-    If lTableIdPtr = 0 And lIndexIdPtr = 0 Then
+    If lTableIdPtr = NULL_PTR And lIndexIdPtr = NULL_PTR Then
         frOpenRowset = E_INVALIDARG
         Exit Function
     End If
-    If lSetCount <> 0 And lSetsPtr = 0 Then
+    If lSetCount <> 0 And lSetsPtr = NULL_PTR Then
         frOpenRowset = E_INVALIDARG
         Exit Function
     End If
-    If lUnkOuter <> 0 Then
+    If lUnkOuterPtr <> 0 Then
         frOpenRowset = DB_E_NOAGGREGATION
         Exit Function
     End If
-    If lIndexIdPtr <> 0 Then
+    If lIndexIdPtr <> NULL_PTR Then
         frOpenRowset = DB_E_NOINDEX
         Exit Function
     End If
@@ -128,8 +136,8 @@ Friend Function frOpenRowset( _
         frOpenRowset = hResult
         Exit Function
     End If
-    If lRowsetPtr <> 0 Then
-        frOpenRowset = oRowset.frQueryInterface(riid, lRowsetPtr)
+    If lRowsetPtr <> NULL_PTR Then
+        frOpenRowset = oRowset.frQueryInterface(lIidPtr, lRowsetPtr)
         If frOpenRowset < 0 Then
             Exit Function
         End If
@@ -152,23 +160,23 @@ End Function
 
 '--- IDBCreateCommand
 
-Friend Function frCreateCommand(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal lCommandPtr As LongPtr) As Long
+Friend Function frCreateCommand(ByVal lUnkOuterPtr As LongPtr, ByVal lIidPtr As LongPtr, ByVal lCommandPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frCreateCommand"
     Dim oCommand        As cOsqCommand
 
     On Error GoTo EH
-    If lCommandPtr = 0 Then
+    If lCommandPtr = NULL_PTR Then
         frCreateCommand = E_INVALIDARG
         Exit Function
     End If
-    Call PokePtr(lCommandPtr, 0)
-    If lUnkOuter <> 0 Then
+    Call PokePtr(lCommandPtr, NULL_PTR)
+    If lUnkOuterPtr <> 0 Then
         frCreateCommand = DB_E_NOAGGREGATION
         Exit Function
     End If
     Set oCommand = New cOsqCommand
     oCommand.frInit Me
-    frCreateCommand = oCommand.frQueryInterface(riid, lCommandPtr)
+    frCreateCommand = oCommand.frQueryInterface(lIidPtr, lCommandPtr)
     Exit Function
 EH:
     frCreateCommand = ComError(FUNC_NAME)
@@ -176,7 +184,7 @@ End Function
 
 '--- ITransactionLocal
 
-Friend Function frStartTransaction(ByVal lIsoLevel As Long, ByVal lIsoFlags As Long, ByVal lOtherOptions As LongPtr, ByVal lTxnLevelPtr As LongPtr) As Long
+Friend Function frStartTransaction(ByVal lIsoLevel As Long, ByVal lIsoFlags As Long, ByVal lOtherOptionsPtr As LongPtr, ByVal lTxnLevelPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frStartTransaction"
 
     On Error GoTo EH
@@ -191,7 +199,7 @@ Friend Function frStartTransaction(ByVal lIsoLevel As Long, ByVal lIsoFlags As L
     SqliteExec frDbHandle, "BEGIN"
     m_lTxnLevel = 1
     m_lTxnIsoLevel = lIsoLevel
-    If lTxnLevelPtr <> 0 Then
+    If lTxnLevelPtr <> NULL_PTR Then
         Call PokeLong(lTxnLevelPtr, m_lTxnLevel)
     End If
     Exit Function
@@ -244,7 +252,7 @@ EH:
 End Function
 
 Friend Function frGetTransactionInfo(ByVal lInfoPtr As LongPtr) As Long
-    If lInfoPtr = 0 Then
+    If lInfoPtr = NULL_PTR Then
         frGetTransactionInfo = E_INVALIDARG
         Exit Function
     End If
@@ -257,8 +265,8 @@ Friend Function frGetTransactionInfo(ByVal lInfoPtr As LongPtr) As Long
 End Function
 
 Friend Function frGetOptionsObject(ByVal lOptionsPtr As LongPtr) As Long
-    If lOptionsPtr <> 0 Then
-        Call PokePtr(lOptionsPtr, 0)
+    If lOptionsPtr <> NULL_PTR Then
+        Call PokePtr(lOptionsPtr, NULL_PTR)
     End If
     frGetOptionsObject = E_NOTIMPL
 End Function
@@ -266,11 +274,11 @@ End Function
 '--- IDBSchemaRowset
 
 Friend Function frGetRowset( _
-            ByVal lUnkOuter As LongPtr, _
+            ByVal lUnkOuterPtr As LongPtr, _
             ByVal lSchemaPtr As LongPtr, _
             ByVal lRestrictionCount As Long, _
             ByVal lRestrictionsPtr As LongPtr, _
-            ByVal riid As LongPtr, _
+            ByVal lIidPtr As LongPtr, _
             ByVal lSetCount As Long, _
             ByVal lSetsPtr As LongPtr, _
             ByVal lRowsetPtr As LongPtr) As Long
@@ -278,12 +286,12 @@ Friend Function frGetRowset( _
     Dim oRowset         As cOsqRowset
 
     On Error GoTo EH
-    If lRowsetPtr = 0 Or lSchemaPtr = 0 Or (lRestrictionCount > 0 And lRestrictionsPtr = 0) Or (lSetCount > 0 And lSetsPtr = 0) Then
+    If lRowsetPtr = NULL_PTR Or lSchemaPtr = NULL_PTR Or (lRestrictionCount > 0 And lRestrictionsPtr = NULL_PTR) Or (lSetCount > 0 And lSetsPtr = NULL_PTR) Then
         frGetRowset = E_INVALIDARG
         Exit Function
     End If
-    Call PokePtr(lRowsetPtr, 0)
-    If lUnkOuter <> 0 Then
+    Call PokePtr(lRowsetPtr, NULL_PTR)
+    If lUnkOuterPtr <> 0 Then
         frGetRowset = DB_E_NOAGGREGATION
         Exit Function
     End If
@@ -291,7 +299,7 @@ Friend Function frGetRowset( _
     If frGetRowset < 0 Then
         Exit Function
     End If
-    frGetRowset = oRowset.frQueryInterface(riid, lRowsetPtr)
+    frGetRowset = oRowset.frQueryInterface(lIidPtr, lRowsetPtr)
     Exit Function
 EH:
     frGetRowset = ComError(FUNC_NAME)
@@ -314,7 +322,7 @@ End Function
 Private Sub Class_Initialize()
     Set m_oProps = New cOsqProperties
     InitSessionProps m_oProps
-    m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcOpenRowset, ucsIfcGetDataSource, ucsIfcSessionProperties, ucsIfcDBCreateCommand, ucsIfcTransactionLocal, ucsIfcDBSchemaRowset, ucsIfcSupportErrorInfo))
+    m_lHeaderPtr = ComCreateObject(ObjPtr(Me), Array(ucsIfcOpenRowset, ucsIfcGetDataSource, ucsIfcSessionProperties, ucsIfcDBCreateCommand, ucsIfcTransactionLocal, ucsIfcDBSchemaRowset, ucsIfcSupportErrorInfo))
 End Sub
 
 Private Sub Class_Terminate()
@@ -324,5 +332,5 @@ Private Sub Class_Terminate()
     If Not m_oDataSource Is Nothing Then
         m_oDataSource.frSessionClosed
     End If
-    ComDestroyObject m_pHeader
+    ComDestroyObject m_lHeaderPtr
 End Sub

@@ -14,6 +14,7 @@
 - One blank line between the `Dim` block and the first executable line inside a procedure; no other blank lines inside a procedure body
 - Use hungarian notation: `s` - String, `l` - Long/LongPtr, `n` - Integer, `b` - Boolean, `o` - Object, `c` - Collection, `d` - Date, `dbl` - Double, `sng` - Single, `byt` - Byte, `u` - UDTs, `h` - Handles (incl. hResult), `cy` - Currency, `e` - Enums, `clr` - OLE_COLOR
 - Use `p` for interface "pointers" i.e. anything declared `As IVBXxxx` incl. weak references
+- Name pointers declared `As LongPtr` with a `Ptr` suffix i.e. `lRowsPtr`, `m_lHeaderPtr`; counts/sizes that are `LongPtr` only for width keep plain names (`lCount`), vtable stubs keep the OLE DB header names (`This`, `riid`)
 - Use `ba` prefix for byte arrays
 - Use `a` for arrays without element type prefix i.e. `m_aRows` instead of `m_auRows`
 - Use `m_` prefix for member variables and `g_` for global ones

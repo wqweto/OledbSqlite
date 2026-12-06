@@ -4,6 +4,15 @@ Attribute VB_Name = "mdOsqSqlite"
 ' OledbSqlite
 ' Thin helpers over the stub_sqlite3_* declares
 '
+' SqliteOpen initializes SQLite (the release build omits autoinit), opens
+' the file as UTF-8 (URI names allowed) and registers the SQL functions
+' osq_sortkey(text) (a CompareString sort key, so ORDER BY and comparisons
+' match ADO's client cursor), osq_guid(x) and osq_guid_str(x). Prepare,
+' step and exec raise VB errors with SQLite's message and an HRESULT from
+' SqliteGetHResult (CONSTRAINT, BUSY/LOCKED, NOMEM, PERM/READONLY, else
+' DB_E_ERRORSINCOMMAND). Column readers return Variants, integers past the
+' Long range as Decimal, SqliteBindVariant binds them back.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -106,10 +115,10 @@ End Function
 
 Public Function SqlitePrepare(ByVal hDb As LongPtr, sSql As String, Optional TailPos As Long) As LongPtr
     Dim hStmt           As LongPtr
-    Dim lTail           As LongPtr
+    Dim lTailPtr        As LongPtr
     Dim lResult         As Long
 
-    lResult = stub_sqlite3_prepare16_v2(hDb, StrPtr(sSql) + TailPos * 2, LenB(sSql) - TailPos * 2, VarPtr(hStmt), VarPtr(lTail))
+    lResult = stub_sqlite3_prepare16_v2(hDb, StrPtr(sSql) + TailPos * 2, LenB(sSql) - TailPos * 2, VarPtr(hStmt), VarPtr(lTailPtr))
     If lResult <> SQLITE_OK Then
         If hStmt <> 0 Then
             Call stub_sqlite3_finalize(hStmt)
@@ -117,8 +126,8 @@ Public Function SqlitePrepare(ByVal hDb As LongPtr, sSql As String, Optional Tai
         On Error GoTo 0
         Err.Raise DB_E_ERRORSINCOMMAND, , SqliteGetError(hDb, lResult)
     End If
-    If lTail <> 0 Then
-        TailPos = (lTail - StrPtr(sSql)) \ 2
+    If lTailPtr <> 0 Then
+        TailPos = (lTailPtr - StrPtr(sSql)) \ 2
     Else
         TailPos = Len(sSql)
     End If
@@ -302,7 +311,7 @@ Public Function SqliteColumnText(ByVal hStmt As LongPtr, ByVal lCol As Long) As 
 
     '--- UTF-8 is the value as stepped, column_text16 would allocate a converted copy for each call
     lPtr = stub_sqlite3_column_text(hStmt, lCol)
-    If lPtr <> 0 Then
+    If lPtr <> NULL_PTR Then
         SqliteColumnText = StrFromPtrUtf8Len(lPtr, stub_sqlite3_column_bytes(hStmt, lCol))
     End If
 End Function
@@ -439,8 +448,8 @@ Private Function pvBindInt64(ByVal hStmt As LongPtr, ByVal lIndex As Long, vValu
 #End If
 End Function
 
-Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
-    pvAddr = lPfn
+Private Function pvAddr(ByVal lFuncPtr As LongPtr) As LongPtr
+    pvAddr = lFuncPtr
 End Function
 
 '--- osq_sortkey(text): BLOB that sorts and compares like CompareString with ADO's client cursor flags

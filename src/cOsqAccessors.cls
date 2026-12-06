@@ -16,6 +16,18 @@ Attribute VB_Exposed = False
 ' OledbSqlite
 ' IAccessor implementation shared by commands and rowsets
 '
+' An accessor handle is the 1-based index of an entry with a copy of the
+' consumer's DBBINDING array, the accessor flags, cbRowSize and a reference
+' count (AddRefAccessor/ReleaseAccessor). CreateAccessor checks every
+' binding against the column types of the owner (ordinal, parts, a
+' conversion IDataConvert can do) and reports a DBBINDSTATUS per binding.
+' Pass-by-ref accessors are refused, parameter accessors only exist on
+' commands.
+'
+' pObject is copied for DBTYPE_IUNKNOWN bindings only: ADO leaves it
+' uninitialized for the other types. Such bindings on text and binary
+' columns read the value as a storage object (cOsqStream).
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -105,11 +117,11 @@ Friend Function frCreateAccessor( _
     Dim lBad            As Long
 
     On Error GoTo EH
-    If lAccessorPtr = 0 Or (lBindCount <> 0 And lBindingsPtr = 0) Then
+    If lAccessorPtr = NULL_PTR Or (lBindCount <> 0 And lBindingsPtr = NULL_PTR) Then
         frCreateAccessor = E_INVALIDARG
         Exit Function
     End If
-    Call PokePtr(lAccessorPtr, 0)
+    Call PokePtr(lAccessorPtr, NULL_PTR)
     If (lFlags And DBACCESSOR_PASSBYREF) <> 0 Then
         frCreateAccessor = DB_E_BYREFACCESSORNOTSUPPORTED
         Exit Function
@@ -148,7 +160,7 @@ Friend Function frCreateAccessor( _
             If lStatus <> DBBINDSTATUS_OK Then
                 lBad = lBad + 1
             End If
-            If lStatusPtr <> 0 Then
+            If lStatusPtr <> NULL_PTR Then
                 Call PokeLong(lStatusPtr + lIdx * 4, lStatus)
             End If
         Next
@@ -175,7 +187,7 @@ Friend Function frAddRefAccessor(ByVal hAccessor As LongPtr, ByVal lRefCountPtr 
     End If
     With m_aAccessors(hAccessor - 1)
         .RefCount = .RefCount + 1
-        If lRefCountPtr <> 0 Then
+        If lRefCountPtr <> NULL_PTR Then
             Call PokeLong(lRefCountPtr, .RefCount)
         End If
     End With
@@ -188,7 +200,7 @@ Friend Function frReleaseAccessor(ByVal hAccessor As LongPtr, ByVal lRefCountPtr
     End If
     With m_aAccessors(hAccessor - 1)
         .RefCount = .RefCount - 1
-        If lRefCountPtr <> 0 Then
+        If lRefCountPtr <> NULL_PTR Then
             Call PokeLong(lRefCountPtr, .RefCount)
         End If
         If .RefCount = 0 Then
@@ -206,13 +218,13 @@ Friend Function frGetBindings(ByVal hAccessor As LongPtr, ByVal lFlagsPtr As Lon
     Dim lObjectSize     As Long
 
     On Error GoTo EH
-    If lFlagsPtr = 0 Or lCountPtr = 0 Or lBindingsPtr = 0 Then
+    If lFlagsPtr = NULL_PTR Or lCountPtr = NULL_PTR Or lBindingsPtr = NULL_PTR Then
         frGetBindings = E_INVALIDARG
         Exit Function
     End If
     Call PokeLong(lFlagsPtr, DBACCESSOR_INVALID)
-    Call PokePtr(lCountPtr, 0)
-    Call PokePtr(lBindingsPtr, 0)
+    Call PokePtr(lCountPtr, NULL_PTR)
+    Call PokePtr(lBindingsPtr, NULL_PTR)
     If Not frIsValid(hAccessor) Then
         frGetBindings = DB_E_BADACCESSORHANDLE
         Exit Function

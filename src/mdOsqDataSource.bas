@@ -4,6 +4,13 @@ Attribute VB_Name = "mdOsqDataSource"
 ' OledbSqlite
 ' Vtable thunks of the data source object (cOsqDataSource)
 '
+' IDBInitialize, IDBProperties, IDBInfo, IDBCreateSession and IPersist.
+'
+' Every thunk is ComTrace(<interface.method>, <owner>.frXxx(...)) with an
+' error handler that turns a VB error into an HRESULT and IErrorInfo
+' (ComThunkError), so no error reaches the consumer's C code and no dialog
+' shows. The owner is found from This through the header of the object.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -30,8 +37,8 @@ Public Sub RegisterDataSourceVtables()
         pvAddr(AddressOf pvGetClassID)
 End Sub
 
-Private Function pvAddr(ByVal lPfn As LongPtr) As LongPtr
-    pvAddr = lPfn
+Private Function pvAddr(ByVal lFuncPtr As LongPtr) As LongPtr
+    pvAddr = lFuncPtr
 End Function
 
 Private Function pvGetOwner(ByVal This As LongPtr) As cOsqDataSource

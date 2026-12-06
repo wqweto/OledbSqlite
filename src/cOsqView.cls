@@ -51,7 +51,7 @@ Private Const STR_GLOB_PREFIX           As String = "GLOB("
 Private Const STR_GLOB_SEPARATOR        As String = "|"
 Private Const STR_MARKER_SUFFIX         As String = ")"
 
-Private m_pHeader                   As LongPtr
+Private m_lHeaderPtr                As LongPtr
 Private m_oRowset                   As cOsqRowset
 Private m_oAccessors                As cOsqAccessors
 Private m_aColumnTypes()            As Long
@@ -91,11 +91,11 @@ End Property
 
 '--- returns the view with one reference on interface riid, accessors are shared with the rowset
 '--- (ADO passes SetFilter an accessor created on the rowset)
-Friend Function frInit(oRowset As cOsqRowset, ByVal riid As LongPtr, ByVal lViewPtr As LongPtr) As Long
+Friend Function frInit(oRowset As cOsqRowset, ByVal lIidPtr As LongPtr, ByVal lViewPtr As LongPtr) As Long
     Set m_oRowset = oRowset
     Set m_oAccessors = m_oRowset.frAccessors
     m_oRowset.frCopyColumnTypes m_aColumnTypes
-    frInit = ComQueryInterface(m_pHeader, riid, lViewPtr)
+    frInit = ComQueryInterface(m_lHeaderPtr, lIidPtr, lViewPtr)
 End Function
 
 '--- filter and sort as one value, a chapter keeps it to recreate its view
@@ -139,12 +139,12 @@ End Function
 
 '--- IViewChapter
 
-Friend Function frGetSpecification(ByVal riid As LongPtr, ByVal lRowsetPtr As LongPtr) As Long
-    If lRowsetPtr = 0 Then
+Friend Function frGetSpecification(ByVal lIidPtr As LongPtr, ByVal lRowsetPtr As LongPtr) As Long
+    If lRowsetPtr = NULL_PTR Then
         frGetSpecification = E_INVALIDARG
         Exit Function
     End If
-    frGetSpecification = m_oRowset.frQueryInterface(riid, lRowsetPtr)
+    frGetSpecification = m_oRowset.frQueryInterface(lIidPtr, lRowsetPtr)
 End Function
 
 Friend Function frOpenViewChapter(ByVal hSource As LongPtr, ByVal lChapterPtr As LongPtr) As Long
@@ -200,7 +200,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
         frSetFilter = DB_E_BADACCESSORTYPE
         Exit Function
     End If
-    If lOpsPtr = 0 Or lDataPtr = 0 Then
+    If lOpsPtr = NULL_PTR Or lDataPtr = NULL_PTR Then
         frSetFilter = E_INVALIDARG
         Exit Function
     End If
@@ -269,7 +269,7 @@ Friend Function frGetFilterBindings(ByVal lCountPtr As LongPtr, ByVal lBindingsP
     Dim lOutPtr         As LongPtr
 
     On Error GoTo EH
-    If lCountPtr = 0 Or lBindingsPtr = 0 Then
+    If lCountPtr = NULL_PTR Or lBindingsPtr = NULL_PTR Then
         frGetFilterBindings = E_INVALIDARG
         Exit Function
     End If
@@ -300,12 +300,12 @@ Friend Function frGetFilter(ByVal hAccessor As LongPtr, ByVal lRowsPtr As LongPt
     Dim lJdx            As Long
 
     On Error GoTo EH
-    If lRowsPtr = 0 Or lOpsPtr = 0 Then
+    If lRowsPtr = NULL_PTR Or lOpsPtr = NULL_PTR Then
         frGetFilter = E_INVALIDARG
         Exit Function
     End If
-    Call PokePtr(lRowsPtr, 0)
-    Call PokePtr(lOpsPtr, 0)
+    Call PokePtr(lRowsPtr, NULL_PTR)
+    Call PokePtr(lOpsPtr, NULL_PTR)
     If Not m_oAccessors.frIsValid(hAccessor) Then
         frGetFilter = DB_E_BADACCESSORHANDLE
         Exit Function
@@ -314,7 +314,7 @@ Friend Function frGetFilter(ByVal hAccessor As LongPtr, ByVal lRowsPtr As LongPt
     If m_lFilterRows = 0 Or lBindCount = 0 Then
         Exit Function
     End If
-    If lDataPtr = 0 Then
+    If lDataPtr = NULL_PTR Then
         frGetFilter = E_INVALIDARG
         Exit Function
     End If
@@ -350,7 +350,7 @@ Friend Function frSetSortOrder(ByVal lCount As LongPtr, ByVal lColumnsPtr As Lon
     Dim sOrderBy        As String
 
     On Error GoTo EH
-    If lCount > 0 And (lColumnsPtr = 0 Or lOrdersPtr = 0) Then
+    If lCount > 0 And (lColumnsPtr = NULL_PTR Or lOrdersPtr = NULL_PTR) Then
         frSetSortOrder = E_INVALIDARG
         Exit Function
     End If
@@ -383,26 +383,26 @@ End Function
 
 Friend Function frGetSortOrder(ByVal lCountPtr As LongPtr, ByVal lColumnsPtr As LongPtr, ByVal lOrdersPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frGetSortOrder"
-    Dim lColumnsOut     As LongPtr
-    Dim lOrdersOut      As LongPtr
+    Dim lColumnsOutPtr  As LongPtr
+    Dim lOrdersOutPtr   As LongPtr
     Dim lIdx            As Long
 
     On Error GoTo EH
-    If lCountPtr = 0 Or lColumnsPtr = 0 Or lOrdersPtr = 0 Then
+    If lCountPtr = NULL_PTR Or lColumnsPtr = NULL_PTR Or lOrdersPtr = NULL_PTR Then
         frGetSortOrder = E_INVALIDARG
         Exit Function
     End If
     If m_lSortCount > 0 Then
-        lColumnsOut = AllocMem(m_lSortCount * PTR_SIZE)
-        lOrdersOut = AllocMem(m_lSortCount * 4)
+        lColumnsOutPtr = AllocMem(m_lSortCount * PTR_SIZE)
+        lOrdersOutPtr = AllocMem(m_lSortCount * 4)
         For lIdx = 0 To m_lSortCount - 1
-            Call PokePtr(lColumnsOut + lIdx * PTR_SIZE, m_aSortColumns(lIdx))
-            Call PokeLong(lOrdersOut + lIdx * 4, m_aSortOrders(lIdx))
+            Call PokePtr(lColumnsOutPtr + lIdx * PTR_SIZE, m_aSortColumns(lIdx))
+            Call PokeLong(lOrdersOutPtr + lIdx * 4, m_aSortOrders(lIdx))
         Next
     End If
     Call PokePtr(lCountPtr, m_lSortCount)
-    Call PokePtr(lColumnsPtr, lColumnsOut)
-    Call PokePtr(lOrdersPtr, lOrdersOut)
+    Call PokePtr(lColumnsPtr, lColumnsOutPtr)
+    Call PokePtr(lOrdersPtr, lOrdersOutPtr)
     Exit Function
 EH:
     frGetSortOrder = ComError(FUNC_NAME)
@@ -702,10 +702,10 @@ End Function
 '=========================================================================
 
 Private Sub Class_Initialize()
-    m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcViewChapter, ucsIfcViewFilter, ucsIfcViewSort, ucsIfcViewAccessor, ucsIfcViewColumnsInfo, _
+    m_lHeaderPtr = ComCreateObject(ObjPtr(Me), Array(ucsIfcViewChapter, ucsIfcViewFilter, ucsIfcViewSort, ucsIfcViewAccessor, ucsIfcViewColumnsInfo, _
         ucsIfcSupportErrorInfo))
 End Sub
 
 Private Sub Class_Terminate()
-    ComDestroyObject m_pHeader
+    ComDestroyObject m_lHeaderPtr
 End Sub

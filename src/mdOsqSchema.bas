@@ -5,6 +5,14 @@ Attribute VB_Name = "mdOsqSchema"
 ' Schema rowsets of IDBSchemaRowset (TABLES, COLUMNS, PRIMARY_KEYS, INDEXES) built
 ' from the SQLite catalog as static rowsets
 '
+' The catalog is NULL and the schema is SQLite's database name (main and
+' attached ones, not temp). Every restriction is supported and compared
+' as case-insensitive text. COLUMNS types follow the rowset rules
+' (InitColumnType), nullability and defaults come from pragma_table_info.
+' INDEXES come from pragma_index_list and pragma_index_xinfo, key columns
+' only. An INTEGER PRIMARY KEY is the rowid itself and shows as index
+' "PRIMARY KEY", CLUSTERED. Unsupported schemas return E_INVALIDARG.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -45,7 +53,7 @@ Public Function GetSchemaList(ByVal lCountPtr As LongPtr, ByVal lSchemasPtr As L
     Dim lIdx            As Long
     Dim uGuid           As VBGUID
 
-    If lCountPtr = 0 Or lSchemasPtr = 0 Or lRestrictionsPtr = 0 Then
+    If lCountPtr = NULL_PTR Or lSchemasPtr = NULL_PTR Or lRestrictionsPtr = NULL_PTR Then
         GetSchemaList = E_INVALIDARG
         Exit Function
     End If

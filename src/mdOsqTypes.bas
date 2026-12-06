@@ -5,10 +5,20 @@ Attribute VB_Name = "mdOsqTypes"
 ' OLE DB data types: SQLite declared types mapping and conversions through
 ' the system data conversion library (msdadc.dll)
 '
+' InitColumnType maps a declared type by substring (INT, CHAR, TEXT,
+' DATE, GUID ...) to a DBTYPE with size, precision and flags; TEXT is a
+' long column unless TextColumnSize is set, columns without a declared
+' type take the type of a sample value. SetBindingValue writes a value
+' into the consumer's buffer, a fast path for I4, R8, DATE, CY, BOOL, I2,
+' I8 and WSTR, else IDataConvert. GetBindingValue reads a bound value for
+' writes and parameters. Dates are ISO text in the file, numbers read as
+' VB date serials. GUIDs are 16-byte blobs in SQL Server's binary(16)
+' order, GUID text of older databases is read too.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
-Private Const STR_MODULE_NAME As String = "mdOsqTypes"
+'Private Const STR_MODULE_NAME As String = "mdOsqTypes"
 
 '=========================================================================
 ' Public enums
@@ -117,7 +127,7 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     If bByRef Then
         lSrcPtr = PeekPtr(lSrcPtr)
         lType = lType And Not DBTYPE_BYREF
-        If lSrcPtr = 0 Then
+        If lSrcPtr = NULL_PTR Then
             vValue = Null
             Exit Function
         End If
@@ -339,7 +349,7 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
             lBufferPtr = AllocMem(lSize + 2)
             If GetDataConvert().DataConvert(DBTYPE_VARIANT, lType, 16, VarPtr(lLen), VarPtr(vValue), lBufferPtr, lSize + 2, DBSTATUS_S_OK, VarPtr(lStatus), uBinding.bPrecision, uBinding.bScale, DBDATACONVERT_DEFAULT) < 0 Then
                 FreeMem lBufferPtr
-                lBufferPtr = 0
+                lBufferPtr = NULL_PTR
                 If lStatus = DBSTATUS_S_OK Then
                     lStatus = DBSTATUS_E_CANTCONVERTVALUE
                 End If
@@ -493,7 +503,7 @@ Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr,
         lLen = 2
     Case DBTYPE_WSTR
         lStrPtr = PeekPtr(lVariantPtr + 8)
-        If lStrPtr <> 0 Then
+        If lStrPtr <> NULL_PTR Then
             lLen = PeekLong(lStrPtr - 4)
         End If
         lCopy = lLen
@@ -508,7 +518,7 @@ Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr,
     Case DBTYPE_BSTR
         '--- the consumer frees the copy, the length part of a BSTR is the size of the pointer
         lStrPtr = PeekPtr(lVariantPtr + 8)
-        If lStrPtr <> 0 Then
+        If lStrPtr <> NULL_PTR Then
             lLen = PeekLong(lStrPtr - 4)
         End If
         Call PokePtr(lValuePtr, ApiSysAllocStringLen(lStrPtr, lLen \ 2))

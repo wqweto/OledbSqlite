@@ -17,6 +17,14 @@ Attribute VB_Exposed = True
 ' Opens a SQLite database as a standard ADODB.Connection without any
 ' registered OLE DB provider
 '
+' SqliteOpenConnection creates our data source with the file, the mode and
+' the whole connection string as DBINIT properties, initializes it, opens
+' a session and hands both to ADO through
+' IADOConnectionConstruction15.WrapDSOandSession. ADO takes over these
+' references without AddRef, so they are not released here. StartTrace
+' logs every OLE DB call to a file. The class is GlobalMultiUse, i.e. the
+' methods are called directly.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -93,8 +101,8 @@ Public Function SqliteOpenConnection(sConnStr As String) As ADODB.Connection
     TraceLog "WrapDSOandSession -> " & GetHResultName(hResult)
     pvCheckResult hResult
     '--- ADO takes over both references without AddRef, releasing them would free the objects under it
-    lDsoPtr = 0
-    lSessionPtr = 0
+    lDsoPtr = NULL_PTR
+    lSessionPtr = NULL_PTR
     Set SqliteOpenConnection = oConn
 QH:
     UnkRelease lSessionPtr

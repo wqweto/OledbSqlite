@@ -17,6 +17,10 @@ Attribute VB_Exposed = False
 ' Read-only ISequentialStream over a copy of a long column value, returned
 ' for DBTYPE_IUNKNOWN bindings (storage objects)
 '
+' The cursor engine binds long (ISLONG) columns this way on rs.Resync and
+' reads 512 bytes at a time until it gets less. Text is copied as UTF-16,
+' the length reported is in bytes, Write returns STG_E_ACCESSDENIED.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -26,7 +30,7 @@ Private Const STR_MODULE_NAME As String = "cOsqStream"
 ' Constants and member variables
 '=========================================================================
 
-Private m_pHeader                   As LongPtr
+Private m_lHeaderPtr                As LongPtr
 Private m_baData()                  As Byte
 Private m_lSize                     As Long
 Private m_lPos                      As Long
@@ -59,7 +63,7 @@ Friend Function frInit(vValue As Variant) As LongPtr
         m_baData = CStr(vValue)
     End If
     m_lSize = UBound(m_baData) + 1
-    frInit = ComGetInterface(m_pHeader, ucsIfcSequentialStream)
+    frInit = ComGetInterface(m_lHeaderPtr, ucsIfcSequentialStream)
 End Function
 
 '--- ISequentialStream
@@ -70,10 +74,10 @@ Friend Function frRead(ByVal lBufferPtr As LongPtr, ByVal lCount As Long, ByVal 
     Dim lCopy           As Long
 
     On Error GoTo EH
-    If lReadPtr <> 0 Then
+    If lReadPtr <> NULL_PTR Then
         Call PokeLong(lReadPtr, 0)
     End If
-    If lBufferPtr = 0 Then
+    If lBufferPtr = NULL_PTR Then
         frRead = STG_E_INVALIDPOINTER
         Exit Function
     End If
@@ -85,7 +89,7 @@ Friend Function frRead(ByVal lBufferPtr As LongPtr, ByVal lCount As Long, ByVal 
         Call ApiCopyMemory(lBufferPtr, VarPtr(m_baData(m_lPos)), lCopy)
         m_lPos = m_lPos + lCopy
     End If
-    If lReadPtr <> 0 Then
+    If lReadPtr <> NULL_PTR Then
         Call PokeLong(lReadPtr, lCopy)
     End If
     Exit Function
@@ -96,7 +100,7 @@ End Function
 Friend Function frWrite(ByVal lBufferPtr As LongPtr, ByVal lCount As Long, ByVal lWrittenPtr As LongPtr) As Long
     Const STG_E_ACCESSDENIED                    As Long = &H80030005
 
-    If lWrittenPtr <> 0 Then
+    If lWrittenPtr <> NULL_PTR Then
         Call PokeLong(lWrittenPtr, 0)
     End If
     frWrite = STG_E_ACCESSDENIED
@@ -107,9 +111,9 @@ End Function
 '=========================================================================
 
 Private Sub Class_Initialize()
-    m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcSequentialStream))
+    m_lHeaderPtr = ComCreateObject(ObjPtr(Me), Array(ucsIfcSequentialStream))
 End Sub
 
 Private Sub Class_Terminate()
-    ComDestroyObject m_pHeader
+    ComDestroyObject m_lHeaderPtr
 End Sub

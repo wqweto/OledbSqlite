@@ -16,6 +16,20 @@ Attribute VB_Exposed = False
 ' OledbSqlite
 ' OLE DB command object: executes SQL text, binds parameters by ordinal
 '
+' Execute runs the text statement by statement (prepare16_v2 with tail),
+' empty statements are skipped. Rows affected is the sum of changes() of
+' the statements that changed total_changes(). The last statement returns
+' its rows as a forward-only rowset over the stepped statement or, when the
+' command properties ask for scrolling or bookmarks, as a read-only keyset
+' over a snapshot of the rows in temp. riid IID_NULL discards the rows.
+'
+' A parameter named in SetParameterInfo binds to the same name in the text
+' (@x, :x, $x, prefix optional), else by position, with ? numbered across
+' all statements. GetParameterInfo without SetParameterInfo reports the
+' count and names SQLite finds, typed DBTYPE_VARIANT. GUID parameters bind
+' as the 16-byte blobs of GUID columns. "SELECT @@IDENTITY" of ADO's cursor
+' engine becomes SELECT last_insert_rowid(). Prepare only checks syntax.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -34,7 +48,7 @@ Private Type UcsOsqParamInfo
     Scale                       As Byte
 End Type
 
-Private m_pHeader                   As LongPtr
+Private m_lHeaderPtr                As LongPtr
 Private m_oSession                  As cOsqSession
 Private m_oProps                    As cOsqProperties
 Private m_oAccessors                As cOsqAccessors
@@ -68,8 +82,8 @@ Friend Sub frInit(oSession As cOsqSession)
     Set m_oSession = oSession
 End Sub
 
-Friend Function frQueryInterface(ByVal riid As LongPtr, ByVal lObjectPtr As LongPtr) As Long
-    frQueryInterface = ComQueryInterface(m_pHeader, riid, lObjectPtr)
+Friend Function frQueryInterface(ByVal lIidPtr As LongPtr, ByVal lObjectPtr As LongPtr) As Long
+    frQueryInterface = ComQueryInterface(m_lHeaderPtr, lIidPtr, lObjectPtr)
 End Function
 
 '--- ICommand
@@ -78,7 +92,7 @@ Friend Function frCancel() As Long
     frCancel = S_OK
 End Function
 
-Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal lParamsPtr As LongPtr, ByVal lRowsAffectedPtr As LongPtr, ByVal lRowsetPtr As LongPtr) As Long
+Friend Function frExecute(ByVal lUnkOuterPtr As LongPtr, ByVal lIidPtr As LongPtr, ByVal lParamsPtr As LongPtr, ByVal lRowsAffectedPtr As LongPtr, ByVal lRowsetPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frExecute"
     Dim uParams         As DBPARAMS
     Dim uIid            As VBGUID
@@ -89,13 +103,13 @@ Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByV
     Dim oRowset         As cOsqRowset
 
     On Error GoTo EH
-    If lRowsetPtr <> 0 Then
-        Call PokePtr(lRowsetPtr, 0)
+    If lRowsetPtr <> NULL_PTR Then
+        Call PokePtr(lRowsetPtr, NULL_PTR)
     End If
-    If lRowsAffectedPtr <> 0 Then
+    If lRowsAffectedPtr <> NULL_PTR Then
         Call PokePtr(lRowsAffectedPtr, -1)
     End If
-    If lUnkOuter <> 0 Then
+    If lUnkOuterPtr <> 0 Then
         frExecute = DB_E_NOAGGREGATION
         Exit Function
     End If
@@ -103,7 +117,7 @@ Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByV
         frExecute = DB_E_NOCOMMAND
         Exit Function
     End If
-    If lParamsPtr <> 0 Then
+    If lParamsPtr <> NULL_PTR Then
         Call ApiCopyMemory(VarPtr(uParams), lParamsPtr, LenB(uParams))
         If uParams.cParamSets > 0 Then
             If uParams.pData = 0 Or Not m_oAccessors.frIsValid(uParams.hAccessor) Then
@@ -117,30 +131,30 @@ Friend Function frExecute(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByV
         End If
     End If
     '--- riid IID_NULL means the consumer discards any results
-    uIid = GuidFromPtr(riid)
-    bWantRows = (lRowsetPtr <> 0 And Not IsEqualGuid(uIid, uNullIid))
+    uIid = GuidFromPtr(lIidPtr)
+    bWantRows = (lRowsetPtr <> NULL_PTR And Not IsEqualGuid(uIid, uNullIid))
     '--- every parameter set runs the whole text
     For lSetIdx = 0 To IIf(uParams.cParamSets > 1, uParams.cParamSets - 1, 0)
         dblAffected = dblAffected + pvExecuteText(uParams, lSetIdx, bWantRows, oRowset)
     Next
-    If lRowsAffectedPtr <> 0 And (oRowset Is Nothing Or dblAffected <> 0) Then
+    If lRowsAffectedPtr <> NULL_PTR And (oRowset Is Nothing Or dblAffected <> 0) Then
         Call PokePtr(lRowsAffectedPtr, dblAffected)
     End If
     m_bPrepared = True
     If Not oRowset Is Nothing Then
-        frExecute = oRowset.frQueryInterface(riid, lRowsetPtr)
+        frExecute = oRowset.frQueryInterface(lIidPtr, lRowsetPtr)
     End If
     Exit Function
 EH:
     frExecute = ComError(FUNC_NAME)
 End Function
 
-Friend Function frGetDBSession(ByVal riid As LongPtr, ByVal lSessionPtr As LongPtr) As Long
-    If lSessionPtr = 0 Then
+Friend Function frGetDBSession(ByVal lIidPtr As LongPtr, ByVal lSessionPtr As LongPtr) As Long
+    If lSessionPtr = NULL_PTR Then
         frGetDBSession = E_INVALIDARG
         Exit Function
     End If
-    frGetDBSession = m_oSession.frQueryInterface(riid, lSessionPtr)
+    frGetDBSession = m_oSession.frQueryInterface(lIidPtr, lSessionPtr)
 End Function
 
 '--- ICommandText
@@ -149,16 +163,16 @@ Friend Function frGetCommandText(ByVal lDialectPtr As LongPtr, ByVal lTextPtr As
     Const FUNC_NAME     As String = "frGetCommandText"
 
     On Error GoTo EH
-    If lTextPtr = 0 Then
+    If lTextPtr = NULL_PTR Then
         frGetCommandText = E_INVALIDARG
         Exit Function
     End If
-    Call PokePtr(lTextPtr, 0)
+    Call PokePtr(lTextPtr, NULL_PTR)
     If LenB(m_sText) = 0 Then
         frGetCommandText = DB_E_NOCOMMAND
         Exit Function
     End If
-    If lDialectPtr <> 0 Then
+    If lDialectPtr <> NULL_PTR Then
         Call ApiCopyMemory(lDialectPtr, VarPtr(m_uDialect), 16)
     End If
     Call PokePtr(lTextPtr, AllocWStr(m_sText))
@@ -173,7 +187,7 @@ Friend Function frSetCommandText(ByVal lDialectPtr As LongPtr, ByVal lTextPtr As
     If StrComp(Trim$(m_sText), "SELECT @@IDENTITY", vbTextCompare) = 0 Then
         m_sText = "SELECT last_insert_rowid() AS ""@@IDENTITY"""
     End If
-    If lDialectPtr <> 0 Then
+    If lDialectPtr <> NULL_PTR Then
         m_uDialect = GuidFromPtr(lDialectPtr)
     Else
         m_uDialect = GuidFromString(STR_DBGUID_DEFAULT)
@@ -206,14 +220,14 @@ Friend Function frGetParameterInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As
     Dim lOutPtr         As LongPtr
 
     On Error GoTo EH
-    If lCountPtr = 0 Or lInfoPtr = 0 Then
+    If lCountPtr = NULL_PTR Or lInfoPtr = NULL_PTR Then
         frGetParameterInfo = E_INVALIDARG
         Exit Function
     End If
-    Call PokePtr(lCountPtr, 0)
-    Call PokePtr(lInfoPtr, 0)
-    If lNamesBufferPtr <> 0 Then
-        Call PokePtr(lNamesBufferPtr, 0)
+    Call PokePtr(lCountPtr, NULL_PTR)
+    Call PokePtr(lInfoPtr, NULL_PTR)
+    If lNamesBufferPtr <> NULL_PTR Then
+        Call PokePtr(lNamesBufferPtr, NULL_PTR)
     End If
     If LenB(m_sText) = 0 Then
         frGetParameterInfo = DB_E_NOCOMMAND
@@ -240,7 +254,7 @@ Friend Function frGetParameterInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As
             sBuffer = sBuffer & aNames(lIdx) & vbNullChar
         End If
     Next
-    If LenB(sBuffer) <> 0 And lNamesBufferPtr <> 0 Then
+    If LenB(sBuffer) <> 0 And lNamesBufferPtr <> NULL_PTR Then
         lBufferPtr = AllocWStr(sBuffer)
     End If
     lInfoSize = LenB(uInfo)
@@ -248,7 +262,7 @@ Friend Function frGetParameterInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As
     For lIdx = 0 To lCount - 1
         uInfo.iOrdinal = lIdx + 1
         uInfo.pwszName = 0
-        If lBufferPtr <> 0 And aOffset(lIdx) >= 0 Then
+        If lBufferPtr <> NULL_PTR And aOffset(lIdx) >= 0 Then
             uInfo.pwszName = lBufferPtr + aOffset(lIdx) * 2
         End If
         If m_lParamCount > 0 Then
@@ -270,7 +284,7 @@ Friend Function frGetParameterInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As
     Next
     Call PokePtr(lCountPtr, lCount)
     Call PokePtr(lInfoPtr, lOutPtr)
-    If lNamesBufferPtr <> 0 Then
+    If lNamesBufferPtr <> NULL_PTR Then
         Call PokePtr(lNamesBufferPtr, lBufferPtr)
     End If
     Exit Function
@@ -293,7 +307,7 @@ Friend Function frMapParameterNames(ByVal lCount As LongPtr, ByVal lNamesPtr As 
     If lCount = 0 Then
         Exit Function
     End If
-    If lNamesPtr = 0 Or lOrdinalsPtr = 0 Then
+    If lNamesPtr = NULL_PTR Or lOrdinalsPtr = NULL_PTR Then
         frMapParameterNames = E_INVALIDARG
         Exit Function
     End If
@@ -353,11 +367,11 @@ Friend Function frSetParameterInfo(ByVal lCount As LongPtr, ByVal lOrdinalsPtr A
         m_lParamCount = 0
         Exit Function
     End If
-    If lOrdinalsPtr = 0 Then
+    If lOrdinalsPtr = NULL_PTR Then
         frSetParameterInfo = E_INVALIDARG
         Exit Function
     End If
-    If lBindInfoPtr = 0 Then
+    If lBindInfoPtr = NULL_PTR Then
         '--- discards the info of the listed ordinals
         For lIdx = 0 To lCount - 1
             lOrdinal = PeekPtr(lOrdinalsPtr + lIdx * PTR_SIZE)
@@ -627,10 +641,10 @@ Private Sub Class_Initialize()
     InitRowsetProps m_oProps
     Set m_oAccessors = New cOsqAccessors
     m_uDialect = GuidFromString(STR_DBGUID_DEFAULT)
-    m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcCommandText, ucsIfcCommandProperties, ucsIfcCommandWithParameters, ucsIfcCommandPrepare, _
+    m_lHeaderPtr = ComCreateObject(ObjPtr(Me), Array(ucsIfcCommandText, ucsIfcCommandProperties, ucsIfcCommandWithParameters, ucsIfcCommandPrepare, _
         ucsIfcCommandAccessor, ucsIfcCommandColumnsInfo, ucsIfcCommandConvertType, ucsIfcSupportErrorInfo))
 End Sub
 
 Private Sub Class_Terminate()
-    ComDestroyObject m_pHeader
+    ComDestroyObject m_lHeaderPtr
 End Sub

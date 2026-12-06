@@ -16,6 +16,20 @@ Attribute VB_Exposed = False
 ' OledbSqlite
 ' OLE DB data source object: owns the sqlite3 connection handle
 '
+' Initialize opens DBPROP_INIT_DATASOURCE with the options of the provider
+' string (Mode=Read, CacheSizeMB, TempDirectory, RowCacheRows,
+' BusyTimeoutMs, TextColumnSize, JournalMode) through SqliteOpen, which
+' also registers the osq_sortkey, osq_guid and osq_guid_str functions.
+' The main page cache gets CacheSizeMB and the on-disk temp store (view
+' snapshots, temp FTS indexes) a fifth of it. JournalMode applies to
+' read/write connections only, else the file keeps its mode.
+'
+' DBINIT properties stay writable after Initialize, ADO sets the timeout
+' and OLE DB services on a wrapped connection. IDBInfo returns SQLite's
+' keywords and the quoting literals. IPersist.GetClassID fails, because
+' ADO turns a CLSID into cn.Provider by instantiating a registered
+' provider. The full-text indexes of the connection (cOsqFts) live here.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -34,7 +48,7 @@ Private Const DEF_ROW_CACHE_ROWS        As Long = 1000
 Private Const DEF_BUSY_TIMEOUT_MS       As Long = 5000
 Private Const STR_JOURNAL_MODES         As String = "|DELETE|TRUNCATE|PERSIST|MEMORY|WAL|OFF|"
 
-Private m_pHeader                   As LongPtr
+Private m_lHeaderPtr                As LongPtr
 Private m_oProps                    As cOsqProperties
 Private m_hDb                       As LongPtr
 Private m_lSessions                 As Long
@@ -95,7 +109,7 @@ End Property
 '=========================================================================
 
 Friend Function frGetUnknown() As LongPtr
-    frGetUnknown = ComGetInterface(m_pHeader, ucsIfcDBInitialize)
+    frGetUnknown = ComGetInterface(m_lHeaderPtr, ucsIfcDBInitialize)
 End Function
 
 Friend Sub frSessionClosed()
@@ -178,11 +192,11 @@ Friend Function frGetKeywords(ByVal lKeywordsPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frGetKeywords"
 
     On Error GoTo EH
-    If lKeywordsPtr = 0 Then
+    If lKeywordsPtr = NULL_PTR Then
         frGetKeywords = E_INVALIDARG
         Exit Function
     End If
-    Call PokePtr(lKeywordsPtr, 0)
+    Call PokePtr(lKeywordsPtr, NULL_PTR)
     If m_hDb = 0 Then
         frGetKeywords = E_UNEXPECTED
         Exit Function
@@ -204,20 +218,20 @@ Friend Function frGetLiteralInfo(ByVal lCount As Long, ByVal lLiteralsPtr As Lon
     Dim aStart()        As Long
     Dim sBuffer         As String
     Dim lBufferPtr      As LongPtr
-    Dim lInfosOut       As LongPtr
+    Dim lInfosOutPtr    As LongPtr
     Dim uInfo           As DBLITERALINFO
     Dim lInfoSize       As Long
     Dim lGood           As Long
     Dim lBad            As Long
 
     On Error GoTo EH
-    If lInfoCountPtr = 0 Or lInfosPtr = 0 Or lCharBufferPtr = 0 Or (lCount <> 0 And lLiteralsPtr = 0) Then
+    If lInfoCountPtr = NULL_PTR Or lInfosPtr = NULL_PTR Or lCharBufferPtr = NULL_PTR Or (lCount <> 0 And lLiteralsPtr = NULL_PTR) Then
         frGetLiteralInfo = E_INVALIDARG
         Exit Function
     End If
     Call PokeLong(lInfoCountPtr, 0)
-    Call PokePtr(lInfosPtr, 0)
-    Call PokePtr(lCharBufferPtr, 0)
+    Call PokePtr(lInfosPtr, NULL_PTR)
+    Call PokePtr(lCharBufferPtr, NULL_PTR)
     If m_hDb = 0 Then
         frGetLiteralInfo = E_UNEXPECTED
         Exit Function
@@ -266,7 +280,7 @@ Friend Function frGetLiteralInfo(ByVal lCount As Long, ByVal lLiteralsPtr As Lon
         lBufferPtr = AllocWStr(sBuffer)
     End If
     lInfoSize = LenB(uInfo)
-    lInfosOut = AllocMem(lCount * lInfoSize)
+    lInfosOutPtr = AllocMem(lCount * lInfoSize)
     For lIdx = 0 To lCount - 1
         uInfo.lt = aLiteral(lIdx)
         If aStart(lIdx) >= 0 Then
@@ -284,10 +298,10 @@ Friend Function frGetLiteralInfo(ByVal lCount As Long, ByVal lLiteralsPtr As Lon
             uInfo.cchMaxLen = 0
             lBad = lBad + 1
         End If
-        Call ApiCopyMemory(lInfosOut + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize)
+        Call ApiCopyMemory(lInfosOutPtr + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize)
     Next
     Call PokeLong(lInfoCountPtr, lCount)
-    Call PokePtr(lInfosPtr, lInfosOut)
+    Call PokePtr(lInfosPtr, lInfosOutPtr)
     Call PokePtr(lCharBufferPtr, lBufferPtr)
     If lBad = 0 Then
         frGetLiteralInfo = S_OK
@@ -303,28 +317,28 @@ End Function
 
 '--- IDBCreateSession
 
-Friend Function frCreateSession(ByVal lUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal lSessionPtr As LongPtr) As Long
+Friend Function frCreateSession(ByVal lUnkOuterPtr As LongPtr, ByVal lIidPtr As LongPtr, ByVal lSessionPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frCreateSession"
     Dim oSession        As cOsqSession
 
     On Error GoTo EH
-    If lSessionPtr = 0 Then
+    If lSessionPtr = NULL_PTR Then
         frCreateSession = E_INVALIDARG
         Exit Function
     End If
-    Call PokePtr(lSessionPtr, 0)
+    Call PokePtr(lSessionPtr, NULL_PTR)
     If m_hDb = 0 Then
         frCreateSession = E_UNEXPECTED
         Exit Function
     End If
-    If lUnkOuter <> 0 Then
+    If lUnkOuterPtr <> 0 Then
         frCreateSession = DB_E_NOAGGREGATION
         Exit Function
     End If
     Set oSession = New cOsqSession
     oSession.frInit Me
     m_lSessions = m_lSessions + 1
-    frCreateSession = oSession.frQueryInterface(riid, lSessionPtr)
+    frCreateSession = oSession.frQueryInterface(lIidPtr, lSessionPtr)
     Exit Function
 EH:
     frCreateSession = ComError(FUNC_NAME)
@@ -334,7 +348,7 @@ End Function
 
 Friend Function frGetClassID(ByVal lClassIdPtr As LongPtr) As Long
     '--- ADO turns a CLSID into cn.Provider by instantiating it, which needs a registered provider
-    If lClassIdPtr = 0 Then
+    If lClassIdPtr = NULL_PTR Then
         frGetClassID = E_INVALIDARG
         Exit Function
     End If
@@ -342,8 +356,8 @@ Friend Function frGetClassID(ByVal lClassIdPtr As LongPtr) As Long
     frGetClassID = E_NOTIMPL
 End Function
 
-Friend Function frQueryInterface(ByVal riid As LongPtr, ByVal lObjectPtr As LongPtr) As Long
-    frQueryInterface = ComQueryInterface(m_pHeader, riid, lObjectPtr)
+Friend Function frQueryInterface(ByVal lIidPtr As LongPtr, ByVal lObjectPtr As LongPtr) As Long
+    frQueryInterface = ComQueryInterface(m_lHeaderPtr, lIidPtr, lObjectPtr)
 End Function
 
 Private Function pvGetSetMask() As UcsOsqPropSetMask
@@ -391,11 +405,11 @@ End Function
 Private Sub Class_Initialize()
     Set m_oProps = New cOsqProperties
     InitDataSourceProps m_oProps
-    m_pHeader = ComCreateObject(ObjPtr(Me), Array(ucsIfcDBInitialize, ucsIfcDBProperties, ucsIfcDBInfo, ucsIfcDBCreateSession, ucsIfcPersist, ucsIfcSupportErrorInfo))
+    m_lHeaderPtr = ComCreateObject(ObjPtr(Me), Array(ucsIfcDBInitialize, ucsIfcDBProperties, ucsIfcDBInfo, ucsIfcDBCreateSession, ucsIfcPersist, ucsIfcSupportErrorInfo))
 End Sub
 
 Private Sub Class_Terminate()
     Set m_oFts = Nothing
     SqliteClose m_hDb
-    ComDestroyObject m_pHeader
+    ComDestroyObject m_lHeaderPtr
 End Sub

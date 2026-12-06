@@ -17,6 +17,16 @@ Attribute VB_Exposed = False
 ' Property catalog of one provider object and the OLE DB marshaling of
 ' GetProperties, SetProperties and GetPropertyInfo
 '
+' mdOsqProps fills the catalog with the supported sets, their properties,
+' types, defaults and flags. The values live in one array, sets are found
+' by GUID and properties by ID. Requests for the special ALL sets return
+' every set the object exposes at the moment (by a mask, e.g. DATASOURCE
+' sets only after Initialize). frFix pins a property to the value the
+' object really has and makes it read-only, so a request for another
+' value fails.
+' Results go into CoTaskMem arrays the consumer frees, the descriptions of
+' GetPropertyInfo into one buffer.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -139,12 +149,12 @@ Friend Function frGetProperties( _
     Dim eSet            As UcsOsqPropSet
 
     On Error GoTo EH
-    If lSetCountPtr = 0 Or lSetsPtr = 0 Then
+    If lSetCountPtr = NULL_PTR Or lSetsPtr = NULL_PTR Then
         frGetProperties = E_INVALIDARG
         Exit Function
     End If
     Call PokeLong(lSetCountPtr, 0)
-    Call PokePtr(lSetsPtr, 0)
+    Call PokePtr(lSetsPtr, NULL_PTR)
     If pvValidateIdSets(lIdSetCount, lIdSetsPtr) <> S_OK Then
         frGetProperties = E_INVALIDARG
         Exit Function
@@ -210,7 +220,7 @@ Friend Function frSetProperties( _
         frSetProperties = S_OK
         Exit Function
     End If
-    If lSetsPtr = 0 Then
+    If lSetsPtr = NULL_PTR Then
         frSetProperties = E_INVALIDARG
         Exit Function
     End If
@@ -274,21 +284,21 @@ Friend Function frGetPropertyInfo( _
     Dim lBad            As Long
 
     On Error GoTo EH
-    If lInfoSetCountPtr = 0 Or lInfoSetsPtr = 0 Then
+    If lInfoSetCountPtr = NULL_PTR Or lInfoSetsPtr = NULL_PTR Then
         frGetPropertyInfo = E_INVALIDARG
         Exit Function
     End If
     Call PokeLong(lInfoSetCountPtr, 0)
-    Call PokePtr(lInfoSetsPtr, 0)
-    If lDescBufferPtr <> 0 Then
-        Call PokePtr(lDescBufferPtr, 0)
+    Call PokePtr(lInfoSetsPtr, NULL_PTR)
+    If lDescBufferPtr <> NULL_PTR Then
+        Call PokePtr(lDescBufferPtr, NULL_PTR)
     End If
     If pvValidateIdSets(lIdSetCount, lIdSetsPtr) <> S_OK Then
         frGetPropertyInfo = E_INVALIDARG
         Exit Function
     End If
     '--- one buffer with the descriptions of the whole catalog
-    If lDescBufferPtr <> 0 And m_lCount > 0 Then
+    If lDescBufferPtr <> NULL_PTR And m_lCount > 0 Then
         ReDim aOffset(0 To m_lCount - 1) As Long
         For lIdx = 0 To m_lCount - 1
             aOffset(lIdx) = lSize
@@ -337,7 +347,7 @@ Friend Function frGetPropertyInfo( _
     End If
     Call PokeLong(lInfoSetCountPtr, lOutCount)
     Call PokePtr(lInfoSetsPtr, lOutPtr)
-    If lDescBufferPtr <> 0 Then
+    If lDescBufferPtr <> NULL_PTR Then
         Call PokePtr(lDescBufferPtr, lDescPtr)
     End If
     frGetPropertyInfo = pvGetResult(lGood, lBad)
@@ -388,7 +398,7 @@ Private Function pvValidateIdSets(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As
     Dim lIdx            As Long
     Dim uIdSet          As DBPROPIDSET
 
-    If lIdSetCount <> 0 And lIdSetsPtr = 0 Then
+    If lIdSetCount <> 0 And lIdSetsPtr = NULL_PTR Then
         pvValidateIdSets = E_INVALIDARG
         Exit Function
     End If
@@ -549,7 +559,7 @@ Private Sub pvFillInfoSet( _
         If lEntry >= 0 Then
             uInfo.dwFlags = m_aProps(lEntry).Flags
             uInfo.vtType = m_aProps(lEntry).Vt
-            If lDescPtr <> 0 Then
+            If lDescPtr <> NULL_PTR Then
                 uInfo.pwszDescription = lDescPtr + aOffset(lEntry)
             End If
             lGood = lGood + 1

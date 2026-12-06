@@ -260,7 +260,7 @@ Private Function SplitArgs(sText As String) As String()
     sCmdLine = "x " & sText
     lArgvPtr = CommandLineToArgv(StrPtr(sCmdLine), lCount)
     aArgs = Split(vbNullString)
-    If lArgvPtr <> 0 Then
+    If lArgvPtr <> NULL_PTR Then
         If lCount > 1 Then
             ReDim aArgs(0 To lCount - 2) As String
             For lIdx = 1 To lCount - 1

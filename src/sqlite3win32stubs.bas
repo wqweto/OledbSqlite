@@ -69,9 +69,9 @@ Private Declare Function sqlite3_bind_zeroblob64 Lib "winsqlite3" (ByVal p1 As L
 Private Declare Function sqlite3_blob_bytes Lib "winsqlite3" (ByVal p1 As LongPtr) As Long
 Private Declare Function sqlite3_blob_close Lib "winsqlite3" (ByVal p1 As LongPtr) As Long
 #If Win64 Then
-Private Declare Function sqlite3_blob_open Lib "winsqlite3" (ByVal p1 As LongPtr, ByVal zDb As LongPtr, ByVal zTable As LongPtr, ByVal zColumn As LongPtr, ByVal iRow As LongLong, ByVal flags As Long, ByVal ppBlob As LongPtr) As Long
+Private Declare Function sqlite3_blob_open Lib "winsqlite3" (ByVal p1 As LongPtr, ByVal zDb As LongPtr, ByVal zTable As LongPtr, ByVal zColumn As LongPtr, ByVal iRow As LongLong, ByVal dwFlags As Long, ByVal ppBlob As LongPtr) As Long
 #Else
-Private Declare Function sqlite3_blob_open Lib "winsqlite3" (ByVal p1 As LongPtr, ByVal zDb As LongPtr, ByVal zTable As LongPtr, ByVal zColumn As LongPtr, ByVal iRow As Currency, ByVal flags As Long, ByVal ppBlob As LongPtr) As Long
+Private Declare Function sqlite3_blob_open Lib "winsqlite3" (ByVal p1 As LongPtr, ByVal zDb As LongPtr, ByVal zTable As LongPtr, ByVal zColumn As LongPtr, ByVal iRow As Currency, ByVal dwFlags As Long, ByVal ppBlob As LongPtr) As Long
 #End If
 Private Declare Function sqlite3_blob_read Lib "winsqlite3" (ByVal p1 As LongPtr, ByVal Z As LongPtr, ByVal N As Long, ByVal iOffset As Long) As Long
 #If Win64 Then
@@ -224,7 +224,7 @@ Private Declare Sub sqlite3_mutex_leave Lib "winsqlite3" (ByVal p1 As LongPtr)
 Private Declare Function sqlite3_mutex_try Lib "winsqlite3" (ByVal p1 As LongPtr) As Long
 Private Declare Function sqlite3_next_stmt Lib "winsqlite3" (ByVal pDb As LongPtr, ByVal pStmt As LongPtr) As LongPtr
 Private Declare Function sqlite3_open Lib "winsqlite3" (ByVal filename As LongPtr, ByVal ppDb As LongPtr) As Long
-Private Declare Function sqlite3_open_v2 Lib "winsqlite3" (ByVal filename As LongPtr, ByVal ppDb As LongPtr, ByVal flags As Long, ByVal zVfs As LongPtr) As Long
+Private Declare Function sqlite3_open_v2 Lib "winsqlite3" (ByVal filename As LongPtr, ByVal ppDb As LongPtr, ByVal dwFlags As Long, ByVal zVfs As LongPtr) As Long
 Private Declare Function sqlite3_open16 Lib "winsqlite3" (ByVal filename As LongPtr, ByVal ppDb As LongPtr) As Long
 Private Declare Function sqlite3_os_end Lib "winsqlite3" () As Long
 Private Declare Function sqlite3_os_init Lib "winsqlite3" () As Long
@@ -296,7 +296,7 @@ Private Declare Sub sqlite3_set_last_insert_rowid Lib "winsqlite3" (ByVal p1 As 
 #Else
 Private Declare Sub sqlite3_set_last_insert_rowid Lib "winsqlite3" (ByVal p1 As LongPtr, ByVal p2 As Currency)
 #End If
-Private Declare Function sqlite3_setlk_timeout Lib "winsqlite3" (ByVal p1 As LongPtr, ByVal ms As Long, ByVal flags As Long) As Long
+Private Declare Function sqlite3_setlk_timeout Lib "winsqlite3" (ByVal p1 As LongPtr, ByVal ms As Long, ByVal dwFlags As Long) As Long
 Private Declare Function sqlite3_shutdown Lib "winsqlite3" () As Long
 Private Declare Function sqlite3_sleep Lib "winsqlite3" (ByVal p1 As Long) As Long
 #If Win64 Then
@@ -523,12 +523,12 @@ Public Function stub_sqlite3_blob_close(ByVal p1 As LongPtr) As Long
 End Function
 
 #If Win64 Then
-Public Function stub_sqlite3_blob_open(ByVal p1 As LongPtr, ByVal zDb As LongPtr, ByVal zTable As LongPtr, ByVal zColumn As LongPtr, ByVal iRow As LongLong, ByVal flags As Long, ByVal ppBlob As LongPtr) As Long
-    stub_sqlite3_blob_open = sqlite3_blob_open(p1, zDb, zTable, zColumn, iRow, flags, ppBlob)
+Public Function stub_sqlite3_blob_open(ByVal p1 As LongPtr, ByVal zDb As LongPtr, ByVal zTable As LongPtr, ByVal zColumn As LongPtr, ByVal iRow As LongLong, ByVal dwFlags As Long, ByVal ppBlob As LongPtr) As Long
+    stub_sqlite3_blob_open = sqlite3_blob_open(p1, zDb, zTable, zColumn, iRow, dwFlags, ppBlob)
 End Function
 #Else
-Public Function stub_sqlite3_blob_open(ByVal p1 As LongPtr, ByVal zDb As LongPtr, ByVal zTable As LongPtr, ByVal zColumn As LongPtr, ByVal iRow As Currency, ByVal flags As Long, ByVal ppBlob As LongPtr) As Long
-    stub_sqlite3_blob_open = sqlite3_blob_open(p1, zDb, zTable, zColumn, iRow, flags, ppBlob)
+Public Function stub_sqlite3_blob_open(ByVal p1 As LongPtr, ByVal zDb As LongPtr, ByVal zTable As LongPtr, ByVal zColumn As LongPtr, ByVal iRow As Currency, ByVal dwFlags As Long, ByVal ppBlob As LongPtr) As Long
+    stub_sqlite3_blob_open = sqlite3_blob_open(p1, zDb, zTable, zColumn, iRow, dwFlags, ppBlob)
 End Function
 #End If
 
@@ -1036,8 +1036,8 @@ Public Function stub_sqlite3_open(ByVal filename As LongPtr, ByVal ppDb As LongP
     stub_sqlite3_open = sqlite3_open(filename, ppDb)
 End Function
 
-Public Function stub_sqlite3_open_v2(ByVal filename As LongPtr, ByVal ppDb As LongPtr, ByVal flags As Long, ByVal zVfs As LongPtr) As Long
-    stub_sqlite3_open_v2 = sqlite3_open_v2(filename, ppDb, flags, zVfs)
+Public Function stub_sqlite3_open_v2(ByVal filename As LongPtr, ByVal ppDb As LongPtr, ByVal dwFlags As Long, ByVal zVfs As LongPtr) As Long
+    stub_sqlite3_open_v2 = sqlite3_open_v2(filename, ppDb, dwFlags, zVfs)
 End Function
 
 Public Function stub_sqlite3_open16(ByVal filename As LongPtr, ByVal ppDb As LongPtr) As Long
@@ -1264,8 +1264,8 @@ Public Sub stub_sqlite3_set_last_insert_rowid(ByVal p1 As LongPtr, ByVal p2 As C
 End Sub
 #End If
 
-Public Function stub_sqlite3_setlk_timeout(ByVal p1 As LongPtr, ByVal ms As Long, ByVal flags As Long) As Long
-    stub_sqlite3_setlk_timeout = sqlite3_setlk_timeout(p1, ms, flags)
+Public Function stub_sqlite3_setlk_timeout(ByVal p1 As LongPtr, ByVal ms As Long, ByVal dwFlags As Long) As Long
+    stub_sqlite3_setlk_timeout = sqlite3_setlk_timeout(p1, ms, dwFlags)
 End Function
 
 Public Function stub_sqlite3_shutdown() As Long
