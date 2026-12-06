@@ -25,7 +25,10 @@ Attribute VB_Exposed = False
 ' letter (Unicode aware, unlike NOCASE and LIKE).
 '
 ' Field LIKE 'MATCH(query)' (or = / <>) runs query as an FTS query on the
-' column, see cOsqFts for where the full-text index comes from.
+' column, 'MATCH(Column: query)' on another text column, 'MATCH({Name
+' Code}: query)' on the listed columns and 'MATCH(*: query)' on all text
+' columns (the words may be in different columns), see cOsqFts for where
+' the full-text indexes come from.
 '
 '=========================================================================
 Option Explicit
@@ -39,6 +42,7 @@ Private Const STR_MODULE_NAME As String = "cOsqView"
 Private Const DBCOMPAREOPS_MODIFIERS    As Long = DBCOMPAREOPS_CASESENSITIVE Or DBCOMPAREOPS_CASEINSENSITIVE
 Private Const STR_MATCH_PREFIX          As String = "MATCH("
 Private Const STR_MATCH_SUFFIX          As String = ")"
+Private Const STR_MATCH_ALL             As String = "*"
 
 Private m_pHeader                   As LongPtr
 Private m_oRowset                   As cOsqRowset
@@ -52,8 +56,7 @@ Private m_aFilterValues()           As Variant
 Private m_sWhere                    As String
 Private m_aParams()                 As Variant
 Private m_lParamCount               As Long
-Private m_aMatchOrdinals()          As Long
-Private m_lMatchCount               As Long
+Private m_bHasMatch                 As Boolean
 Private m_lSortCount                As Long
 Private m_aSortColumns()            As Long
 Private m_aSortOrders()             As Long
@@ -91,7 +94,7 @@ End Function
 '--- filter and sort as one value, a chapter keeps it to recreate its view
 Friend Function frGetSpec() As Variant
     frGetSpec = Array(m_lFilterRows, m_lFilterBindCount, m_baFilterBindings, m_aFilterOps, m_aFilterValues, m_sWhere, m_aParams, m_lParamCount, _
-        m_lSortCount, m_aSortColumns, m_aSortOrders, m_sOrderBy, m_aMatchOrdinals, m_lMatchCount)
+        m_lSortCount, m_aSortColumns, m_aSortOrders, m_sOrderBy, m_bHasMatch)
 End Function
 
 Friend Sub frSetSpec(vSpec As Variant)
@@ -107,8 +110,7 @@ Friend Sub frSetSpec(vSpec As Variant)
     m_aSortColumns = vSpec(9)
     m_aSortOrders = vSpec(10)
     m_sOrderBy = vSpec(11)
-    m_aMatchOrdinals = vSpec(12)
-    m_lMatchCount = vSpec(13)
+    m_bHasMatch = vSpec(12)
 End Sub
 
 '--- IViewChapter
@@ -123,14 +125,11 @@ End Function
 
 Friend Function frOpenViewChapter(ByVal hSource As LongPtr, ByVal lChapterPtr As LongPtr) As Long
     Const FUNC_NAME     As String = "frOpenViewChapter"
-    Dim lIdx            As Long
-    Dim sExpr           As String
 
     On Error GoTo EH
-    '--- recreates or refills temp full-text indexes gone away or stale since SetFilter
-    For lIdx = 0 To m_lMatchCount - 1
-        sExpr = m_oRowset.frGetMatchExpr(m_aMatchOrdinals(lIdx), "?")
-    Next
+    If m_bHasMatch Then
+        m_oRowset.frRefreshFts
+    End If
     frOpenViewChapter = m_oRowset.frOpenChapter(m_sWhere, m_aParams, m_lParamCount, m_sOrderBy, hSource, frGetSpec(), lChapterPtr)
     Exit Function
 EH:
@@ -155,9 +154,8 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
     Dim sRow            As String
     Dim lItem           As Long
     Dim lStatus         As Long
-    Dim aMatchOrdinals() As Long
-    Dim lMatchCount     As Long
     Dim lParamCount     As Long
+    Dim bHasMatch       As Boolean
     Dim sExpr           As String
     Dim sWhere          As String
 
@@ -167,7 +165,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
         m_lFilterBindCount = 0
         m_sWhere = vbNullString
         m_lParamCount = 0
-        m_lMatchCount = 0
+        m_bHasMatch = False
         Exit Function
     End If
     If Not m_oAccessors.frIsValid(hAccessor) Then
@@ -189,7 +187,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
     ReDim aOps(0 To lRows * lBindCount) As Long
     ReDim aValues(0 To lRows * lBindCount) As Variant
     ReDim aParams(0 To lRows * lBindCount) As Variant
-    ReDim aMatchOrdinals(0 To lRows * lBindCount) As Long
+
     For lIdx = 0 To lBindCount - 1
         m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
         Call ApiCopyMemory(VarPtr(baBindings(lIdx * lBindingSize)), VarPtr(uBinding), lBindingSize)
@@ -206,7 +204,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
                     frSetFilter = DB_E_ERRORSOCCURRED
                     Exit Function
                 End If
-                frSetFilter = pvBuildCondition(uBinding.iOrdinal, aOps(lItem), aValues(lItem), aParams, lParamCount, aMatchOrdinals, lMatchCount, sExpr)
+                frSetFilter = pvBuildCondition(uBinding.iOrdinal, aOps(lItem), aValues(lItem), aParams, lParamCount, bHasMatch, sExpr)
                 If frSetFilter < 0 Then
                     Exit Function
                 End If
@@ -229,8 +227,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
     m_sWhere = sWhere
     m_aParams = aParams
     m_lParamCount = lParamCount
-    m_aMatchOrdinals = aMatchOrdinals
-    m_lMatchCount = lMatchCount
+    m_bHasMatch = bHasMatch
     Exit Function
 EH:
     frSetFilter = ComError(FUNC_NAME)
@@ -398,14 +395,17 @@ Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As L
 End Function
 
 '--- SQL condition for one criteria binding, empty for DBCOMPAREOPS_IGNORE, values become parameters,
-'--- the columns of 'MATCH(query)' criteria are added to aMatchOrdinals
+'--- bHasMatch is set by 'MATCH(query)' criteria
 Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vValue As Variant, aParams() As Variant, lParamCount As Long, _
-            aMatchOrdinals() As Long, lMatchCount As Long, sExpr As String) As Long
+            bHasMatch As Boolean, sExpr As String) As Long
     Dim lBaseOp         As Long
     Dim sColumn         As String
     Dim bCaseSensitive  As Boolean
     Dim bText           As Boolean
     Dim sPattern        As String
+    Dim aOrdinals()     As Long
+    Dim lCount          As Long
+    Dim sParam          As String
 
     sExpr = vbNullString
     lBaseOp = lOp And Not DBCOMPAREOPS_MODIFIERS
@@ -439,9 +439,15 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
     If bText And (lBaseOp = DBCOMPAREOPS_EQ Or lBaseOp = DBCOMPAREOPS_NE) And VarType(vValue) = vbString Then
         If Left$(vValue, Len(STR_MATCH_PREFIX)) = STR_MATCH_PREFIX And Right$(vValue, Len(STR_MATCH_SUFFIX)) = STR_MATCH_SUFFIX Then
             sPattern = Mid$(vValue, Len(STR_MATCH_PREFIX) + 1, Len(vValue) - Len(STR_MATCH_PREFIX) - Len(STR_MATCH_SUFFIX))
-            sExpr = m_oRowset.frGetMatchExpr(lOrdinal, pvAddParam(sPattern, aParams, lParamCount))
-            aMatchOrdinals(lMatchCount) = lOrdinal
-            lMatchCount = lMatchCount + 1
+            lCount = pvParseMatchColumns(lOrdinal, sPattern, aOrdinals)
+            If lCount = 0 Then
+                pvBuildCondition = DB_E_CANTFILTER
+                Exit Function
+            End If
+            sParam = pvAddParam(sPattern, aParams, lParamCount)
+            sExpr = m_oRowset.frGetMatchExpr(aOrdinals, lCount, sPattern, sParam)
+            aParams(lParamCount - 1) = sPattern
+            bHasMatch = True
             If lBaseOp = DBCOMPAREOPS_NE Then
                 sExpr = "NOT (" & sExpr & ")"
             End If
@@ -470,6 +476,82 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
     Case DBCOMPAREOPS_NE, DBCOMPAREOPS_NOTBEGINSWITH, DBCOMPAREOPS_NOTCONTAINS
         sExpr = "NOT (" & sExpr & ")"
     End Select
+End Function
+
+'--- the columns of an FTS query starting with *: (all text columns), {Name Code}: (these) or Column: (an existing one), else
+'--- column lOrdinal, the prefix is removed from sQuery, 0 when a listed column is unknown or not a text column
+Private Function pvParseMatchColumns(ByVal lOrdinal As Long, sQuery As String, aOrdinals() As Long) As Long
+    Dim sText           As String
+    Dim lColon          As Long
+    Dim sSpec           As String
+    Dim lIdx            As Long
+    Dim vName           As Variant
+    Dim lFound          As Long
+
+    ReDim aOrdinals(0 To UBound(m_aColumnTypes)) As Long
+    sText = LTrim$(sQuery)
+    lColon = InStr(sText, ":")
+    If Left$(sText, 1) = "{" Then
+        lColon = InStr(InStr(sText, "}") + 1, sText, ":")
+    End If
+    If lColon > 1 Then
+        sSpec = Trim$(Left$(sText, lColon - 1))
+    End If
+    If sSpec = STR_MATCH_ALL Then
+        For lIdx = 1 To UBound(m_aColumnTypes)
+            If pvIsTextColumn(lIdx) Then
+                aOrdinals(pvParseMatchColumns) = lIdx
+                pvParseMatchColumns = pvParseMatchColumns + 1
+            End If
+        Next
+    ElseIf Left$(sSpec, 1) = "{" And Right$(sSpec, 1) = "}" Then
+        For Each vName In Split(Replace(Mid$(sSpec, 2, Len(sSpec) - 2), ",", " "), " ")
+            If LenB(vName) <> 0 Then
+                lFound = m_oRowset.frFindColumn(pvUnquoteName(CStr(vName)))
+                If Not pvIsTextColumn(lFound) Then
+                    pvParseMatchColumns = 0
+                    Exit Function
+                End If
+                aOrdinals(pvParseMatchColumns) = lFound
+                pvParseMatchColumns = pvParseMatchColumns + 1
+            End If
+        Next
+    ElseIf LenB(sSpec) <> 0 And InStr(sSpec, " ") = 0 Then
+        lFound = m_oRowset.frFindColumn(pvUnquoteName(sSpec))
+        If lFound = 0 Then
+            lColon = 0
+        ElseIf pvIsTextColumn(lFound) Then
+            aOrdinals(0) = lFound
+            pvParseMatchColumns = 1
+        End If
+    Else
+        lColon = 0
+    End If
+    If lColon = 0 Then
+        aOrdinals(0) = lOrdinal
+        pvParseMatchColumns = 1
+    Else
+        sQuery = Mid$(sText, lColon + 1)
+    End If
+End Function
+
+'--- a column name without its [] or "" quotes
+Private Function pvUnquoteName(sName As String) As String
+    pvUnquoteName = sName
+    If Len(sName) >= 2 Then
+        If (Left$(sName, 1) = "[" And Right$(sName, 1) = "]") Or (Left$(sName, 1) = """" And Right$(sName, 1) = """") Then
+            pvUnquoteName = Mid$(sName, 2, Len(sName) - 2)
+        End If
+    End If
+End Function
+
+Private Function pvIsTextColumn(ByVal lOrdinal As Long) As Boolean
+    If lOrdinal >= 1 And lOrdinal <= UBound(m_aColumnTypes) Then
+        Select Case m_aColumnTypes(lOrdinal)
+        Case DBTYPE_WSTR, DBTYPE_STR, DBTYPE_BSTR
+            pvIsTextColumn = True
+        End Select
+    End If
 End Function
 
 Private Function pvAddParam(vValue As Variant, aParams() As Variant, lParamCount As Long) As String

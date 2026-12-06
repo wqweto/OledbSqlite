@@ -1158,7 +1158,8 @@ Private Sub TestServerFilter()
     Set rsServer = pvOpenFilterTable(cn, adUseServer, adLockReadOnly)
     Set rsClient = pvOpenFilterTable(cn, adUseClient, adLockReadOnly)
     For Each vFilter In Array("Note LIKE 'алфа*'", "Note LIKE '*ЕТА 3*'", "Name = 'NAME 5'", "Name <> 'name 5'", "Note <> 'алфа 1'", _
-            "Note = 'АЛФА 3'", "id > 1500 AND Code < '1600'", "id < 10 OR id > 1990", "Code >= '1995'", "Note < 'б'", "Note >= 'АЛФА 5'")
+            "Note = 'АЛФА 3'", "id > 1500 AND Code < '1600'", "id < 10 OR id > 1990", "Code >= '1995'", "Note < 'б'", "Note >= 'АЛФА 5'", _
+            "(Note LIKE '*алфа*' AND Note LIKE '*1*') OR (Note LIKE '*алфа*' AND Code LIKE '*1*') OR (Code LIKE '*22*' AND Note LIKE '*1*') OR (Code LIKE '*22*' AND Code LIKE '*1*')")
         TraceLog "=== " & FUNC_NAME & " filter " & vFilter
         rsServer.Filter = vFilter
         rsClient.Filter = vFilter
@@ -1286,11 +1287,25 @@ Private Sub TestFtsFilter()
             Array("Name LIKE 'MATCH(NAME)'", "1"), _
             Array("Note LIKE 'match(алфа)'", "0"), _
             Array("Note LIKE 'MATCH(алфа'", "0"), _
-            Array("Note LIKE 'MATCH алфа'", "0"))
+            Array("Note LIKE 'MATCH алфа'", "0"), _
+            Array("Name LIKE 'MATCH(*: name 1)'", "id * 7919 % 2000 = 1 OR id = 1 OR (id % 10 <> 0 AND id % 3 = 2 AND id % 7 = 1)"), _
+            Array("Name LIKE 'MATCH({Name Note}: name алфа)'", "id % 10 <> 0 AND id % 3 <> 2"), _
+            Array("Name LIKE 'MATCH(*: ""алфа 1"")'", "id = 1"), _
+            Array("Name LIKE 'MATCH(*: бет* NOT 3)'", "id % 10 <> 0 AND id % 3 = 2 AND id % 7 <> 3 AND id * 7919 % 2000 <> 3"), _
+            Array("Code LIKE 'MATCH({Code Note}: 3)'", "id = 3 OR (id % 10 <> 0 AND id % 3 = 2 AND id % 7 = 3)"), _
+            Array("Note LIKE 'MATCH({Code, [Note]}: 3)'", "id = 3 OR (id % 10 <> 0 AND id % 3 = 2 AND id % 7 = 3)"), _
+            Array("Note LIKE 'MATCH(Name: name 1)'", "id * 7919 % 2000 = 1"), _
+            Array("Note LIKE 'MATCH([Code]: 15)'", "id = 15"), _
+            Array("Note LIKE 'MATCH(*: алфа OR бета)'", "id % 10 <> 0"), _
+            Array("Note <> 'MATCH({Name Code}: name 1)' AND id < 50", "id < 50 AND NOT (id * 7919 % 2000 = 1 OR id = 1)"))
         TraceLog "=== " & FUNC_NAME & " " & vCase(0)
         rs.Filter = vCase(0)
         AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rs), CStr(vCase(0))
     Next
+    AssertEqual 1&, CLng(pvQueryValue(cn, "SELECT count(*) FROM temp.sqlite_master WHERE name LIKE 'osq_fts_%' AND sql LIKE 'CREATE VIRTUAL TABLE%'")), _
+        "one temp index for all columns"
+    AssertEqual True, LenB(pvFilterError(rs, "Note LIKE 'MATCH({Note id}: 1)'")) <> 0, "match on a number column"
+    AssertEqual True, LenB(pvFilterError(rs, "Note LIKE 'MATCH({Note Nope}: 1)'")) <> 0, "match on an unknown column"
     TraceLog "=== " & FUNC_NAME & " sort"
     rs.Filter = "Note LIKE 'MATCH(алфа 2*)'"
     rs.Sort = "id DESC"
@@ -1338,11 +1353,23 @@ Private Sub TestFtsFilter()
     cn.Close
     '--- the database's own FTS table, on a read-only connection
     TraceLog "=== " & FUNC_NAME & " own fts table"
-    sFile = pvCreateDb("fts_own", sSql & ";CREATE VIRTUAL TABLE f_fts USING fts4(content=""f"", Note, tokenize=unicode61);INSERT INTO f_fts(f_fts) VALUES ('rebuild')")
+    sFile = pvCreateDb("fts_own", sSql & ";CREATE VIRTUAL TABLE f_fts USING fts4(content=""f"", Note, tokenize=unicode61);INSERT INTO f_fts(f_fts) VALUES ('rebuild')" & _
+        ";CREATE VIRTUAL TABLE f_all USING fts4(content=""f"", Code, Name, Note, tokenize=unicode61);INSERT INTO f_all(f_all) VALUES ('rebuild')")
     Set cn = pvOpenConnection(sFile, ReadOnly:=True)
     Set rs = pvOpenFilterTable(cn, adUseServer, adLockReadOnly)
     rs.Filter = "Note LIKE 'MATCH(алфа)'"
     AssertEqual pvGetExpectedSignature(cn, "id % 10 <> 0 AND id % 3 <> 2"), pvGetIdsSignature(rs), "own fts table"
+    '--- FTS4 limits the words to some of its columns one by one
+    For Each vCase In Array( _
+            Array("Note LIKE 'MATCH({Name Note}: name алфа)'", "id % 10 <> 0 AND id % 3 <> 2"), _
+            Array("Note LIKE 'MATCH({Name Code}: name 1)'", "id * 7919 % 2000 = 1 OR id = 1"), _
+            Array("Note LIKE 'MATCH({Name Note}: ""алфа 1"")'", "id = 1"), _
+            Array("Note LIKE 'MATCH({Name Note}: name алф* NOT бета)'", "id % 10 <> 0 AND id % 3 <> 2"), _
+            Array("Note LIKE 'MATCH(*: name 1)'", "id * 7919 % 2000 = 1 OR id = 1 OR (id % 10 <> 0 AND id % 3 = 2 AND id % 7 = 1)"))
+        TraceLog "=== " & FUNC_NAME & " own " & vCase(0)
+        rs.Filter = vCase(0)
+        AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rs), "own " & vCase(0)
+    Next
     AssertEqual 0&, CLng(pvQueryValue(cn, "SELECT count(*) FROM temp.sqlite_master WHERE name LIKE 'osq_fts_%'")), "no temp index"
     rs.Close
     cn.Close
@@ -1835,6 +1862,15 @@ Private Function pvQueryValue(cn As ADODB.Connection, sSql As String) As Variant
     Set rs = cn.Execute(sSql)
     pvQueryValue = rs.Fields(0).Value
     rs.Close
+End Function
+
+Private Function pvFilterError(rs As ADODB.Recordset, sFilter As String) As String
+    On Error GoTo EH
+    rs.Filter = sFilter
+    Exit Function
+EH:
+    pvFilterError = "&H" & Hex$(Err.Number) & " " & Err.Description
+    TestLog "  expected error: " & pvFilterError
 End Function
 
 Private Function pvUpdateError(rs As ADODB.Recordset) As String

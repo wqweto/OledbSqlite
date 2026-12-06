@@ -337,20 +337,55 @@ Friend Function frGetColumnExpr(ByVal lOrdinal As Long) As String
     End If
 End Function
 
-'--- condition on column lOrdinal matching the FTS query in parameter sParam, through an FTS table of the
-'--- database for a base table or a temp index (a snapshot has no base table and does not change)
-Friend Function frGetMatchExpr(ByVal lOrdinal As Long, sParam As String) As String
+'--- ordinal of the column named sName, 0 when there is none
+Friend Function frFindColumn(sName As String) As Long
+    Dim lIdx            As Long
+
+    For lIdx = 0 To m_lColumnCount - m_lHiddenCount - 1
+        If StrComp(m_aColumns(lIdx).Name, sName, vbTextCompare) = 0 Then
+            frFindColumn = lIdx + 1
+            Exit Function
+        End If
+    Next
+End Function
+
+'--- condition on the rows with the words of FTS query sQuery (rewritten for the index, bound to parameter sParam) in any of lCount
+'--- columns aOrdinals, through FTS tables of the database for a base table or a temp index (a snapshot does not change)
+Friend Function frGetMatchExpr(aOrdinals() As Long, ByVal lCount As Long, sQuery As String, sParam As String) As String
     Dim sSchema         As String
     Dim sTable          As String
     Dim bTrack          As Boolean
+    Dim aNames()        As String
+    Dim aExprs()        As String
+    Dim lIdx            As Long
+    Dim aWanted()       As Long
 
     If LenB(m_sSnapshotSql) = 0 Then
         sSchema = m_sSchemaName
         sTable = m_sTableName
         bTrack = Not m_oSession.frDataSource.frIsReadOnly
     End If
-    frGetMatchExpr = m_oSession.frDataSource.frFts.frGetMatchExpr(sSchema, sTable, m_sTableSql, m_sRowid, m_aColumns(lOrdinal - 1).Name, frGetColumnExpr(lOrdinal), bTrack, sParam)
+    ReDim aNames(0 To m_lColumnCount) As String
+    ReDim aExprs(0 To m_lColumnCount) As String
+    For lIdx = 0 To m_lColumnCount - 1
+        Select Case m_aColumnTypes(lIdx + 1)
+        Case DBTYPE_WSTR, DBTYPE_STR, DBTYPE_BSTR
+            aNames(lIdx) = m_aColumns(lIdx).Name
+            aExprs(lIdx) = frGetColumnExpr(lIdx + 1)
+        End Select
+    Next
+    ReDim aWanted(0 To lCount) As Long
+    For lIdx = 0 To lCount - 1
+        aWanted(lIdx) = aOrdinals(lIdx) - 1
+    Next
+    frGetMatchExpr = m_oSession.frDataSource.frFts.frGetMatchExpr(sSchema, sTable, m_sTableSql, m_sRowid, aNames, aExprs, m_lColumnCount, aWanted, lCount, _
+        bTrack, sQuery, sParam)
 End Function
+
+'--- recreates or refills the temp full-text index of the table gone away or stale since a filter was set
+Friend Sub frRefreshFts()
+    m_oSession.frDataSource.frFts.frRefreshIndex m_sTableSql
+End Sub
 
 '--- chapter of the rows matching sWhere (all rows when empty) in the order of sOrderBy, keyset order when empty,
 '--- limited to the rows of chapter hSource and in its order when there is no sOrderBy
