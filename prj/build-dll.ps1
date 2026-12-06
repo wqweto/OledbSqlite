@@ -1,7 +1,7 @@
 param(
     [int]$TimeoutSec = 600
 )
-# Builds prj\OledbSqlite.vbp twice: bin\OledbSqlite-static.dll with SQLite linked in from bin\cobj\*.cobj and
+# Builds prj\OledbSqlite.vbp twice: bin\OledbSqlite-static.dll with SQLite linked in from cobj\*.cobj and
 # bin\OledbSqlite.dll on winsqlite3.dll. VB6 /make skips the LinkBefore=replace_cobj.bat step of the IDE linker
 # add-in, so for the static one a background job swaps the objects of the sqlite3win32 modules with the cobj ones as
 # soon as VB writes them, before LINK runs. /make registers the DLL it builds, so the registration ends up on the
@@ -40,14 +40,14 @@ function Invoke-Make {
 
 Remove-Dll $dll
 Remove-Dll $staticDll
-#--- static: SQLite of bin\cobj. VB writes sqlite3win32helper.obj last and LINK starts right after it, so an object that
+#--- static: SQLite of cobj\. VB writes sqlite3win32helper.obj last and LINK starts right after it, so an object that
 #--- is not the cobj (VB still writing it, a copy that lost) is copied over again at once until /make ends
 $job = Start-Job -ArgumentList $bin -ScriptBlock {
     param($bin)
     while ($true) {
         foreach ($name in 'sqlite3win32stubs', 'sqlite3win32helper') {
             $obj = Join-Path $bin "$name.obj"
-            $cobj = Join-Path $bin "cobj\$name.cobj"
+            $cobj = Join-Path $root "cobj\$name.cobj"
             try {
                 if ((Test-Path $obj) -and (Get-Item $obj -ErrorAction Stop).Length -ne (Get-Item $cobj).Length) {
                     Copy-Item $cobj $obj -Force -ErrorAction Stop

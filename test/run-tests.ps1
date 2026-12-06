@@ -18,8 +18,8 @@ param(
 # and runs bin\OledbSqliteTest.exe under cdb: any access violation dumps registers and
 # the x86 stack to bin\cdb.log and fails the run. -PageHeap enables full page heap for
 # the run only. The test results are in bin\testrun.log
-# -Cobj runs on the SQLite of the release DLL: VC98 CL.EXE links bin\cobj\sqlite3win32helper.cobj
-# into bin\cobj\winsqlite3.dll (its stdcall sqlite3_* exports), copied next to the EXE for the run only
+# -Cobj runs on the SQLite of the release DLL: VC98 CL.EXE links cobj\sqlite3win32helper.cobj
+# into cobj\winsqlite3.dll (its stdcall sqlite3_* exports), copied next to the EXE for the run only
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
@@ -66,7 +66,7 @@ if ($FtsBuild) { $cdbArgs += ' /ftsbuild' }
 if ($MemScan) { $cdbArgs += " /memscan:$MemScan" }
 if ($CacheMB) { $cdbArgs += " /cachemb:$CacheMB" }
 if ($PageHeap) { & $gflags /p /enable OledbSqliteTest.exe /full | Out-Null }
-$cobjDir = Join-Path $bin 'cobj'
+$cobjDir = Join-Path $root 'cobj'
 $cobjDll = Join-Path $cobjDir 'winsqlite3.dll'
 $localDll = Join-Path $bin 'winsqlite3.dll'
 if ($Cobj) {

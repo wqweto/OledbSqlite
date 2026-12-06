@@ -1,10 +1,10 @@
 @echo off
-:: builds bin\cobj\sqlite3win32helper.cobj with VS2015 (v140) through osq_sqlite3.c and bin\cobj\sqlite3win32stubs.cobj
+:: builds cobj\sqlite3win32helper.cobj with VS2015 (v140) through osq_sqlite3.c and cobj\sqlite3win32stubs.cobj
 :: with VC98 from VBSQLite's Lib folder (first argument), the VB6 linker links both against the VC98 MSVCRT
 setlocal
 set "lib_dir=%~1"
 if "%lib_dir%"=="" set "lib_dir=C:\Work\Temp\VBSQLite\Lib"
-set "out_dir=%~dp0..\bin\cobj"
+set "out_dir=%~dp0."
 set "work_dir=%TEMP%\osq_cobj_build"
 if not exist "%work_dir%" mkdir "%work_dir%"
 pushd "%work_dir%"

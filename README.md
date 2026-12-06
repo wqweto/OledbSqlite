@@ -263,7 +263,7 @@ Both builds share these IDs. `prj\build-dll.ps1` names the static one `OledbSqli
 Everything is VB6, x86. The code uses `LongPtr` throughout, ready for a later twinBASIC x64 build.
 
 - `typelib\make.cmd` builds the compile-time typelib with the OLE DB interfaces. It is not needed at run time.
-- **Release DLL:** build `prj\OledbSqlite.vbp` in the VB6 IDE with the linker add-in, which replaces the SQLite stub objects with `bin\cobj\*.cobj` (`LinkBefore=replace_cobj.bat`). Alternatively, `prj\build-dll.ps1` builds both `bin\OledbSqlite-static.dll` (embedded SQLite) and `bin\OledbSqlite.dll` (on `winsqlite3.dll`) headless.
+- **Release DLL:** build `prj\OledbSqlite.vbp` in the VB6 IDE with the linker add-in, which replaces the SQLite stub objects with `cobj\*.cobj` (`LinkBefore=bin\replace_cobj.bat`). Alternatively, `prj\build-dll.ps1` builds both `bin\OledbSqlite-static.dll` (embedded SQLite) and `bin\OledbSqlite.dll` (on `winsqlite3.dll`) headless.
 - `cobj\build.bat` rebuilds the SQLite objects from the VBSQLite sources with Visual C++ 2015, compiled to link against VB6's runtime.
 - **Tests:** `test\run-tests.ps1` builds the test EXE and runs it under `cdb`. Add `-Cobj` to run on the embedded SQLite, or `-Trace` for a full OLE DB call trace.
 - **Grid demo:** `test\cg\build-grid.ps1` builds the Janus GridEX demo, `OledbSqliteGrid.exe` and `-static.exe`. Run it with `/meik`, `/cachemb:N` or `/filter:"text"`.
@@ -276,7 +276,7 @@ Everything is VB6, x86. The code uses `LongPtr` throughout, ready for a later tw
 | `src\` | Provider: factory, data source, session, command, rowset, view, accessors, full-text search, SQLite helpers |
 | `prj\` | Release ActiveX DLL project |
 | `typelib\` | OLE DB interfaces typelib (compile time only) |
-| `cobj\`, `bin\cobj\` | Statically linked SQLite objects and how to rebuild them |
+| `cobj\` | Prebuilt SQLite objects for the static build (`*.cobj`) and `build.bat` that rebuilds them |
 | `test\` | Test EXE, data export scripts, GridEX demo (`test\cg\`) |
 | `doc\` | Reference material: OLE DB interfaces, ADO behaviour notes, forum threads |
 

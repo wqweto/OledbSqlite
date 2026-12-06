@@ -1,4 +1,4 @@
-/* VBSQLite's sqlite3win32helper.c built with VS2015 (v140) into bin\cobj\sqlite3win32helper.cobj, an object the VB6
+/* VBSQLite's sqlite3win32helper.c built with VS2015 (v140) into cobj\sqlite3win32helper.cobj, an object the VB6
 ** linker links against the VC98 MSVCRT, see build.bat */
 #include <windows.h>
 #include <time.h>
