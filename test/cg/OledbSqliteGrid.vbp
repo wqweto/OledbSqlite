@@ -59,3 +59,7 @@ Unattended=0
 Retained=0
 ThreadPerObject=0
 MaxNumberOfThreads=1
+
+[VBCompiler]
+LinkSwitches=KERNEL32.LIB /OPT:NOREF /OPT:NOWIN98
+LinkBefore=replace_cobj.bat
