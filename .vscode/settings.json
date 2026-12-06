@@ -9,7 +9,8 @@
     },
     "[vb]": {
         "files.encoding": "windows1251",
-        "files.autoGuessEncoding": false,
+        "files.autoGuessEncoding": true,
+        "files.candidateGuessEncodings": ["utf8", "windows1251"],
         "files.eol": "\r\n"
     }
 }
