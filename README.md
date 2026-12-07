@@ -70,6 +70,19 @@ There is **no registered OLE DB provider**. `SqliteOpenConnection` creates light
   rs.Filter = "Code LIKE 'GLOB(*123)'"                ' ends with 123
   rs.Filter = "Code LIKE 'GLOB(*123|*45*)'"           ' ends with 123 or contains 45
   ```
+- **Temp tables that clean up after themselves.** A server-side recordset opened with `adCmdTableDirect` on a `temp` table whose name starts with `#` drops the table, and the FTS tables over it, when the last recordset on it goes away (`rs.Close` or `Set rs = Nothing`). Recordsets of all ADO connections on the same `hDB` count. Any other table, `main` ones included, does the same with the provider's rowset property `Drop Table On Release`:
+
+  ```vb
+  cn.Execute "CREATE TEMP TABLE ""#report"" AS SELECT ..."
+  rs.Open "#report", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+
+  Set rs = New ADODB.Recordset
+  Set rs.ActiveConnection = cn
+  rs.Properties("Drop Table On Release") = True
+  rs.Open "results", , adOpenKeyset, adLockOptimistic, adCmdTableDirect
+  ```
+
+  The Cursor Engine (`adUseClient`) releases the provider's rowset at the end of `Open`, so there the table goes as soon as its rows are read.
 
 ## Data types
 
@@ -102,7 +115,8 @@ Two SQL functions convert GUIDs inside SQL:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `Data Source` (or `Database`, `Filename`) | (required) | Database file |
+| `Data Source` (or `Database`, `Filename`) | (required without `hDB`) | Database file |
+| `hDB` (or `Database Handle`) | | An open `sqlite3*` to share instead of `Data Source` (decimal, `&H...` or `0x...`), see below |
 | `Mode` | read/write | `Read` opens the file read-only |
 | `CacheSizeMB` | 100 | SQLite page cache. The temp database (snapshots, full-text indexes) gets another 20% |
 | `RowCacheRows` | 1000 | Rows cached by each server-side cursor |
@@ -110,6 +124,14 @@ Two SQL functions convert GUIDs inside SQL:
 | `BusyTimeoutMs` | 5000 | Wait on a database locked by another connection |
 | `TextColumnSize` | 0 | Report `TEXT` columns as `adVarWChar(n)` instead of memo fields |
 | `JournalMode` | (file's own) | `WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY` or `OFF`, set on read/write connections |
+
+`hDB=<sqlite3*>` opens the ADO connection on an SQLite connection that is already open, so both work on the same database connection: they share one transaction, the temp schema and the page cache. The handle can be another connection of ours, read back with `cn.Properties("Database Handle")` (a provider-specific, read-only property), or one opened by other code in the process, from any thread:
+
+```vb
+Set cnSecond = SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
+```
+
+It needs SQLite 3.44 or later. A handle the provider opened closes when the last ADO connection on it goes away; a handle opened by other code is never closed by the provider. The file name and read-only state come from the handle. `CacheSizeMB`, `BusyTimeoutMs` and `JournalMode` change the shared connection only when given in the connection string. `BeginTrans` on one ADO connection starts the transaction of all of them.
 
 `JournalMode=WAL` lets readers and a writer work at the same time: a commit does not wait for open readers, and they keep seeing their snapshot. Use it when, for example, a background job refreshes the cache while a grid reads it. WAL is stored in the database file, so later connections, read-only ones included, open it in WAL until `JournalMode=Delete` turns it back. Keep the default for files on network shares, where WAL does not work, and on read-only media.
 

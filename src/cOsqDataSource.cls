@@ -23,8 +23,8 @@ Attribute VB_Exposed = False
 ' The main page cache gets CacheSizeMB and the on-disk temp store (view
 ' snapshots, temp FTS indexes) a fifth of it. JournalMode applies to
 ' read/write connections only, else the file keeps its mode.
-' DbHandle=<sqlite3*> shares an open connection instead (another cn's
-' DbHandle property or a handle of the same SQLite library, any thread):
+' hDB=<sqlite3*> shares an open connection instead (another cn's
+' Database Handle property or a handle of the same SQLite library, any thread):
 ' file name and read-only come from the handle, the PRAGMA options apply
 ' only when given, the handle closes with the last data source on it and
 ' never when another library opened it (SqliteAddRef/SqliteClose).
@@ -53,6 +53,7 @@ Private Const DEF_ROW_CACHE_ROWS        As Long = 1000
 Private Const DEF_BUSY_TIMEOUT_MS       As Long = 5000
 Private Const STR_JOURNAL_MODES         As String = "|DELETE|TRUNCATE|PERSIST|MEMORY|WAL|OFF|"
 
+
 Private m_lHeaderPtr                As LongPtr
 Private m_oProps                    As cOsqProperties
 Private m_hDb                       As LongPtr
@@ -66,6 +67,7 @@ Private m_sJournalMode              As String
 Private m_oFts                      As cOsqFts
 Private m_bSharedDb                 As Boolean
 Private m_hSharedDb                 As LongPtr
+
 
 '=========================================================================
 ' Error management
@@ -128,6 +130,18 @@ Friend Sub frDropFtsIndexes(sTableSql As String)
     If Not m_oFts Is Nothing Then
         m_oFts.frDropIndexes sTableSql
     End If
+End Sub
+
+'--- the rowset's snapshot and owned table (empty when none) lose an owner, then the drops a reading statement blocked
+'--- before are retried too, called from Class_Terminate of a rowset so no error handler
+Friend Sub frReleaseTableOwners(sSnapshotSql As String, sOwnedSql As String)
+    If LenB(sSnapshotSql) <> 0 Then
+        SqliteReleaseTableOwner m_hDb, sSnapshotSql
+    End If
+    If LenB(sOwnedSql) <> 0 Then
+        SqliteReleaseTableOwner m_hDb, sOwnedSql
+    End If
+    pvDropUnowned
 End Sub
 
 '--- IDBInitialize
@@ -199,7 +213,14 @@ Friend Function frGetProperties(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As L
 End Function
 
 Friend Function frGetPropertyInfo(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As LongPtr, ByVal lInfoSetCountPtr As LongPtr, ByVal lInfoSetsPtr As LongPtr, ByVal lDescBufferPtr As LongPtr) As Long
-    frGetPropertyInfo = m_oProps.frGetPropertyInfo(lIdSetCount, lIdSetsPtr, lInfoSetCountPtr, lInfoSetsPtr, lDescBufferPtr, pvGetSetMask())
+    Dim eMask           As UcsOsqPropSetMask
+
+    eMask = pvGetSetMask()
+    '--- an initialized data source describes the session and rowset properties too (ADO fills Command.Properties from ROWSETALL)
+    If m_hDb <> 0 Then
+        eMask = eMask Or ucsPsmSession Or ucsPsmRowset Or ucsPsmOsqRowset
+    End If
+    frGetPropertyInfo = m_oProps.frGetPropertyInfo(lIdSetCount, lIdSetsPtr, lInfoSetCountPtr, lInfoSetsPtr, lDescBufferPtr, eMask)
 End Function
 
 Friend Function frSetProperties(ByVal lSetCount As Long, ByVal lSetsPtr As LongPtr) As Long
@@ -389,8 +410,19 @@ Private Function pvGetSetMask() As UcsOsqPropSetMask
     End If
 End Function
 
-'--- the temp objects go first, a shared handle stays open for the other data sources on it, no error handler (Class_Terminate)
+'--- the drops of the owned tables include all temp FTS indexes over them, the ones of this data source are forgotten too, no error handler (Class_Terminate)
+Private Sub pvDropUnowned()
+    Dim aTables()       As String
+    Dim lIdx            As Long
+
+    For lIdx = 0 To SqliteDropUnownedTables(m_hDb, aTables) - 1
+        frDropFtsIndexes aTables(lIdx)
+    Next
+End Sub
+
+'--- the temp objects go first, owned tables of rowsets still open on a shared handle stay, no error handler (Class_Terminate)
 Private Sub pvCloseDb()
+    pvDropUnowned
     If Not m_oFts Is Nothing Then
         m_oFts.frDropAll
         Set m_oFts = Nothing
@@ -403,7 +435,10 @@ End Sub
 Private Sub pvParseOptions(sText As String)
     Dim sHandle         As String
 
-    sHandle = GetConnStrOption(sText, "dbhandle")
+    sHandle = Trim$(GetConnStrOption(sText, "hdb|database handle"))
+    If LCase$(Left$(sHandle, 2)) = "0x" Then
+        sHandle = "&H" & Mid$(sHandle, 3) & "&"
+    End If
     m_bSharedDb = (LenB(sHandle) <> 0)
     m_hSharedDb = Val(sHandle)
     m_lCacheSizeMB = pvGetLongOption(sText, "cachesizemb", IIf(m_bSharedDb, 0, DEF_CACHE_SIZE_MB))
@@ -442,6 +477,9 @@ End Function
 Private Sub Class_Initialize()
     Set m_oProps = New cOsqProperties
     InitDataSourceProps m_oProps
+    '--- described by GetPropertyInfo(SESSIONALL/ROWSETALL) only, the set mask keeps them out of Get/SetProperties
+    InitSessionProps m_oProps
+    InitRowsetProps m_oProps
     m_lHeaderPtr = ComCreateObject(ObjPtr(Me), Array(ucsIfcDBInitialize, ucsIfcDBProperties, ucsIfcDBInfo, ucsIfcDBCreateSession, ucsIfcPersist, ucsIfcSupportErrorInfo))
 End Sub
 

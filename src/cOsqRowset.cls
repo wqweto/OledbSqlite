@@ -162,6 +162,7 @@ Private m_aDeleted()                As Long
 Private m_lDeletedCount             As Long
 Private m_bDeferred                 As Boolean
 Private m_sSnapshotSql              As String
+Private m_sOwnedSql                 As String
 Private m_lHiddenCount              As Long
 Private m_bStatic                   As Boolean
 Private m_aStaticValues()           As Variant
@@ -210,6 +211,7 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
     Dim hDb             As LongPtr
     Dim sType           As String
     Dim oRequested      As cOsqProperties
+    Dim sOwnedSql       As String
     Dim bWantChange     As Boolean
     Dim bSnapshot       As Boolean
     Dim lFailed         As Long
@@ -226,7 +228,10 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
     '--- scrolling and changes need a rowid, views and WITHOUT ROWID tables scroll over a read-only snapshot
     Set oRequested = New cOsqProperties
     InitRowsetProps oRequested
-    oRequested.frSetProperties lSetCount, lSetsPtr, ucsPsmRowset
+    oRequested.frSetProperties lSetCount, lSetsPtr, ucsPsmRowset Or ucsPsmOsqRowset
+    If pvIsDropTable(sType, oRequested) Then
+        sOwnedSql = m_sTableSql
+    End If
     bWantChange = (oRequested.frValue(ucsPsRowset, DBPROP_IRowsetChange) = True Or oRequested.frValue(ucsPsRowset, DBPROP_UPDATABILITY) <> 0)
     m_eMode = ucsRsmForward
     If sType = "table" And (bWantChange Or pvNeedsScrolling(oRequested)) Then
@@ -244,7 +249,7 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
     End If
     m_bIndexable = (m_eMode = ucsRsmKeyset And Not bSnapshot)
     pvFixProps
-    hResult = m_oProps.frSetProperties(lSetCount, lSetsPtr, ucsPsmRowset, RequiredFailed:=lFailed)
+    hResult = m_oProps.frSetProperties(lSetCount, lSetsPtr, ucsPsmRowset Or ucsPsmOsqRowset, RequiredFailed:=lFailed)
     If lFailed > 0 Then
         frInitTable = DB_E_ERRORSOCCURRED
         Exit Function
@@ -275,6 +280,10 @@ Friend Function frInitTable(oSession As cOsqSession, sTable As String, ByVal lSe
             End If
         End If
         pvStartForward
+    End If
+    If LenB(sOwnedSql) <> 0 Then
+        SqliteAddTableOwner hDb, sOwnedSql, "DROP TABLE IF EXISTS " & sOwnedSql & m_oSession.frDataSource.frFts.frBuildDropSql(m_sSchemaName, m_sTableName)
+        m_sOwnedSql = sOwnedSql
     End If
     pvCreateHeader
     frInitTable = hResult
@@ -1452,7 +1461,7 @@ End Function
 '--- IRowsetInfo
 
 Friend Function frGetProperties(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As LongPtr, ByVal lSetCountPtr As LongPtr, ByVal lSetsPtr As LongPtr) As Long
-    frGetProperties = m_oProps.frGetProperties(lIdSetCount, lIdSetsPtr, lSetCountPtr, lSetsPtr, ucsPsmRowset)
+    frGetProperties = m_oProps.frGetProperties(lIdSetCount, lIdSetsPtr, lSetCountPtr, lSetsPtr, ucsPsmRowset Or ucsPsmOsqRowset)
 End Function
 
 Friend Function frGetReferencedRowset(ByVal lOrdinal As LongPtr, ByVal lIidPtr As LongPtr, ByVal lRowsetPtr As LongPtr) As Long
@@ -2143,6 +2152,18 @@ Private Function pvSplitName(sName As String, aParts() As String) As Long
     pvSplitName = pvSplitName + 1
 End Function
 
+'--- a table opened with Drop Table On Release or a temp table named #... goes away with its last rowset
+Private Function pvIsDropTable(sType As String, oRequested As cOsqProperties) As Boolean
+    If sType <> "table" Then
+        Exit Function
+    End If
+    If oRequested.frValue(ucsPsOsqRowset, DBPROP_OSQ_DROPTABLE) = True Then
+        pvIsDropTable = True
+    ElseIf StrComp(m_sSchemaName, "temp", vbTextCompare) = 0 Then
+        pvIsDropTable = (Left$(m_sTableName, 1) = "#")
+    End If
+End Function
+
 Private Function pvNeedsScrolling(oRequested As cOsqProperties) As Boolean
     Dim vID             As Variant
 
@@ -2172,6 +2193,7 @@ Private Sub pvCreateSnapshot(ByVal hDb As LongPtr)
     sName = "temp." & QuoteIdentifier("osq_snapshot_" & Hex$(ObjPtr(Me)))
     SqliteExec hDb, "DROP TABLE IF EXISTS " & sName & ";CREATE TABLE " & sName & " (" & sColumns & ")"
     m_sSnapshotSql = sName
+    SqliteAddTableOwner hDb, sName, "DROP TABLE IF EXISTS " & sName
     SqliteExec hDb, "INSERT INTO " & sName & " SELECT * FROM " & m_sTableSql
     m_sTableSql = sName
     Exit Sub
@@ -2198,6 +2220,7 @@ Private Sub pvCopyStatement(ByVal hDb As LongPtr)
     sName = "temp." & QuoteIdentifier("osq_snapshot_" & Hex$(ObjPtr(Me)))
     SqliteExec hDb, "DROP TABLE IF EXISTS " & sName & ";CREATE TABLE " & sName & " (" & sColumns & ")"
     m_sSnapshotSql = sName
+    SqliteAddTableOwner hDb, sName, "DROP TABLE IF EXISTS " & sName
     m_sTableSql = sName
     hInsert = SqlitePrepare(hDb, "INSERT INTO " & sName & " VALUES (" & sValues & ")")
     Do While m_bHasRow
@@ -4250,9 +4273,9 @@ End Sub
 Private Sub Class_Terminate()
     SqliteFinalize m_hStmt
     SqliteFinalize m_hBlockStmt
-    If LenB(m_sSnapshotSql) <> 0 Then
-        m_oSession.frDataSource.frDropFtsIndexes m_sSnapshotSql
-        SqliteExecQuiet m_oSession.frDbHandle, "DROP TABLE IF EXISTS " & m_sSnapshotSql
+    '--- the drop of a snapshot or an owned table a statement still reads blocked is retried by every rowset going away
+    If Not m_oSession Is Nothing Then
+        m_oSession.frDataSource.frReleaseTableOwners m_sSnapshotSql, m_sOwnedSql
     End If
     ComDestroyObject m_lHeaderPtr
 End Sub

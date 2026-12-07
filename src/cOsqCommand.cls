@@ -198,11 +198,11 @@ End Function
 '--- ICommandProperties
 
 Friend Function frGetProperties(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As LongPtr, ByVal lSetCountPtr As LongPtr, ByVal lSetsPtr As LongPtr) As Long
-    frGetProperties = m_oProps.frGetProperties(lIdSetCount, lIdSetsPtr, lSetCountPtr, lSetsPtr, ucsPsmRowset)
+    frGetProperties = m_oProps.frGetProperties(lIdSetCount, lIdSetsPtr, lSetCountPtr, lSetsPtr, ucsPsmRowset Or ucsPsmOsqRowset)
 End Function
 
 Friend Function frSetProperties(ByVal lSetCount As Long, ByVal lSetsPtr As LongPtr) As Long
-    frSetProperties = m_oProps.frSetProperties(lSetCount, lSetsPtr, ucsPsmRowset)
+    frSetProperties = m_oProps.frSetProperties(lSetCount, lSetsPtr, ucsPsmRowset Or ucsPsmOsqRowset)
 End Function
 
 '--- ICommandWithParameters

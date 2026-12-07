@@ -8,7 +8,7 @@ Attribute VB_Name = "mdOsqSqlite"
 ' the file as UTF-8 (URI names allowed) and registers the SQL functions
 ' osq_sortkey(text) (a CompareString sort key, so ORDER BY and comparisons
 ' match ADO's client cursor), osq_guid(x) and osq_guid_str(x). A handle
-' shared through DbHandle keeps its reference count in the client data of
+' shared through hDB keeps its reference count in the client data of
 ' the connection (SQLite 3.44+), not in VB globals which are per thread:
 ' SqliteAddRef counts one more data source, SqliteClose closes a handle
 ' SqliteOpen made on the last release and never closes another library's
@@ -36,6 +36,7 @@ Private Const LNG_CLIENTDATA_VERSION    As Long = 3044000
 Private Const OFS_REFS_COUNT            As Long = 0
 Private Const OFS_REFS_OWNED            As Long = 4
 Private Const LNG_REFS_SIZE             As Long = 8
+Private Const STR_OWNED_TABLE           As String = "temp.osq_owned"
 
 Private m_baSortKey()               As Byte
 Private m_lSortKeySize              As Long
@@ -117,11 +118,11 @@ Public Sub SqliteAddRef(ByVal hDb As LongPtr)
     On Error GoTo EH
     If hDb = 0 Then
         On Error GoTo 0
-        Err.Raise E_INVALIDARG, , "DbHandle is 0"
+        Err.Raise E_INVALIDARG, , "hDB is 0"
     End If
     If Not pvHasClientData() Then
         On Error GoTo 0
-        Err.Raise E_FAIL, , "DbHandle needs SQLite 3.44 or later, this is " & SqliteGetVersion()
+        Err.Raise E_FAIL, , "hDB needs SQLite 3.44 or later, this is " & SqliteGetVersion()
     End If
     lNewPtr = pvAllocRefs(Owned:=False)
     Call stub_sqlite3_mutex_enter(stub_sqlite3_db_mutex(hDb))
@@ -142,14 +143,14 @@ Public Sub SqliteAddRef(ByVal hDb As LongPtr)
     FreeMem lNewPtr
     If lRefsPtr = 0 Then
         On Error GoTo 0
-        Err.Raise E_FAIL, , "Cannot set the client data of DbHandle: " & lResult
+        Err.Raise E_FAIL, , "Cannot set the client data of hDB: " & lResult
     End If
     If Not bOwned And lRefs = 2 Then
         lResult = SqliteRegisterFunctions(hDb)
         If lResult <> SQLITE_OK Then
             SqliteClose hDb
             On Error GoTo 0
-            Err.Raise E_FAIL, , "Cannot register the SQL functions on DbHandle: " & lResult
+            Err.Raise E_FAIL, , "Cannot register the SQL functions on hDB: " & lResult
         End If
     End If
     Exit Sub
@@ -317,15 +318,73 @@ EH:
     RaiseError FUNC_NAME
 End Function
 
-Public Sub SqliteExecQuiet(ByVal hDb As LongPtr, sSql As String)
+Public Function SqliteExecQuiet(ByVal hDb As LongPtr, sSql As String) As Long
     Dim baSql()         As Byte
 
     If hDb = 0 Then
-        Exit Sub
+        SqliteExecQuiet = SQLITE_ERROR
+        Exit Function
     End If
     baSql = ToUtf8Array(sSql)
-    Call stub_sqlite3_exec(hDb, VarPtr(baSql(0)), 0, 0, 0)
+    SqliteExecQuiet = stub_sqlite3_exec(hDb, VarPtr(baSql(0)), 0, 0, 0)
+End Function
+
+'--- sTableSql belongs to the rowsets that add themselves, of any data source on hDb as the registry is a table in its temp schema,
+'--- sDropSql runs when the last one goes away
+Public Sub SqliteAddTableOwner(ByVal hDb As LongPtr, sTableSql As String, sDropSql As String)
+    SqliteExec hDb, "CREATE TABLE IF NOT EXISTS " & STR_OWNED_TABLE & " (table_sql TEXT PRIMARY KEY, drop_sql TEXT, owners INTEGER);" & _
+        "INSERT INTO " & STR_OWNED_TABLE & " VALUES (" & QuoteString(sTableSql) & ", " & QuoteString(sDropSql) & ", 1) " & _
+        "ON CONFLICT (table_sql) DO UPDATE SET owners = owners + 1"
 End Sub
+
+'--- more to drop with sTableSql (a temp FTS index over it), nothing when no rowset owns it
+Public Sub SqliteAddTableDrop(ByVal hDb As LongPtr, sTableSql As String, sDropSql As String)
+    SqliteExecQuiet hDb, "UPDATE " & STR_OWNED_TABLE & " SET drop_sql = drop_sql || " & QuoteString(";" & sDropSql) & " WHERE table_sql = " & QuoteString(sTableSql)
+End Sub
+
+'--- called from Class_Terminate of a rowset so no error handler
+Public Sub SqliteReleaseTableOwner(ByVal hDb As LongPtr, sTableSql As String)
+    SqliteExecQuiet hDb, "UPDATE " & STR_OWNED_TABLE & " SET owners = owners - 1 WHERE table_sql = " & QuoteString(sTableSql)
+End Sub
+
+'--- drops the tables no rowset owns any more and returns them in aTables, a drop a reading statement blocks (SQLITE_LOCKED) stays
+'--- for the next call, under the db mutex for data sources on other threads, no error handler (Class_Terminate)
+Public Function SqliteDropUnownedTables(ByVal hDb As LongPtr, aTables() As String) As Long
+    Dim hStmt           As LongPtr
+    Dim aDrops()        As String
+    Dim lCount          As Long
+    Dim lIdx            As Long
+
+    If hDb = 0 Then
+        Exit Function
+    End If
+    Call stub_sqlite3_mutex_enter(stub_sqlite3_db_mutex(hDb))
+    hStmt = SqliteTryPrepare(hDb, "SELECT table_sql, drop_sql FROM " & STR_OWNED_TABLE & " WHERE owners <= 0")
+    If hStmt <> NULL_PTR Then
+        Do While stub_sqlite3_step(hStmt) = SQLITE_ROW
+            If lCount = 0 Then
+                ReDim aTables(0 To 3) As String
+                ReDim aDrops(0 To 3) As String
+            ElseIf lCount > UBound(aTables) Then
+                ReDim Preserve aTables(0 To 2 * lCount) As String
+                ReDim Preserve aDrops(0 To 2 * lCount) As String
+            End If
+            aTables(lCount) = SqliteColumnText(hStmt, 0)
+            aDrops(lCount) = SqliteColumnText(hStmt, 1)
+            lCount = lCount + 1
+        Loop
+        SqliteFinalize hStmt
+        '--- the reading SELECT is done before any DROP
+        For lIdx = 0 To lCount - 1
+            If SqliteExecQuiet(hDb, aDrops(lIdx)) = SQLITE_OK Then
+                SqliteExecQuiet hDb, "DELETE FROM " & STR_OWNED_TABLE & " WHERE table_sql = " & QuoteString(aTables(lIdx))
+                aTables(SqliteDropUnownedTables) = aTables(lIdx)
+                SqliteDropUnownedTables = SqliteDropUnownedTables + 1
+            End If
+        Next
+    End If
+    Call stub_sqlite3_mutex_leave(stub_sqlite3_db_mutex(hDb))
+End Function
 
 Public Function SqliteQueryValue(ByVal hDb As LongPtr, sSql As String) As Variant
     Const FUNC_NAME     As String = "SqliteQueryValue"

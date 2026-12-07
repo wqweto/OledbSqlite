@@ -20,7 +20,7 @@ Attribute VB_Exposed = False
 ' in, else FTS4), kept in sync with the writes of this connection by temp
 ' triggers and refilled after other connections commit (data_version).
 ' Temp names carry the object address, so data sources sharing a handle
-' (DbHandle) do not collide, and frDropAll removes them on close.
+' (hDB) do not collide, and frDropAll removes them on close.
 ' A query on several columns matches its words in any of them: an FTS5
 ' column filter {c1 c2} : (query), FTS4 terms as in (c1:aaa OR c2:aaa).
 '
@@ -163,6 +163,28 @@ Friend Sub frDropIndexes(sTableSql As String)
         End With
     Next
 End Sub
+
+'--- DROP statements of the FTS tables of sSchema with content=sTable, these go away with the table
+Friend Function frBuildDropSql(sSchema As String, sTable As String) As String
+    Const FUNC_NAME     As String = "frBuildDropSql"
+    Dim hStmt           As LongPtr
+    Dim aFtsColumns()   As String
+    Dim sContentRowid   As String
+    Dim bFts5           As Boolean
+
+    On Error GoTo EH
+    hStmt = SqlitePrepare(m_hDb, "SELECT name, sql FROM " & QuoteIdentifier(sSchema) & ".sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'")
+    Do While SqliteStep(m_hDb, hStmt)
+        If pvParseFtsTable(SqliteColumnText(hStmt, 1), sTable, aFtsColumns, sContentRowid, bFts5) > 0 Then
+            frBuildDropSql = frBuildDropSql & ";DROP TABLE IF EXISTS " & QuoteIdentifier(sSchema) & "." & QuoteIdentifier(SqliteColumnText(hStmt, 0))
+        End If
+    Loop
+    SqliteFinalize hStmt
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
 
 Private Function pvFindIndex(sTableSql As String) As Long
     Dim lIdx            As Long
@@ -656,6 +678,8 @@ Private Sub pvCreateTempIndex(ByVal lIdx As Long)
                 "CREATE TEMP TRIGGER " & QuoteIdentifier(.TempName & "_d") & " AFTER DELETE ON " & .TableSql & " BEGIN " & sDelete & " END;" & _
                 "CREATE TEMP TRIGGER " & QuoteIdentifier(.TempName & "_u") & " AFTER UPDATE ON " & .TableSql & " BEGIN " & sDelete & " " & sInsert & " END"
         End If
+        '--- goes with an owned table whatever data source on the handle drops it
+        SqliteAddTableDrop m_hDb, .TableSql, "DROP TABLE IF EXISTS " & .FtsSql(0)
     End With
     pvFillTempIndex lIdx
 End Sub

@@ -4,6 +4,8 @@
 
 - All VB6 source files are ASCII (cp1251) with CRLF line endings
 - Use only batch or PowerShell scripts and remember to `cd FullPath` before executing any of these
+- Search file content with `rg.exe` (in the repo too), never the Grep tool, `grep`, `awk` or `Select-String`
+- Locate files on disk with `C:\Program Files\Everything\es.exe <name>`, never a recursive `Get-ChildItem`
 
 ## Coding Style for this project
 

@@ -102,6 +102,7 @@ Public Sub Main()
     TestGuidColumns
     TestJournalMode
     TestDbHandle
+    TestDropOnRelease
     TestAsAny
     If pvHasArg(aArgs, "perf") Then
         TestPerformance
@@ -1825,7 +1826,7 @@ EH:
     TestError FUNC_NAME
 End Sub
 
-'--- DbHandle shares the sqlite3* of another connection or of other code, the last of our owners closes only ours
+'--- hDB shares the sqlite3* of another connection or of other code, the last of our owners closes only ours
 Private Sub TestDbHandle()
     Const FUNC_NAME     As String = "TestDbHandle"
     Dim sFile           As String
@@ -1844,10 +1845,10 @@ Private Sub TestDbHandle()
         "INSERT INTO h (Name) VALUES ('beta one'), ('Alpha two'), ('gamma beta'), ('delta')")
     TraceLog "=== " & FUNC_NAME
     Set cn = pvOpenConnection(sFile)
-    vHandle = cn.Properties("DbHandle").Value
-    AssertTrue vHandle <> 0, "DbHandle " & vHandle
-    Set cnShared = pvGetFactory().SqliteOpenConnection("DbHandle=" & vHandle)
-    AssertEqual vHandle, cnShared.Properties("DbHandle").Value, "shared DbHandle"
+    vHandle = cn.Properties("Database Handle").Value
+    AssertTrue vHandle <> 0, "hDB " & vHandle
+    Set cnShared = pvGetFactory().SqliteOpenConnection("Database Handle=" & vHandle)
+    AssertEqual vHandle, cnShared.Properties("Database Handle").Value, "shared Database Handle"
     AssertEqual sFile, cnShared.Properties("Data Source Name").Value, "shared Data Source Name"
     AssertEqual False, cnShared.Properties("Read-Only Data Source").Value, "shared Read-Only Data Source"
     '--- one SQLite connection: the transaction of one is the other's
@@ -1871,28 +1872,125 @@ Private Sub TestDbHandle()
     cnShared.Close
     '--- a read-only handle makes a read-only connection
     Set cn = pvOpenConnection(sFile, ReadOnly:=True)
-    Set cnShared = pvGetFactory().SqliteOpenConnection("DbHandle=" & cn.Properties("DbHandle").Value)
+    Set cnShared = pvGetFactory().SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
     AssertEqual True, cnShared.Properties("Read-Only Data Source").Value, "shared read-only handle"
     cnShared.Close
     cn.Close
     '--- a handle of other code gets the SQL functions while shared and is never closed by us
     baFile = ToUtf8Array(sFile)
     AssertEqual SQLITE_OK, stub_sqlite3_open_v2(VarPtr(baFile(0)), VarPtr(hDb), SQLITE_OPEN_READWRITE, 0), "foreign open"
-    Set cnShared = pvGetFactory().SqliteOpenConnection("DbHandle=&H" & Hex$(hDb))
+    Set cnShared = pvGetFactory().SqliteOpenConnection("hDB=&H" & Hex$(hDb))
     Set rsShared = pvOpenSharedFts(cnShared, "Name LIKE 'MATCH(beta)'", "Name DESC")
     AssertEqual "gamma beta", rsShared!Name.Value, "foreign sorted first row"
     rsShared.Close
+    cnShared.Close
+    Set cnShared = pvGetFactory().SqliteOpenConnection("hDB=0x" & Hex$(hDb))
+    AssertEqual hDb, cnShared.Properties("Database Handle").Value, "hDB in C hex"
     cnShared.Close
     AssertEqual 0, SqliteQueryValue(hDb, "SELECT count(*) FROM temp.sqlite_master"), "foreign temp objects left"
     AssertEqual 0, SqliteQueryValue(hDb, "SELECT count(*) FROM pragma_function_list WHERE name LIKE 'osq%'"), "foreign functions left"
     AssertEqual 5, SqliteQueryValue(hDb, "SELECT count(*) FROM h"), "foreign handle still open"
     AssertEqual SQLITE_OK, stub_sqlite3_close(hDb), "foreign close without our statements"
-    sError = pvOpenError("DbHandle=0")
-    AssertTrue InStr(sError, "DbHandle") > 0, "DbHandle=0: " & sError
+    sError = pvOpenError("hDB=0")
+    AssertTrue InStr(sError, "hDB") > 0, "hDB=0: " & sError
     Exit Sub
 EH:
     TestError FUNC_NAME
 End Sub
+
+'--- a temp table named #... or any table opened with Drop Table On Release goes away with the last rowset on it, its FTS tables too
+Private Sub TestDropOnRelease()
+    Const FUNC_NAME     As String = "TestDropOnRelease"
+    Const STR_REP_SQL   As String = "SELECT count(*) FROM sqlite_temp_master WHERE name LIKE '#rep%' OR name LIKE 'osq_fts%'"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim cmd             As ADODB.Command
+    Dim oProp           As ADODB.Property
+    Dim rs              As ADODB.Recordset
+    Dim rsSecond        As ADODB.Recordset
+    Dim rsReader        As ADODB.Recordset
+    Dim cnShared        As ADODB.Connection
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("droptable", "CREATE TABLE t (id INTEGER PRIMARY KEY, Name TEXT);INSERT INTO t (Name) VALUES ('a'), ('b');" & _
+        "CREATE TABLE ""#keep"" (id INTEGER PRIMARY KEY, Name TEXT);CREATE TABLE dropme (id INTEGER PRIMARY KEY, Name TEXT);" & _
+        "CREATE VIRTUAL TABLE dropme_fts USING fts4(Name, content=dropme)")
+    TraceLog "=== " & FUNC_NAME
+    Set cn = pvOpenConnection(sFile)
+    '--- ADO fills Command.Properties from GetPropertyInfo(ROWSETALL), the provider-specific property included
+    Set cmd = New ADODB.Command
+    Set cmd.ActiveConnection = cn
+    AssertTrue cmd.Properties.Count > 80, "Command.Properties " & cmd.Properties.Count
+    AssertEqual False, cmd.Properties("Drop Table On Release").Value, "Drop Table On Release default"
+    For Each oProp In cn.Properties
+        AssertTrue oProp.Name <> "Drop Table On Release", "no rowset property in Connection.Properties"
+    Next
+    '--- two rowsets on a #table, the second one keeps it
+    cn.Execute "CREATE TEMP TABLE ""#rep"" (id INTEGER PRIMARY KEY, Name TEXT, Memo TEXT);" & _
+        "INSERT INTO ""#rep"" (Name, Memo) VALUES ('one', 'beta one'), ('two', 'alpha two'), ('three', 'gamma beta');" & _
+        "CREATE VIRTUAL TABLE temp.""#rep_fts"" USING fts4(Name, content=""#rep"")", , adExecuteNoRecords
+    Set rs = pvOpenTable(cn, "#rep")
+    Set rsSecond = pvOpenTable(cn, "#rep")
+    rs.Filter = "Memo LIKE 'MATCH(beta)'"
+    AssertEqual 2, rs.RecordCount, "FTS filter on #rep"
+    AssertTrue pvQueryValue(cn, "SELECT count(*) FROM sqlite_temp_master WHERE name LIKE 'osq_fts%' AND type = 'table'") > 0, "temp FTS index built"
+    Set rs = Nothing
+    AssertEqual 1, pvQueryValue(cn, "SELECT count(*) FROM sqlite_temp_master WHERE name = '#rep'"), "#rep kept by the second rowset"
+    Set rsSecond = Nothing
+    AssertEqual 0, pvQueryValue(cn, STR_REP_SQL), "#rep, #rep_fts and the temp FTS index dropped"
+    '--- a statement still reading blocks the drop, the next rowset going away retries it
+    cn.Execute "CREATE TEMP TABLE ""#blocked"" (id INTEGER PRIMARY KEY)", , adExecuteNoRecords
+    Set rs = pvOpenTable(cn, "#blocked")
+    Set rsReader = cn.Execute("SELECT * FROM t")
+    Set rs = Nothing
+    AssertEqual 1, pvQueryValue(cn, "SELECT count(*) FROM sqlite_temp_master WHERE name = '#blocked'"), "#blocked while a statement reads"
+    rsReader.Close
+    Set rsReader = Nothing
+    AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM sqlite_temp_master WHERE name = '#blocked'"), "#blocked dropped on the retry"
+    '--- other tables only with the property, a #table outside temp is no temp table
+    cn.Execute "CREATE TEMP TABLE plain (id INTEGER PRIMARY KEY)", , adExecuteNoRecords
+    Set rs = pvOpenTable(cn, "plain")
+    Set rs = Nothing
+    AssertEqual 1, pvQueryValue(cn, "SELECT count(*) FROM sqlite_temp_master WHERE name = 'plain'"), "plain temp table kept"
+    Set rs = pvOpenTable(cn, "plain", DropTable:=True)
+    AssertEqual True, rs.Properties("Drop Table On Release").Value, "Drop Table On Release on the rowset"
+    Set rs = Nothing
+    AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM sqlite_temp_master WHERE name = 'plain'"), "plain dropped with the property"
+    Set rs = pvOpenTable(cn, "#keep")
+    Set rs = Nothing
+    AssertEqual 1, pvQueryValue(cn, "SELECT count(*) FROM sqlite_master WHERE name = '#keep'"), "#keep in main kept"
+    Set rs = pvOpenTable(cn, "dropme", DropTable:=True)
+    Set rs = Nothing
+    AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM sqlite_master WHERE name LIKE 'dropme%'"), "main table and its FTS dropped with the property"
+    AssertEqual 2, pvQueryValue(cn, "SELECT count(*) FROM t"), "other main table untouched"
+    '--- the owners are counted on the handle, a rowset of another connection on it keeps the table
+    Set cnShared = pvGetFactory().SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
+    cn.Execute "CREATE TEMP TABLE ""#shared"" (id INTEGER PRIMARY KEY, Name TEXT);INSERT INTO ""#shared"" (Name) VALUES ('beta'), ('alpha')", , adExecuteNoRecords
+    Set rs = pvOpenTable(cn, "#shared")
+    Set rsSecond = pvOpenTable(cnShared, "#shared")
+    rsSecond.Filter = "Name LIKE 'MATCH(beta)'"
+    AssertEqual 1, rsSecond.RecordCount, "FTS filter on the shared connection"
+    Set rsSecond = Nothing
+    AssertEqual 1, pvQueryValue(cn, "SELECT count(*) FROM sqlite_temp_master WHERE name = '#shared'"), "#shared kept by the rowset of the other connection"
+    Set rs = Nothing
+    AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM sqlite_temp_master WHERE name = '#shared' OR name LIKE 'osq_fts%'"), "#shared and the FTS index of the other connection dropped"
+    cnShared.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+Private Function pvOpenTable(cn As ADODB.Connection, sTable As String, Optional ByVal DropTable As Boolean) As ADODB.Recordset
+    Set pvOpenTable = New ADODB.Recordset
+    pvOpenTable.CursorLocation = adUseServer
+    Set pvOpenTable.ActiveConnection = cn
+    If DropTable Then
+        pvOpenTable.Properties("Drop Table On Release").Value = True
+    End If
+    pvOpenTable.Open sTable, , adOpenKeyset, adLockOptimistic, adCmdTableDirect
+End Function
+
 
 '--- a typelib void * (As Any) gets the address of the variable for Strings (no ANSI copy as with Declare) and Variants
 Private Sub TestAsAny()
