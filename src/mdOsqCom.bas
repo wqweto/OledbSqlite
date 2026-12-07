@@ -243,12 +243,9 @@ Public Function ComThunkError(sModule As String, sFunction As String) As Long
     ComThunkError = PopComError(PushError, sModule, sFunction)
 End Function
 
-Public Function ComTrace(sMethod As String, ByVal hResult As Long) As Long
-    If TraceEnabled() Then
-        TraceLog sMethod & " -> " & GetHResultName(hResult)
-    End If
-    ComTrace = hResult
-End Function
+Public Sub ComTrace(sMethod As String, ByVal hResult As Long)
+    TraceLog sMethod & " -> " & GetHResultName(hResult)
+End Sub
 
 Public Function ComTraceIdSets(ByVal lCount As Long, ByVal lIdSetsPtr As LongPtr) As String
     Dim uIdSet          As DBPROPIDSET

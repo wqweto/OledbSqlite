@@ -10,10 +10,11 @@ Attribute VB_Name = "mdOsqRowset"
 ' IRowsetIndex and IRowsetCurrentIndex share one for the integrated index.
 ' IRowsetFind is exposed by keyset rowsets.
 '
-' Every thunk is ComTrace(<interface.method>, <owner>.frXxx(...)) with an
-' error handler that turns a VB error into an HRESULT and IErrorInfo
-' (ComThunkError), so no error reaches the consumer's C code and no dialog
-' shows. The owner is found from This through the header of the object.
+' Every thunk calls <owner>.frXxx(...) and, only when TraceEnabled(), logs
+' the result with ComTrace(<interface.method>, hResult), so no trace text is
+' built otherwise. An error handler turns a VB error into an HRESULT and
+' IErrorInfo (ComThunkError), so no error reaches the consumer's C code and
+' no dialog shows. The owner is found from This through the object header.
 '
 '=========================================================================
 Option Explicit
@@ -149,7 +150,10 @@ End Function
 
 Private Function pvRestartPosition(ByVal This As LongPtr, ByVal hReserved As LongPtr) As Long
     On Error GoTo EH
-    pvRestartPosition = ComTrace("IRowset.RestartPosition", pvGetOwner(This).frRestartPosition(hReserved))
+    pvRestartPosition = pvGetOwner(This).frRestartPosition(hReserved)
+    If TraceEnabled() Then
+        ComTrace "IRowset.RestartPosition", pvRestartPosition
+    End If
     Exit Function
 EH:
     pvRestartPosition = ComThunkError(STR_MODULE_NAME, "pvRestartPosition")
@@ -194,7 +198,10 @@ End Function
 
 Private Function pvHash(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal cBookmarks As LongPtr, ByVal rgcbBookmarks As LongPtr, ByVal rgpBookmarks As LongPtr, ByVal rgHashedValues As LongPtr, ByVal rgBookmarkStatus As LongPtr) As Long
     On Error GoTo EH
-    pvHash = ComTrace("IRowsetLocate.Hash(" & cBookmarks & ")", pvGetOwner(This).frHash(hReserved, cBookmarks, rgcbBookmarks, rgpBookmarks, rgHashedValues, rgBookmarkStatus))
+    pvHash = pvGetOwner(This).frHash(hReserved, cBookmarks, rgcbBookmarks, rgpBookmarks, rgHashedValues, rgBookmarkStatus)
+    If TraceEnabled() Then
+        ComTrace "IRowsetLocate.Hash(" & cBookmarks & ")", pvHash
+    End If
     Exit Function
 EH:
     pvHash = ComThunkError(STR_MODULE_NAME, "pvHash")
@@ -217,8 +224,10 @@ End Function
 
 Private Function pvGetRowsAtRatio(ByVal This As LongPtr, ByVal hReserved1 As LongPtr, ByVal hReserved2 As LongPtr, ByVal ulNumerator As LongPtr, ByVal ulDenominator As LongPtr, ByVal cRows As LongPtr, ByVal pcRowsObtained As LongPtr, ByVal prghRows As LongPtr) As Long
     On Error GoTo EH
-    pvGetRowsAtRatio = ComTrace("IRowsetScroll.GetRowsAtRatio(" & ulNumerator & "/" & ulDenominator & ", " & cRows & ")", _
-        pvGetOwner(This).frGetRowsAtRatio(hReserved1, hReserved2, ulNumerator, ulDenominator, cRows, pcRowsObtained, prghRows))
+    pvGetRowsAtRatio = pvGetOwner(This).frGetRowsAtRatio(hReserved1, hReserved2, ulNumerator, ulDenominator, cRows, pcRowsObtained, prghRows)
+    If TraceEnabled() Then
+        ComTrace "IRowsetScroll.GetRowsAtRatio(" & ulNumerator & "/" & ulDenominator & ", " & cRows & ")", pvGetRowsAtRatio
+    End If
     Exit Function
 EH:
     pvGetRowsAtRatio = ComThunkError(STR_MODULE_NAME, "pvGetRowsAtRatio")
@@ -245,7 +254,10 @@ End Function
 
 Private Function pvAddRefAccessor(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pcRefCount As LongPtr) As Long
     On Error GoTo EH
-    pvAddRefAccessor = ComTrace("IAccessor.AddRefAccessor", pvGetOwner(This).frAccessors.frAddRefAccessor(hAccessor, pcRefCount))
+    pvAddRefAccessor = pvGetOwner(This).frAccessors.frAddRefAccessor(hAccessor, pcRefCount)
+    If TraceEnabled() Then
+        ComTrace "IAccessor.AddRefAccessor", pvAddRefAccessor
+    End If
     Exit Function
 EH:
     pvAddRefAccessor = ComThunkError(STR_MODULE_NAME, "pvAddRefAccessor")
@@ -264,7 +276,10 @@ End Function
 
 Private Function pvGetBindings(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pdwAccessorFlags As LongPtr, ByVal pcBindings As LongPtr, ByVal prgBindings As LongPtr) As Long
     On Error GoTo EH
-    pvGetBindings = ComTrace("IAccessor.GetBindings", pvGetOwner(This).frAccessors.frGetBindings(hAccessor, pdwAccessorFlags, pcBindings, prgBindings))
+    pvGetBindings = pvGetOwner(This).frAccessors.frGetBindings(hAccessor, pdwAccessorFlags, pcBindings, prgBindings)
+    If TraceEnabled() Then
+        ComTrace "IAccessor.GetBindings", pvGetBindings
+    End If
     Exit Function
 EH:
     pvGetBindings = ComThunkError(STR_MODULE_NAME, "pvGetBindings")
@@ -272,7 +287,10 @@ End Function
 
 Private Function pvReleaseAccessor(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pcRefCount As LongPtr) As Long
     On Error GoTo EH
-    pvReleaseAccessor = ComTrace("IAccessor.ReleaseAccessor(" & hAccessor & ")", pvGetOwner(This).frAccessors.frReleaseAccessor(hAccessor, pcRefCount))
+    pvReleaseAccessor = pvGetOwner(This).frAccessors.frReleaseAccessor(hAccessor, pcRefCount)
+    If TraceEnabled() Then
+        ComTrace "IAccessor.ReleaseAccessor(" & hAccessor & ")", pvReleaseAccessor
+    End If
     Exit Function
 EH:
     pvReleaseAccessor = ComThunkError(STR_MODULE_NAME, "pvReleaseAccessor")
@@ -284,7 +302,10 @@ End Function
 
 Private Function pvGetColumnInfo(ByVal This As LongPtr, ByVal pcColumns As LongPtr, ByVal prgInfo As LongPtr, ByVal ppStringsBuffer As LongPtr) As Long
     On Error GoTo EH
-    pvGetColumnInfo = ComTrace("IColumnsInfo.GetColumnInfo", pvGetOwner(This).frGetColumnInfo(pcColumns, prgInfo, ppStringsBuffer))
+    pvGetColumnInfo = pvGetOwner(This).frGetColumnInfo(pcColumns, prgInfo, ppStringsBuffer)
+    If TraceEnabled() Then
+        ComTrace "IColumnsInfo.GetColumnInfo", pvGetColumnInfo
+    End If
     Exit Function
 EH:
     pvGetColumnInfo = ComThunkError(STR_MODULE_NAME, "pvGetColumnInfo")
@@ -292,7 +313,10 @@ End Function
 
 Private Function pvMapColumnIDs(ByVal This As LongPtr, ByVal cColumnIDs As LongPtr, ByVal rgColumnIDs As LongPtr, ByVal rgColumns As LongPtr) As Long
     On Error GoTo EH
-    pvMapColumnIDs = ComTrace("IColumnsInfo.MapColumnIDs(" & cColumnIDs & ")", pvGetOwner(This).frMapColumnIDs(cColumnIDs, rgColumnIDs, rgColumns))
+    pvMapColumnIDs = pvGetOwner(This).frMapColumnIDs(cColumnIDs, rgColumnIDs, rgColumns)
+    If TraceEnabled() Then
+        ComTrace "IColumnsInfo.MapColumnIDs(" & cColumnIDs & ")", pvMapColumnIDs
+    End If
     Exit Function
 EH:
     pvMapColumnIDs = ComThunkError(STR_MODULE_NAME, "pvMapColumnIDs")
@@ -304,7 +328,10 @@ End Function
 
 Private Function pvGetAvailableColumns(ByVal This As LongPtr, ByVal pcOptColumns As LongPtr, ByVal prgOptColumns As LongPtr) As Long
     On Error GoTo EH
-    pvGetAvailableColumns = ComTrace("IColumnsRowset.GetAvailableColumns", pvGetOwner(This).frGetAvailableColumns(pcOptColumns, prgOptColumns))
+    pvGetAvailableColumns = pvGetOwner(This).frGetAvailableColumns(pcOptColumns, prgOptColumns)
+    If TraceEnabled() Then
+        ComTrace "IColumnsRowset.GetAvailableColumns", pvGetAvailableColumns
+    End If
     Exit Function
 EH:
     pvGetAvailableColumns = ComThunkError(STR_MODULE_NAME, "pvGetAvailableColumns")
@@ -312,8 +339,10 @@ End Function
 
 Private Function pvGetColumnsRowset(ByVal This As LongPtr, ByVal pUnkOuter As LongPtr, ByVal cOptColumns As LongPtr, ByVal rgOptColumns As LongPtr, ByVal riid As LongPtr, ByVal cPropertySets As Long, ByVal rgPropertySets As LongPtr, ByVal ppColRowset As LongPtr) As Long
     On Error GoTo EH
-    pvGetColumnsRowset = ComTrace("IColumnsRowset.GetColumnsRowset(" & cOptColumns & ", " & GetIidName(riid) & ")", _
-        pvGetOwner(This).frGetColumnsRowset(pUnkOuter, cOptColumns, rgOptColumns, riid, cPropertySets, rgPropertySets, ppColRowset))
+    pvGetColumnsRowset = pvGetOwner(This).frGetColumnsRowset(pUnkOuter, cOptColumns, rgOptColumns, riid, cPropertySets, rgPropertySets, ppColRowset)
+    If TraceEnabled() Then
+        ComTrace "IColumnsRowset.GetColumnsRowset(" & cOptColumns & ", " & GetIidName(riid) & ")", pvGetColumnsRowset
+    End If
     Exit Function
 EH:
     pvGetColumnsRowset = ComThunkError(STR_MODULE_NAME, "pvGetColumnsRowset")
@@ -340,8 +369,10 @@ End Function
 
 Private Function pvGetProperties(ByVal This As LongPtr, ByVal cPropertyIDSets As Long, ByVal rgPropertyIDSets As LongPtr, ByVal pcPropertySets As LongPtr, ByVal prgPropertySets As LongPtr) As Long
     On Error GoTo EH
-    pvGetProperties = ComTrace("IRowsetInfo.GetProperties" & ComTraceIdSets(cPropertyIDSets, rgPropertyIDSets), _
-        pvGetOwner(This).frGetProperties(cPropertyIDSets, rgPropertyIDSets, pcPropertySets, prgPropertySets))
+    pvGetProperties = pvGetOwner(This).frGetProperties(cPropertyIDSets, rgPropertyIDSets, pcPropertySets, prgPropertySets)
+    If TraceEnabled() Then
+        ComTrace "IRowsetInfo.GetProperties" & ComTraceIdSets(cPropertyIDSets, rgPropertyIDSets), pvGetProperties
+    End If
     Exit Function
 EH:
     pvGetProperties = ComThunkError(STR_MODULE_NAME, "pvGetProperties")
@@ -349,7 +380,10 @@ End Function
 
 Private Function pvGetReferencedRowset(ByVal This As LongPtr, ByVal iOrdinal As LongPtr, ByVal riid As LongPtr, ByVal ppReferencedRowset As LongPtr) As Long
     On Error GoTo EH
-    pvGetReferencedRowset = ComTrace("IRowsetInfo.GetReferencedRowset(" & iOrdinal & ")", pvGetOwner(This).frGetReferencedRowset(iOrdinal, riid, ppReferencedRowset))
+    pvGetReferencedRowset = pvGetOwner(This).frGetReferencedRowset(iOrdinal, riid, ppReferencedRowset)
+    If TraceEnabled() Then
+        ComTrace "IRowsetInfo.GetReferencedRowset(" & iOrdinal & ")", pvGetReferencedRowset
+    End If
     Exit Function
 EH:
     pvGetReferencedRowset = ComThunkError(STR_MODULE_NAME, "pvGetReferencedRowset")
@@ -357,7 +391,10 @@ End Function
 
 Private Function pvGetSpecification(ByVal This As LongPtr, ByVal riid As LongPtr, ByVal ppSpecification As LongPtr) As Long
     On Error GoTo EH
-    pvGetSpecification = ComTrace("IRowsetInfo.GetSpecification(" & GetIidName(riid) & ")", pvGetOwner(This).frGetSpecification(riid, ppSpecification))
+    pvGetSpecification = pvGetOwner(This).frGetSpecification(riid, ppSpecification)
+    If TraceEnabled() Then
+        ComTrace "IRowsetInfo.GetSpecification(" & GetIidName(riid) & ")", pvGetSpecification
+    End If
     Exit Function
 EH:
     pvGetSpecification = ComThunkError(STR_MODULE_NAME, "pvGetSpecification")
@@ -384,7 +421,10 @@ End Function
 
 Private Function pvDeleteRows(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal cRows As LongPtr, ByVal rghRows As LongPtr, ByVal rgRowStatus As LongPtr) As Long
     On Error GoTo EH
-    pvDeleteRows = ComTrace("IRowsetChange.DeleteRows(" & cRows & ")", pvGetOwner(This).frDeleteRows(hReserved, cRows, rghRows, rgRowStatus))
+    pvDeleteRows = pvGetOwner(This).frDeleteRows(hReserved, cRows, rghRows, rgRowStatus)
+    If TraceEnabled() Then
+        ComTrace "IRowsetChange.DeleteRows(" & cRows & ")", pvDeleteRows
+    End If
     Exit Function
 EH:
     pvDeleteRows = ComThunkError(STR_MODULE_NAME, "pvDeleteRows")
@@ -392,7 +432,10 @@ End Function
 
 Private Function pvSetData(ByVal This As LongPtr, ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal pData As LongPtr) As Long
     On Error GoTo EH
-    pvSetData = ComTrace("IRowsetChange.SetData(row " & hRow & ", acc " & hAccessor & ")", pvGetOwner(This).frSetData(hRow, hAccessor, pData))
+    pvSetData = pvGetOwner(This).frSetData(hRow, hAccessor, pData)
+    If TraceEnabled() Then
+        ComTrace "IRowsetChange.SetData(row " & hRow & ", acc " & hAccessor & ")", pvSetData
+    End If
     Exit Function
 EH:
     pvSetData = ComThunkError(STR_MODULE_NAME, "pvSetData")
@@ -400,7 +443,10 @@ End Function
 
 Private Function pvInsertRow(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal hAccessor As LongPtr, ByVal pData As LongPtr, ByVal phRow As LongPtr) As Long
     On Error GoTo EH
-    pvInsertRow = ComTrace("IRowsetChange.InsertRow(acc " & hAccessor & ")", pvGetOwner(This).frInsertRow(hReserved, hAccessor, pData, phRow))
+    pvInsertRow = pvGetOwner(This).frInsertRow(hReserved, hAccessor, pData, phRow)
+    If TraceEnabled() Then
+        ComTrace "IRowsetChange.InsertRow(acc " & hAccessor & ")", pvInsertRow
+    End If
     Exit Function
 EH:
     pvInsertRow = ComThunkError(STR_MODULE_NAME, "pvInsertRow")
@@ -412,7 +458,10 @@ End Function
 
 Private Function pvGetOriginalData(ByVal This As LongPtr, ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal pData As LongPtr) As Long
     On Error GoTo EH
-    pvGetOriginalData = ComTrace("IRowsetUpdate.GetOriginalData(row " & hRow & ", acc " & hAccessor & ")", pvGetOwner(This).frGetOriginalData(hRow, hAccessor, pData))
+    pvGetOriginalData = pvGetOwner(This).frGetOriginalData(hRow, hAccessor, pData)
+    If TraceEnabled() Then
+        ComTrace "IRowsetUpdate.GetOriginalData(row " & hRow & ", acc " & hAccessor & ")", pvGetOriginalData
+    End If
     Exit Function
 EH:
     pvGetOriginalData = ComThunkError(STR_MODULE_NAME, "pvGetOriginalData")
@@ -420,8 +469,10 @@ End Function
 
 Private Function pvGetPendingRows(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal dwRowStatus As Long, ByVal pcPendingRows As LongPtr, ByVal prgPendingRows As LongPtr, ByVal prgPendingStatus As LongPtr) As Long
     On Error GoTo EH
-    pvGetPendingRows = ComTrace("IRowsetUpdate.GetPendingRows(&H" & Hex$(dwRowStatus) & ")", _
-        pvGetOwner(This).frGetPendingRows(hReserved, dwRowStatus, pcPendingRows, prgPendingRows, prgPendingStatus))
+    pvGetPendingRows = pvGetOwner(This).frGetPendingRows(hReserved, dwRowStatus, pcPendingRows, prgPendingRows, prgPendingStatus)
+    If TraceEnabled() Then
+        ComTrace "IRowsetUpdate.GetPendingRows(&H" & Hex$(dwRowStatus) & ")", pvGetPendingRows
+    End If
     Exit Function
 EH:
     pvGetPendingRows = ComThunkError(STR_MODULE_NAME, "pvGetPendingRows")
@@ -429,7 +480,10 @@ End Function
 
 Private Function pvGetRowStatus(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal cRows As LongPtr, ByVal rghRows As LongPtr, ByVal rgPendingStatus As LongPtr) As Long
     On Error GoTo EH
-    pvGetRowStatus = ComTrace("IRowsetUpdate.GetRowStatus(" & cRows & ")", pvGetOwner(This).frGetRowStatus(hReserved, cRows, rghRows, rgPendingStatus))
+    pvGetRowStatus = pvGetOwner(This).frGetRowStatus(hReserved, cRows, rghRows, rgPendingStatus)
+    If TraceEnabled() Then
+        ComTrace "IRowsetUpdate.GetRowStatus(" & cRows & ")", pvGetRowStatus
+    End If
     Exit Function
 EH:
     pvGetRowStatus = ComThunkError(STR_MODULE_NAME, "pvGetRowStatus")
@@ -437,7 +491,10 @@ End Function
 
 Private Function pvUndo(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal cRows As LongPtr, ByVal rghRows As LongPtr, ByVal pcRowsUndone As LongPtr, ByVal prgRowsUndone As LongPtr, ByVal prgRowStatus As LongPtr) As Long
     On Error GoTo EH
-    pvUndo = ComTrace("IRowsetUpdate.Undo(" & cRows & ")", pvGetOwner(This).frUndo(hReserved, cRows, rghRows, pcRowsUndone, prgRowsUndone, prgRowStatus))
+    pvUndo = pvGetOwner(This).frUndo(hReserved, cRows, rghRows, pcRowsUndone, prgRowsUndone, prgRowStatus)
+    If TraceEnabled() Then
+        ComTrace "IRowsetUpdate.Undo(" & cRows & ")", pvUndo
+    End If
     Exit Function
 EH:
     pvUndo = ComThunkError(STR_MODULE_NAME, "pvUndo")
@@ -445,7 +502,10 @@ End Function
 
 Private Function pvUpdate(ByVal This As LongPtr, ByVal hReserved As LongPtr, ByVal cRows As LongPtr, ByVal rghRows As LongPtr, ByVal pcRows As LongPtr, ByVal prgRows As LongPtr, ByVal prgRowStatus As LongPtr) As Long
     On Error GoTo EH
-    pvUpdate = ComTrace("IRowsetUpdate.Update(" & cRows & ")", pvGetOwner(This).frUpdate(hReserved, cRows, rghRows, pcRows, prgRows, prgRowStatus))
+    pvUpdate = pvGetOwner(This).frUpdate(hReserved, cRows, rghRows, pcRows, prgRows, prgRowStatus)
+    If TraceEnabled() Then
+        ComTrace "IRowsetUpdate.Update(" & cRows & ")", pvUpdate
+    End If
     Exit Function
 EH:
     pvUpdate = ComThunkError(STR_MODULE_NAME, "pvUpdate")
@@ -459,8 +519,10 @@ Private Function pvFindNextRow(ByVal This As LongPtr, ByVal hChapter As LongPtr,
             ByVal cbBookmark As LongPtr, ByVal pBookmark As LongPtr, ByVal lRowsOffset As LongPtr, ByVal cRows As LongPtr, ByVal pcRowsObtained As LongPtr, _
             ByVal prghRows As LongPtr) As Long
     On Error GoTo EH
-    pvFindNextRow = ComTrace("IRowsetFind.FindNextRow(chap " & hChapter & ", op " & CompareOp & ", bmk " & cbBookmark & ", offset " & lRowsOffset & ", " & cRows & ")", _
-        pvGetOwner(This).frFindNextRow(hChapter, hAccessor, pFindValue, CompareOp, cbBookmark, pBookmark, lRowsOffset, cRows, pcRowsObtained, prghRows))
+    pvFindNextRow = pvGetOwner(This).frFindNextRow(hChapter, hAccessor, pFindValue, CompareOp, cbBookmark, pBookmark, lRowsOffset, cRows, pcRowsObtained, prghRows)
+    If TraceEnabled() Then
+        ComTrace "IRowsetFind.FindNextRow(chap " & hChapter & ", op " & CompareOp & ", bmk " & cbBookmark & ", offset " & lRowsOffset & ", " & cRows & ")", pvFindNextRow
+    End If
     Exit Function
 EH:
     pvFindNextRow = ComThunkError(STR_MODULE_NAME, "pvFindNextRow")
@@ -472,7 +534,10 @@ End Function
 
 Private Function pvGetVisibleData(ByVal This As LongPtr, ByVal hRow As LongPtr, ByVal hAccessor As LongPtr, ByVal pData As LongPtr) As Long
     On Error GoTo EH
-    pvGetVisibleData = ComTrace("IRowsetResynch.GetVisibleData(row " & hRow & ", acc " & hAccessor & ")", pvGetOwner(This).frGetVisibleData(hRow, hAccessor, pData))
+    pvGetVisibleData = pvGetOwner(This).frGetVisibleData(hRow, hAccessor, pData)
+    If TraceEnabled() Then
+        ComTrace "IRowsetResynch.GetVisibleData(row " & hRow & ", acc " & hAccessor & ")", pvGetVisibleData
+    End If
     Exit Function
 EH:
     pvGetVisibleData = ComThunkError(STR_MODULE_NAME, "pvGetVisibleData")
@@ -480,7 +545,10 @@ End Function
 
 Private Function pvResynchRows(ByVal This As LongPtr, ByVal cRows As LongPtr, ByVal rghRows As LongPtr, ByVal pcRowsResynched As LongPtr, ByVal prghRowsResynched As LongPtr, ByVal prgRowStatus As LongPtr) As Long
     On Error GoTo EH
-    pvResynchRows = ComTrace("IRowsetResynch.ResynchRows(" & cRows & ")", pvGetOwner(This).frResynchRows(cRows, rghRows, pcRowsResynched, prghRowsResynched, prgRowStatus))
+    pvResynchRows = pvGetOwner(This).frResynchRows(cRows, rghRows, pcRowsResynched, prghRowsResynched, prgRowStatus)
+    If TraceEnabled() Then
+        ComTrace "IRowsetResynch.ResynchRows(" & cRows & ")", pvResynchRows
+    End If
     Exit Function
 EH:
     pvResynchRows = ComThunkError(STR_MODULE_NAME, "pvResynchRows")
@@ -492,7 +560,10 @@ End Function
 
 Private Function pvGetIndexInfo(ByVal This As LongPtr, ByVal pcKeyColumns As LongPtr, ByVal prgIndexColumnDesc As LongPtr, ByVal pcIndexPropertySets As LongPtr, ByVal prgIndexPropertySets As LongPtr) As Long
     On Error GoTo EH
-    pvGetIndexInfo = ComTrace("IRowsetIndex.GetIndexInfo", pvGetOwner(This).frGetIndexInfo(pcKeyColumns, prgIndexColumnDesc, pcIndexPropertySets, prgIndexPropertySets))
+    pvGetIndexInfo = pvGetOwner(This).frGetIndexInfo(pcKeyColumns, prgIndexColumnDesc, pcIndexPropertySets, prgIndexPropertySets)
+    If TraceEnabled() Then
+        ComTrace "IRowsetIndex.GetIndexInfo", pvGetIndexInfo
+    End If
     Exit Function
 EH:
     pvGetIndexInfo = ComThunkError(STR_MODULE_NAME, "pvGetIndexInfo")
@@ -500,7 +571,10 @@ End Function
 
 Private Function pvSeek(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal cKeyValues As LongPtr, ByVal pData As LongPtr, ByVal dwSeekOptions As Long) As Long
     On Error GoTo EH
-    pvSeek = ComTrace("IRowsetIndex.Seek(acc " & hAccessor & ", " & cKeyValues & ", &H" & Hex$(dwSeekOptions) & ")", pvGetOwner(This).frSeek(hAccessor, cKeyValues, pData, dwSeekOptions))
+    pvSeek = pvGetOwner(This).frSeek(hAccessor, cKeyValues, pData, dwSeekOptions)
+    If TraceEnabled() Then
+        ComTrace "IRowsetIndex.Seek(acc " & hAccessor & ", " & cKeyValues & ", &H" & Hex$(dwSeekOptions) & ")", pvSeek
+    End If
     Exit Function
 EH:
     pvSeek = ComThunkError(STR_MODULE_NAME, "pvSeek")
@@ -508,7 +582,10 @@ End Function
 
 Private Function pvSetRange(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal cStartKeyColumns As LongPtr, ByVal pStartData As LongPtr, ByVal cEndKeyColumns As LongPtr, ByVal pEndData As LongPtr, ByVal dwRangeOptions As Long) As Long
     On Error GoTo EH
-    pvSetRange = ComTrace("IRowsetIndex.SetRange(" & cStartKeyColumns & ", " & cEndKeyColumns & ", &H" & Hex$(dwRangeOptions) & ")", E_NOTIMPL)
+    pvSetRange = E_NOTIMPL
+    If TraceEnabled() Then
+        ComTrace "IRowsetIndex.SetRange(" & cStartKeyColumns & ", " & cEndKeyColumns & ", &H" & Hex$(dwRangeOptions) & ")", pvSetRange
+    End If
     Exit Function
 EH:
     pvSetRange = ComThunkError(STR_MODULE_NAME, "pvSetRange")
@@ -516,7 +593,10 @@ End Function
 
 Private Function pvGetIndex(ByVal This As LongPtr, ByVal ppIndexID As LongPtr) As Long
     On Error GoTo EH
-    pvGetIndex = ComTrace("IRowsetCurrentIndex.GetIndex", pvGetOwner(This).frGetIndex(ppIndexID))
+    pvGetIndex = pvGetOwner(This).frGetIndex(ppIndexID)
+    If TraceEnabled() Then
+        ComTrace "IRowsetCurrentIndex.GetIndex", pvGetIndex
+    End If
     Exit Function
 EH:
     pvGetIndex = ComThunkError(STR_MODULE_NAME, "pvGetIndex")
@@ -524,7 +604,10 @@ End Function
 
 Private Function pvSetIndex(ByVal This As LongPtr, ByVal pIndexID As LongPtr) As Long
     On Error GoTo EH
-    pvSetIndex = ComTrace("IRowsetCurrentIndex.SetIndex", pvGetOwner(This).frSetIndex(pIndexID))
+    pvSetIndex = pvGetOwner(This).frSetIndex(pIndexID)
+    If TraceEnabled() Then
+        ComTrace "IRowsetCurrentIndex.SetIndex", pvSetIndex
+    End If
     Exit Function
 EH:
     pvSetIndex = ComThunkError(STR_MODULE_NAME, "pvSetIndex")
@@ -536,7 +619,10 @@ End Function
 
 Private Function pvCreateView(ByVal This As LongPtr, ByVal pUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal ppView As LongPtr) As Long
     On Error GoTo EH
-    pvCreateView = ComTrace("IRowsetView.CreateView(" & GetIidName(riid) & ")", pvGetOwner(This).frCreateView(pUnkOuter, riid, ppView))
+    pvCreateView = pvGetOwner(This).frCreateView(pUnkOuter, riid, ppView)
+    If TraceEnabled() Then
+        ComTrace "IRowsetView.CreateView(" & GetIidName(riid) & ")", pvCreateView
+    End If
     Exit Function
 EH:
     pvCreateView = ComThunkError(STR_MODULE_NAME, "pvCreateView")
@@ -544,7 +630,10 @@ End Function
 
 Private Function pvGetView(ByVal This As LongPtr, ByVal hChapter As LongPtr, ByVal riid As LongPtr, ByVal phChapterSource As LongPtr, ByVal ppView As LongPtr) As Long
     On Error GoTo EH
-    pvGetView = ComTrace("IRowsetView.GetView(ch " & hChapter & ", " & GetIidName(riid) & ")", pvGetOwner(This).frGetView(hChapter, riid, phChapterSource, ppView))
+    pvGetView = pvGetOwner(This).frGetView(hChapter, riid, phChapterSource, ppView)
+    If TraceEnabled() Then
+        ComTrace "IRowsetView.GetView(ch " & hChapter & ", " & GetIidName(riid) & ")", pvGetView
+    End If
     Exit Function
 EH:
     pvGetView = ComThunkError(STR_MODULE_NAME, "pvGetView")
@@ -556,7 +645,10 @@ End Function
 
 Private Function pvAddRefChapter(ByVal This As LongPtr, ByVal hChapter As LongPtr, ByVal pcRefCount As LongPtr) As Long
     On Error GoTo EH
-    pvAddRefChapter = ComTrace("IChapteredRowset.AddRefChapter(ch " & hChapter & ")", pvGetOwner(This).frAddRefChapter(hChapter, pcRefCount))
+    pvAddRefChapter = pvGetOwner(This).frAddRefChapter(hChapter, pcRefCount)
+    If TraceEnabled() Then
+        ComTrace "IChapteredRowset.AddRefChapter(ch " & hChapter & ")", pvAddRefChapter
+    End If
     Exit Function
 EH:
     pvAddRefChapter = ComThunkError(STR_MODULE_NAME, "pvAddRefChapter")
@@ -564,7 +656,10 @@ End Function
 
 Private Function pvReleaseChapter(ByVal This As LongPtr, ByVal hChapter As LongPtr, ByVal pcRefCount As LongPtr) As Long
     On Error GoTo EH
-    pvReleaseChapter = ComTrace("IChapteredRowset.ReleaseChapter(ch " & hChapter & ")", pvGetOwner(This).frReleaseChapter(hChapter, pcRefCount))
+    pvReleaseChapter = pvGetOwner(This).frReleaseChapter(hChapter, pcRefCount)
+    If TraceEnabled() Then
+        ComTrace "IChapteredRowset.ReleaseChapter(ch " & hChapter & ")", pvReleaseChapter
+    End If
     Exit Function
 EH:
     pvReleaseChapter = ComThunkError(STR_MODULE_NAME, "pvReleaseChapter")
@@ -576,7 +671,10 @@ End Function
 
 Private Function pvEnumConnectionPoints(ByVal This As LongPtr, ByVal ppEnum As LongPtr) As Long
     On Error GoTo EH
-    pvEnumConnectionPoints = ComTrace("IConnectionPointContainer.EnumConnectionPoints", pvGetOwner(This).frEnumConnectionPoints(ppEnum))
+    pvEnumConnectionPoints = pvGetOwner(This).frEnumConnectionPoints(ppEnum)
+    If TraceEnabled() Then
+        ComTrace "IConnectionPointContainer.EnumConnectionPoints", pvEnumConnectionPoints
+    End If
     Exit Function
 EH:
     pvEnumConnectionPoints = ComThunkError(STR_MODULE_NAME, "pvEnumConnectionPoints")
@@ -584,7 +682,10 @@ End Function
 
 Private Function pvFindConnectionPoint(ByVal This As LongPtr, ByVal riid As LongPtr, ByVal ppCP As LongPtr) As Long
     On Error GoTo EH
-    pvFindConnectionPoint = ComTrace("IConnectionPointContainer.FindConnectionPoint(" & GetIidName(riid) & ")", pvGetOwner(This).frFindConnectionPoint(riid, ppCP))
+    pvFindConnectionPoint = pvGetOwner(This).frFindConnectionPoint(riid, ppCP)
+    If TraceEnabled() Then
+        ComTrace "IConnectionPointContainer.FindConnectionPoint(" & GetIidName(riid) & ")", pvFindConnectionPoint
+    End If
     Exit Function
 EH:
     pvFindConnectionPoint = ComThunkError(STR_MODULE_NAME, "pvFindConnectionPoint")

@@ -5,6 +5,7 @@ param(
     [switch]$Perf,
     [switch]$ChapterScan,
     [switch]$NameScan,
+    [switch]$TraceBench,
     [switch]$FtsBuild,
     [int]$MemScan = 0,
     [int]$CacheMB = 0,
@@ -60,9 +61,10 @@ $cdbArgs = "-y `"$bin;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`""
 if ($Trace) { $cdbArgs += ' /trace' }
 if ($Perf) { $cdbArgs += ' /perf' }
 # perf runs use the normal heap: a debugger-started process gets the slow debug heap without -hd
-if ($Perf -or $ChapterScan -or $NameScan -or $FtsBuild -or $MemScan) { $cdbArgs = '-hd ' + $cdbArgs }
+if ($Perf -or $ChapterScan -or $NameScan -or $TraceBench -or $FtsBuild -or $MemScan) { $cdbArgs = '-hd ' + $cdbArgs }
 if ($ChapterScan) { $cdbArgs += ' /chapscan' + $(if ($ChapterCase) { ":$ChapterCase" } else { '' }) }
 if ($NameScan) { $cdbArgs += ' /namescan' }
+if ($TraceBench) { $cdbArgs += ' /tracebench' }
 if ($FtsBuild) { $cdbArgs += ' /ftsbuild' }
 if ($MemScan) { $cdbArgs += " /memscan:$MemScan" }
 if ($CacheMB) { $cdbArgs += " /cachemb:$CacheMB" }

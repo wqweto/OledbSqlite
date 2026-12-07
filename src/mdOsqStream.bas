@@ -6,10 +6,11 @@ Attribute VB_Name = "mdOsqStream"
 '
 ' ISequentialStream (Read and Write).
 '
-' Every thunk is ComTrace(<interface.method>, <owner>.frXxx(...)) with an
-' error handler that turns a VB error into an HRESULT and IErrorInfo
-' (ComThunkError), so no error reaches the consumer's C code and no dialog
-' shows. The owner is found from This through the header of the object.
+' Every thunk calls <owner>.frXxx(...) and, only when TraceEnabled(), logs
+' the result with ComTrace(<interface.method>, hResult), so no trace text is
+' built otherwise. An error handler turns a VB error into an HRESULT and
+' IErrorInfo (ComThunkError), so no error reaches the consumer's C code and
+' no dialog shows. The owner is found from This through the object header.
 '
 '=========================================================================
 Option Explicit
@@ -40,7 +41,10 @@ End Function
 
 Private Function pvRead(ByVal This As LongPtr, ByVal pv As LongPtr, ByVal cb As Long, ByVal pcbRead As LongPtr) As Long
     On Error GoTo EH
-    pvRead = ComTrace("ISequentialStream.Read(" & cb & ")", pvGetOwner(This).frRead(pv, cb, pcbRead))
+    pvRead = pvGetOwner(This).frRead(pv, cb, pcbRead)
+    If TraceEnabled() Then
+        ComTrace "ISequentialStream.Read(" & cb & ")", pvRead
+    End If
     Exit Function
 EH:
     pvRead = ComThunkError(STR_MODULE_NAME, "pvRead")
@@ -48,7 +52,10 @@ End Function
 
 Private Function pvWrite(ByVal This As LongPtr, ByVal pv As LongPtr, ByVal cb As Long, ByVal pcbWritten As LongPtr) As Long
     On Error GoTo EH
-    pvWrite = ComTrace("ISequentialStream.Write(" & cb & ")", pvGetOwner(This).frWrite(pv, cb, pcbWritten))
+    pvWrite = pvGetOwner(This).frWrite(pv, cb, pcbWritten)
+    If TraceEnabled() Then
+        ComTrace "ISequentialStream.Write(" & cb & ")", pvWrite
+    End If
     Exit Function
 EH:
     pvWrite = ComThunkError(STR_MODULE_NAME, "pvWrite")

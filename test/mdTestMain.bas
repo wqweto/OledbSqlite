@@ -17,6 +17,8 @@ Private Declare Function GetProcessMemoryInfo Lib "kernel32" Alias "K32GetProces
 Private Declare Function GetCurrentProcess Lib "kernel32" () As LongPtr
 Private Declare Function CommandLineToArgv Lib "shell32" Alias "CommandLineToArgvW" (ByVal lpCmdLine As LongPtr, pNumArgs As Long) As LongPtr
 Private Declare Function LocalFree Lib "kernel32" (ByVal hMem As LongPtr) As LongPtr
+Private Declare Function QueryPerformanceCounter Lib "kernel32" (lpPerformanceCount As Currency) As Long
+Private Declare Function QueryPerformanceFrequency Lib "kernel32" (lpFrequency As Currency) As Long
 
 '=========================================================================
 ' Constants and member variables
@@ -71,6 +73,11 @@ Public Sub Main()
     End If
     If pvHasArg(aArgs, "ftsbuild") Then
         TestFtsBuild
+        TestFinish
+        Exit Sub
+    End If
+    If pvHasArg(aArgs, "tracebench") Then
+        TestTraceBench
         TestFinish
         Exit Sub
     End If
@@ -2061,6 +2068,69 @@ Private Sub TestNameScan()
 EH:
     TestError FUNC_NAME
 End Sub
+
+'--- us/row of the typical MoveFirst/MoveNext loop reading Name on a server keyset, best of 7 passes
+Private Sub TestTraceBench()
+    Const FUNC_NAME     As String = "TestTraceBench"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim vLock           As Variant
+    Dim rs              As ADODB.Recordset
+    Dim dblBest         As Double
+    Dim dblTotal        As Double
+    Dim lPass           As Long
+    Dim dblTime         As Double
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = App.Path & "\test_db2.db"
+    If LenB(Dir$(sFile)) = 0 Then
+        TestLog "  skipped: no " & sFile
+        Exit Sub
+    End If
+    Set cn = pvOpenConnection(sFile)
+    For Each vLock In Array(adLockReadOnly, adLockOptimistic)
+        Set rs = New ADODB.Recordset
+        rs.CursorLocation = adUseServer
+        rs.Open "contragents", cn, adOpenKeyset, vLock, adCmdTableDirect
+        dblBest = 0
+        dblTotal = 0
+        For lPass = 0 To 7
+            dblTime = pvMeasureNameLoop(rs)
+            '--- pass 0 warms the page cache
+            If lPass > 0 Then
+                dblTotal = dblTotal + dblTime
+                If dblBest = 0 Or dblTime < dblBest Then
+                    dblBest = dblTime
+                End If
+            End If
+        Next
+        TestLog "  " & IIf(vLock = adLockReadOnly, "read-only", "optimistic") & ": " & rs.RecordCount & " rows, best " & _
+            Format$(dblBest * 1000000# / rs.RecordCount, "0.000") & ", avg " & Format$(dblTotal / 7 * 1000000# / rs.RecordCount, "0.000") & " us/row"
+        rs.Close
+    Next
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+Private Function pvMeasureNameLoop(rs As ADODB.Recordset) As Double
+    Dim cyFreq          As Currency
+    Dim cyStart         As Currency
+    Dim sData           As String
+    Dim cyEnd           As Currency
+
+    Call QueryPerformanceFrequency(cyFreq)
+    Call QueryPerformanceCounter(cyStart)
+    rs.MoveFirst
+    Do While Not rs.EOF
+        sData = rs!Name.Value
+        rs.MoveNext
+    Loop
+    Call QueryPerformanceCounter(cyEnd)
+    pvMeasureNameLoop = (cyEnd - cyStart) / cyFreq
+End Function
 
 '--- us/row reading the Name column only of rs filtered and sorted: moves alone, MoveFirst/MoveNext twice, GetRows
 Private Function pvMeasureNameScan(rs As ADODB.Recordset, ByVal sFilter As String, ByVal sSort As String) As String

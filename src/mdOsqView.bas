@@ -6,10 +6,11 @@ Attribute VB_Name = "mdOsqView"
 '
 ' IViewChapter, IViewFilter and IViewSort.
 '
-' Every thunk is ComTrace(<interface.method>, <owner>.frXxx(...)) with an
-' error handler that turns a VB error into an HRESULT and IErrorInfo
-' (ComThunkError), so no error reaches the consumer's C code and no dialog
-' shows. The owner is found from This through the header of the object.
+' Every thunk calls <owner>.frXxx(...) and, only when TraceEnabled(), logs
+' the result with ComTrace(<interface.method>, hResult), so no trace text is
+' built otherwise. An error handler turns a VB error into an HRESULT and
+' IErrorInfo (ComThunkError), so no error reaches the consumer's C code and
+' no dialog shows. The owner is found from This through the object header.
 '
 '=========================================================================
 Option Explicit
@@ -55,7 +56,10 @@ End Function
 
 Private Function pvGetSpecification(ByVal This As LongPtr, ByVal riid As LongPtr, ByVal ppRowset As LongPtr) As Long
     On Error GoTo EH
-    pvGetSpecification = ComTrace("IViewChapter.GetSpecification(" & GetIidName(riid) & ")", pvGetOwner(This).frGetSpecification(riid, ppRowset))
+    pvGetSpecification = pvGetOwner(This).frGetSpecification(riid, ppRowset)
+    If TraceEnabled() Then
+        ComTrace "IViewChapter.GetSpecification(" & GetIidName(riid) & ")", pvGetSpecification
+    End If
     Exit Function
 EH:
     pvGetSpecification = ComThunkError(STR_MODULE_NAME, "pvGetSpecification")
@@ -78,7 +82,10 @@ End Function
 
 Private Function pvGetFilter(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pcRows As LongPtr, ByVal pCompareOps As LongPtr, ByVal pCriteriaData As LongPtr) As Long
     On Error GoTo EH
-    pvGetFilter = ComTrace("IViewFilter.GetFilter(acc " & hAccessor & ")", pvGetOwner(This).frGetFilter(hAccessor, pcRows, pCompareOps, pCriteriaData))
+    pvGetFilter = pvGetOwner(This).frGetFilter(hAccessor, pcRows, pCompareOps, pCriteriaData)
+    If TraceEnabled() Then
+        ComTrace "IViewFilter.GetFilter(acc " & hAccessor & ")", pvGetFilter
+    End If
     Exit Function
 EH:
     pvGetFilter = ComThunkError(STR_MODULE_NAME, "pvGetFilter")
@@ -86,7 +93,10 @@ End Function
 
 Private Function pvGetFilterBindings(ByVal This As LongPtr, ByVal pcBindings As LongPtr, ByVal prgBindings As LongPtr) As Long
     On Error GoTo EH
-    pvGetFilterBindings = ComTrace("IViewFilter.GetFilterBindings", pvGetOwner(This).frGetFilterBindings(pcBindings, prgBindings))
+    pvGetFilterBindings = pvGetOwner(This).frGetFilterBindings(pcBindings, prgBindings)
+    If TraceEnabled() Then
+        ComTrace "IViewFilter.GetFilterBindings", pvGetFilterBindings
+    End If
     Exit Function
 EH:
     pvGetFilterBindings = ComThunkError(STR_MODULE_NAME, "pvGetFilterBindings")
@@ -94,7 +104,10 @@ End Function
 
 Private Function pvSetFilter(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal cRows As LongPtr, ByVal CompareOps As LongPtr, ByVal pCriteriaData As LongPtr) As Long
     On Error GoTo EH
-    pvSetFilter = ComTrace("IViewFilter.SetFilter(acc " & hAccessor & ", " & cRows & ")", pvGetOwner(This).frSetFilter(hAccessor, cRows, CompareOps, pCriteriaData))
+    pvSetFilter = pvGetOwner(This).frSetFilter(hAccessor, cRows, CompareOps, pCriteriaData)
+    If TraceEnabled() Then
+        ComTrace "IViewFilter.SetFilter(acc " & hAccessor & ", " & cRows & ")", pvSetFilter
+    End If
     Exit Function
 EH:
     pvSetFilter = ComThunkError(STR_MODULE_NAME, "pvSetFilter")
@@ -106,7 +119,10 @@ End Function
 
 Private Function pvGetSortOrder(ByVal This As LongPtr, ByVal pcValues As LongPtr, ByVal prgColumns As LongPtr, ByVal prgOrders As LongPtr) As Long
     On Error GoTo EH
-    pvGetSortOrder = ComTrace("IViewSort.GetSortOrder", pvGetOwner(This).frGetSortOrder(pcValues, prgColumns, prgOrders))
+    pvGetSortOrder = pvGetOwner(This).frGetSortOrder(pcValues, prgColumns, prgOrders)
+    If TraceEnabled() Then
+        ComTrace "IViewSort.GetSortOrder", pvGetSortOrder
+    End If
     Exit Function
 EH:
     pvGetSortOrder = ComThunkError(STR_MODULE_NAME, "pvGetSortOrder")
@@ -114,7 +130,10 @@ End Function
 
 Private Function pvSetSortOrder(ByVal This As LongPtr, ByVal cValues As LongPtr, ByVal rgColumns As LongPtr, ByVal rgOrders As LongPtr) As Long
     On Error GoTo EH
-    pvSetSortOrder = ComTrace("IViewSort.SetSortOrder(" & cValues & ")", pvGetOwner(This).frSetSortOrder(cValues, rgColumns, rgOrders))
+    pvSetSortOrder = pvGetOwner(This).frSetSortOrder(cValues, rgColumns, rgOrders)
+    If TraceEnabled() Then
+        ComTrace "IViewSort.SetSortOrder(" & cValues & ")", pvSetSortOrder
+    End If
     Exit Function
 EH:
     pvSetSortOrder = ComThunkError(STR_MODULE_NAME, "pvSetSortOrder")
@@ -126,7 +145,10 @@ End Function
 
 Private Function pvAddRefAccessor(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pcRefCount As LongPtr) As Long
     On Error GoTo EH
-    pvAddRefAccessor = ComTrace("IAccessor(view).AddRefAccessor", pvGetOwner(This).frAccessors.frAddRefAccessor(hAccessor, pcRefCount))
+    pvAddRefAccessor = pvGetOwner(This).frAccessors.frAddRefAccessor(hAccessor, pcRefCount)
+    If TraceEnabled() Then
+        ComTrace "IAccessor(view).AddRefAccessor", pvAddRefAccessor
+    End If
     Exit Function
 EH:
     pvAddRefAccessor = ComThunkError(STR_MODULE_NAME, "pvAddRefAccessor")
@@ -145,7 +167,10 @@ End Function
 
 Private Function pvGetBindings(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pdwAccessorFlags As LongPtr, ByVal pcBindings As LongPtr, ByVal prgBindings As LongPtr) As Long
     On Error GoTo EH
-    pvGetBindings = ComTrace("IAccessor(view).GetBindings", pvGetOwner(This).frAccessors.frGetBindings(hAccessor, pdwAccessorFlags, pcBindings, prgBindings))
+    pvGetBindings = pvGetOwner(This).frAccessors.frGetBindings(hAccessor, pdwAccessorFlags, pcBindings, prgBindings)
+    If TraceEnabled() Then
+        ComTrace "IAccessor(view).GetBindings", pvGetBindings
+    End If
     Exit Function
 EH:
     pvGetBindings = ComThunkError(STR_MODULE_NAME, "pvGetBindings")
@@ -153,7 +178,10 @@ End Function
 
 Private Function pvReleaseAccessor(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pcRefCount As LongPtr) As Long
     On Error GoTo EH
-    pvReleaseAccessor = ComTrace("IAccessor(view).ReleaseAccessor(" & hAccessor & ")", pvGetOwner(This).frAccessors.frReleaseAccessor(hAccessor, pcRefCount))
+    pvReleaseAccessor = pvGetOwner(This).frAccessors.frReleaseAccessor(hAccessor, pcRefCount)
+    If TraceEnabled() Then
+        ComTrace "IAccessor(view).ReleaseAccessor(" & hAccessor & ")", pvReleaseAccessor
+    End If
     Exit Function
 EH:
     pvReleaseAccessor = ComThunkError(STR_MODULE_NAME, "pvReleaseAccessor")
@@ -165,7 +193,10 @@ End Function
 
 Private Function pvGetColumnInfo(ByVal This As LongPtr, ByVal pcColumns As LongPtr, ByVal prgInfo As LongPtr, ByVal ppStringsBuffer As LongPtr) As Long
     On Error GoTo EH
-    pvGetColumnInfo = ComTrace("IColumnsInfo(view).GetColumnInfo", pvGetOwner(This).frGetColumnInfo(pcColumns, prgInfo, ppStringsBuffer))
+    pvGetColumnInfo = pvGetOwner(This).frGetColumnInfo(pcColumns, prgInfo, ppStringsBuffer)
+    If TraceEnabled() Then
+        ComTrace "IColumnsInfo(view).GetColumnInfo", pvGetColumnInfo
+    End If
     Exit Function
 EH:
     pvGetColumnInfo = ComThunkError(STR_MODULE_NAME, "pvGetColumnInfo")
@@ -173,7 +204,10 @@ End Function
 
 Private Function pvMapColumnIDs(ByVal This As LongPtr, ByVal cColumnIDs As LongPtr, ByVal rgColumnIDs As LongPtr, ByVal rgColumns As LongPtr) As Long
     On Error GoTo EH
-    pvMapColumnIDs = ComTrace("IColumnsInfo(view).MapColumnIDs(" & cColumnIDs & ")", pvGetOwner(This).frMapColumnIDs(cColumnIDs, rgColumnIDs, rgColumns))
+    pvMapColumnIDs = pvGetOwner(This).frMapColumnIDs(cColumnIDs, rgColumnIDs, rgColumns)
+    If TraceEnabled() Then
+        ComTrace "IColumnsInfo(view).MapColumnIDs(" & cColumnIDs & ")", pvMapColumnIDs
+    End If
     Exit Function
 EH:
     pvMapColumnIDs = ComThunkError(STR_MODULE_NAME, "pvMapColumnIDs")

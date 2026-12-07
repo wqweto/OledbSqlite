@@ -7,10 +7,11 @@ Attribute VB_Name = "mdOsqCommand"
 ' ICommand, ICommandText, ICommandProperties, ICommandWithParameters and
 ' ICommandPrepare.
 '
-' Every thunk is ComTrace(<interface.method>, <owner>.frXxx(...)) with an
-' error handler that turns a VB error into an HRESULT and IErrorInfo
-' (ComThunkError), so no error reaches the consumer's C code and no dialog
-' shows. The owner is found from This through the header of the object.
+' Every thunk calls <owner>.frXxx(...) and, only when TraceEnabled(), logs
+' the result with ComTrace(<interface.method>, hResult), so no trace text is
+' built otherwise. An error handler turns a VB error into an HRESULT and
+' IErrorInfo (ComThunkError), so no error reaches the consumer's C code and
+' no dialog shows. The owner is found from This through the object header.
 '
 '=========================================================================
 Option Explicit
@@ -64,7 +65,10 @@ End Function
 
 Private Function pvCancel(ByVal This As LongPtr) As Long
     On Error GoTo EH
-    pvCancel = ComTrace("ICommand.Cancel", pvGetOwner(This).frCancel())
+    pvCancel = pvGetOwner(This).frCancel()
+    If TraceEnabled() Then
+        ComTrace "ICommand.Cancel", pvCancel
+    End If
     Exit Function
 EH:
     pvCancel = ComThunkError(STR_MODULE_NAME, "pvCancel")
@@ -72,7 +76,10 @@ End Function
 
 Private Function pvExecute(ByVal This As LongPtr, ByVal pUnkOuter As LongPtr, ByVal riid As LongPtr, ByVal pParams As LongPtr, ByVal pcRowsAffected As LongPtr, ByVal ppRowset As LongPtr) As Long
     On Error GoTo EH
-    pvExecute = ComTrace("ICommand.Execute(" & GetIidName(riid) & ")", pvGetOwner(This).frExecute(pUnkOuter, riid, pParams, pcRowsAffected, ppRowset))
+    pvExecute = pvGetOwner(This).frExecute(pUnkOuter, riid, pParams, pcRowsAffected, ppRowset)
+    If TraceEnabled() Then
+        ComTrace "ICommand.Execute(" & GetIidName(riid) & ")", pvExecute
+    End If
     Exit Function
 EH:
     pvExecute = ComThunkError(STR_MODULE_NAME, "pvExecute")
@@ -80,7 +87,10 @@ End Function
 
 Private Function pvGetDBSession(ByVal This As LongPtr, ByVal riid As LongPtr, ByVal ppSession As LongPtr) As Long
     On Error GoTo EH
-    pvGetDBSession = ComTrace("ICommand.GetDBSession(" & GetIidName(riid) & ")", pvGetOwner(This).frGetDBSession(riid, ppSession))
+    pvGetDBSession = pvGetOwner(This).frGetDBSession(riid, ppSession)
+    If TraceEnabled() Then
+        ComTrace "ICommand.GetDBSession(" & GetIidName(riid) & ")", pvGetDBSession
+    End If
     Exit Function
 EH:
     pvGetDBSession = ComThunkError(STR_MODULE_NAME, "pvGetDBSession")
@@ -88,7 +98,10 @@ End Function
 
 Private Function pvGetCommandText(ByVal This As LongPtr, ByVal pguidDialect As LongPtr, ByVal ppwszCommand As LongPtr) As Long
     On Error GoTo EH
-    pvGetCommandText = ComTrace("ICommandText.GetCommandText", pvGetOwner(This).frGetCommandText(pguidDialect, ppwszCommand))
+    pvGetCommandText = pvGetOwner(This).frGetCommandText(pguidDialect, ppwszCommand)
+    If TraceEnabled() Then
+        ComTrace "ICommandText.GetCommandText", pvGetCommandText
+    End If
     Exit Function
 EH:
     pvGetCommandText = ComThunkError(STR_MODULE_NAME, "pvGetCommandText")
@@ -96,7 +109,10 @@ End Function
 
 Private Function pvSetCommandText(ByVal This As LongPtr, ByVal rguidDialect As LongPtr, ByVal pwszCommand As LongPtr) As Long
     On Error GoTo EH
-    pvSetCommandText = ComTrace("ICommandText.SetCommandText(" & StrFromPtrW(pwszCommand) & ")", pvGetOwner(This).frSetCommandText(rguidDialect, pwszCommand))
+    pvSetCommandText = pvGetOwner(This).frSetCommandText(rguidDialect, pwszCommand)
+    If TraceEnabled() Then
+        ComTrace "ICommandText.SetCommandText(" & StrFromPtrW(pwszCommand) & ")", pvSetCommandText
+    End If
     Exit Function
 EH:
     pvSetCommandText = ComThunkError(STR_MODULE_NAME, "pvSetCommandText")
@@ -108,8 +124,10 @@ End Function
 
 Private Function pvGetProperties(ByVal This As LongPtr, ByVal cPropertyIDSets As Long, ByVal rgPropertyIDSets As LongPtr, ByVal pcPropertySets As LongPtr, ByVal prgPropertySets As LongPtr) As Long
     On Error GoTo EH
-    pvGetProperties = ComTrace("ICommandProperties.GetProperties" & ComTraceIdSets(cPropertyIDSets, rgPropertyIDSets), _
-        pvGetOwner(This).frGetProperties(cPropertyIDSets, rgPropertyIDSets, pcPropertySets, prgPropertySets))
+    pvGetProperties = pvGetOwner(This).frGetProperties(cPropertyIDSets, rgPropertyIDSets, pcPropertySets, prgPropertySets)
+    If TraceEnabled() Then
+        ComTrace "ICommandProperties.GetProperties" & ComTraceIdSets(cPropertyIDSets, rgPropertyIDSets), pvGetProperties
+    End If
     Exit Function
 EH:
     pvGetProperties = ComThunkError(STR_MODULE_NAME, "pvGetProperties")
@@ -117,7 +135,10 @@ End Function
 
 Private Function pvSetProperties(ByVal This As LongPtr, ByVal cPropertySets As Long, ByVal rgPropertySets As LongPtr) As Long
     On Error GoTo EH
-    pvSetProperties = ComTrace("ICommandProperties.SetProperties", pvGetOwner(This).frSetProperties(cPropertySets, rgPropertySets))
+    pvSetProperties = pvGetOwner(This).frSetProperties(cPropertySets, rgPropertySets)
+    If TraceEnabled() Then
+        ComTrace "ICommandProperties.SetProperties", pvSetProperties
+    End If
     Exit Function
 EH:
     pvSetProperties = ComThunkError(STR_MODULE_NAME, "pvSetProperties")
@@ -129,7 +150,10 @@ End Function
 
 Private Function pvGetParameterInfo(ByVal This As LongPtr, ByVal pcParams As LongPtr, ByVal prgParamInfo As LongPtr, ByVal ppNamesBuffer As LongPtr) As Long
     On Error GoTo EH
-    pvGetParameterInfo = ComTrace("ICommandWithParameters.GetParameterInfo", pvGetOwner(This).frGetParameterInfo(pcParams, prgParamInfo, ppNamesBuffer))
+    pvGetParameterInfo = pvGetOwner(This).frGetParameterInfo(pcParams, prgParamInfo, ppNamesBuffer)
+    If TraceEnabled() Then
+        ComTrace "ICommandWithParameters.GetParameterInfo", pvGetParameterInfo
+    End If
     Exit Function
 EH:
     pvGetParameterInfo = ComThunkError(STR_MODULE_NAME, "pvGetParameterInfo")
@@ -137,7 +161,10 @@ End Function
 
 Private Function pvMapParameterNames(ByVal This As LongPtr, ByVal cParamNames As LongPtr, ByVal rgParamNames As LongPtr, ByVal rgParamOrdinals As LongPtr) As Long
     On Error GoTo EH
-    pvMapParameterNames = ComTrace("ICommandWithParameters.MapParameterNames", pvGetOwner(This).frMapParameterNames(cParamNames, rgParamNames, rgParamOrdinals))
+    pvMapParameterNames = pvGetOwner(This).frMapParameterNames(cParamNames, rgParamNames, rgParamOrdinals)
+    If TraceEnabled() Then
+        ComTrace "ICommandWithParameters.MapParameterNames", pvMapParameterNames
+    End If
     Exit Function
 EH:
     pvMapParameterNames = ComThunkError(STR_MODULE_NAME, "pvMapParameterNames")
@@ -145,7 +172,10 @@ End Function
 
 Private Function pvSetParameterInfo(ByVal This As LongPtr, ByVal cParams As LongPtr, ByVal rgParamOrdinals As LongPtr, ByVal rgParamBindInfo As LongPtr) As Long
     On Error GoTo EH
-    pvSetParameterInfo = ComTrace("ICommandWithParameters.SetParameterInfo(" & cParams & ")", pvGetOwner(This).frSetParameterInfo(cParams, rgParamOrdinals, rgParamBindInfo))
+    pvSetParameterInfo = pvGetOwner(This).frSetParameterInfo(cParams, rgParamOrdinals, rgParamBindInfo)
+    If TraceEnabled() Then
+        ComTrace "ICommandWithParameters.SetParameterInfo(" & cParams & ")", pvSetParameterInfo
+    End If
     Exit Function
 EH:
     pvSetParameterInfo = ComThunkError(STR_MODULE_NAME, "pvSetParameterInfo")
@@ -157,7 +187,10 @@ End Function
 
 Private Function pvPrepare(ByVal This As LongPtr, ByVal cExpectedRuns As Long) As Long
     On Error GoTo EH
-    pvPrepare = ComTrace("ICommandPrepare.Prepare", pvGetOwner(This).frPrepare(cExpectedRuns))
+    pvPrepare = pvGetOwner(This).frPrepare(cExpectedRuns)
+    If TraceEnabled() Then
+        ComTrace "ICommandPrepare.Prepare", pvPrepare
+    End If
     Exit Function
 EH:
     pvPrepare = ComThunkError(STR_MODULE_NAME, "pvPrepare")
@@ -165,7 +198,10 @@ End Function
 
 Private Function pvUnprepare(ByVal This As LongPtr) As Long
     On Error GoTo EH
-    pvUnprepare = ComTrace("ICommandPrepare.Unprepare", pvGetOwner(This).frUnprepare())
+    pvUnprepare = pvGetOwner(This).frUnprepare()
+    If TraceEnabled() Then
+        ComTrace "ICommandPrepare.Unprepare", pvUnprepare
+    End If
     Exit Function
 EH:
     pvUnprepare = ComThunkError(STR_MODULE_NAME, "pvUnprepare")
@@ -177,7 +213,10 @@ End Function
 
 Private Function pvAddRefAccessor(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pcRefCount As LongPtr) As Long
     On Error GoTo EH
-    pvAddRefAccessor = ComTrace("IAccessor(cmd).AddRefAccessor", pvGetOwner(This).frAccessors.frAddRefAccessor(hAccessor, pcRefCount))
+    pvAddRefAccessor = pvGetOwner(This).frAccessors.frAddRefAccessor(hAccessor, pcRefCount)
+    If TraceEnabled() Then
+        ComTrace "IAccessor(cmd).AddRefAccessor", pvAddRefAccessor
+    End If
     Exit Function
 EH:
     pvAddRefAccessor = ComThunkError(STR_MODULE_NAME, "pvAddRefAccessor")
@@ -185,8 +224,10 @@ End Function
 
 Private Function pvCreateAccessor(ByVal This As LongPtr, ByVal dwAccessorFlags As Long, ByVal cBindings As LongPtr, ByVal rgBindings As LongPtr, ByVal cbRowSize As LongPtr, ByVal phAccessor As LongPtr, ByVal rgStatus As LongPtr) As Long
     On Error GoTo EH
-    pvCreateAccessor = ComTrace("IAccessor(cmd).CreateAccessor(&H" & Hex$(dwAccessorFlags) & ", " & cBindings & ")", _
-        pvGetOwner(This).frCreateAccessor(dwAccessorFlags, cBindings, rgBindings, cbRowSize, phAccessor, rgStatus))
+    pvCreateAccessor = pvGetOwner(This).frCreateAccessor(dwAccessorFlags, cBindings, rgBindings, cbRowSize, phAccessor, rgStatus)
+    If TraceEnabled() Then
+        ComTrace "IAccessor(cmd).CreateAccessor(&H" & Hex$(dwAccessorFlags) & ", " & cBindings & ")", pvCreateAccessor
+    End If
     Exit Function
 EH:
     pvCreateAccessor = ComThunkError(STR_MODULE_NAME, "pvCreateAccessor")
@@ -194,7 +235,10 @@ End Function
 
 Private Function pvGetBindings(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pdwAccessorFlags As LongPtr, ByVal pcBindings As LongPtr, ByVal prgBindings As LongPtr) As Long
     On Error GoTo EH
-    pvGetBindings = ComTrace("IAccessor(cmd).GetBindings", pvGetOwner(This).frAccessors.frGetBindings(hAccessor, pdwAccessorFlags, pcBindings, prgBindings))
+    pvGetBindings = pvGetOwner(This).frAccessors.frGetBindings(hAccessor, pdwAccessorFlags, pcBindings, prgBindings)
+    If TraceEnabled() Then
+        ComTrace "IAccessor(cmd).GetBindings", pvGetBindings
+    End If
     Exit Function
 EH:
     pvGetBindings = ComThunkError(STR_MODULE_NAME, "pvGetBindings")
@@ -202,7 +246,10 @@ End Function
 
 Private Function pvReleaseAccessor(ByVal This As LongPtr, ByVal hAccessor As LongPtr, ByVal pcRefCount As LongPtr) As Long
     On Error GoTo EH
-    pvReleaseAccessor = ComTrace("IAccessor(cmd).ReleaseAccessor", pvGetOwner(This).frAccessors.frReleaseAccessor(hAccessor, pcRefCount))
+    pvReleaseAccessor = pvGetOwner(This).frAccessors.frReleaseAccessor(hAccessor, pcRefCount)
+    If TraceEnabled() Then
+        ComTrace "IAccessor(cmd).ReleaseAccessor", pvReleaseAccessor
+    End If
     Exit Function
 EH:
     pvReleaseAccessor = ComThunkError(STR_MODULE_NAME, "pvReleaseAccessor")
@@ -214,7 +261,10 @@ End Function
 
 Private Function pvGetColumnInfo(ByVal This As LongPtr, ByVal pcColumns As LongPtr, ByVal prgInfo As LongPtr, ByVal ppStringsBuffer As LongPtr) As Long
     On Error GoTo EH
-    pvGetColumnInfo = ComTrace("IColumnsInfo(cmd).GetColumnInfo", pvGetOwner(This).frGetColumnInfo(pcColumns, prgInfo, ppStringsBuffer))
+    pvGetColumnInfo = pvGetOwner(This).frGetColumnInfo(pcColumns, prgInfo, ppStringsBuffer)
+    If TraceEnabled() Then
+        ComTrace "IColumnsInfo(cmd).GetColumnInfo", pvGetColumnInfo
+    End If
     Exit Function
 EH:
     pvGetColumnInfo = ComThunkError(STR_MODULE_NAME, "pvGetColumnInfo")
@@ -222,7 +272,10 @@ End Function
 
 Private Function pvMapColumnIDs(ByVal This As LongPtr, ByVal cColumnIDs As LongPtr, ByVal rgColumnIDs As LongPtr, ByVal rgColumns As LongPtr) As Long
     On Error GoTo EH
-    pvMapColumnIDs = ComTrace("IColumnsInfo(cmd).MapColumnIDs", pvGetOwner(This).frMapColumnIDs(cColumnIDs, rgColumnIDs, rgColumns))
+    pvMapColumnIDs = pvGetOwner(This).frMapColumnIDs(cColumnIDs, rgColumnIDs, rgColumns)
+    If TraceEnabled() Then
+        ComTrace "IColumnsInfo(cmd).MapColumnIDs", pvMapColumnIDs
+    End If
     Exit Function
 EH:
     pvMapColumnIDs = ComThunkError(STR_MODULE_NAME, "pvMapColumnIDs")
@@ -234,8 +287,10 @@ End Function
 
 Private Function pvCanConvert(ByVal This As LongPtr, ByVal wFromType As Long, ByVal wToType As Long, ByVal dwConvertFlags As Long) As Long
     On Error GoTo EH
-    pvCanConvert = ComTrace("IConvertType(cmd).CanConvert(" & wFromType & ", " & wToType & ", &H" & Hex$(dwConvertFlags) & ")", _
-        CanConvertType(wFromType, wToType, dwConvertFlags))
+    pvCanConvert = CanConvertType(wFromType, wToType, dwConvertFlags)
+    If TraceEnabled() Then
+        ComTrace "IConvertType(cmd).CanConvert(" & wFromType & ", " & wToType & ", &H" & Hex$(dwConvertFlags) & ")", pvCanConvert
+    End If
     Exit Function
 EH:
     pvCanConvert = ComThunkError(STR_MODULE_NAME, "pvCanConvert")
