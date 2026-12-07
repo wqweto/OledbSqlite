@@ -64,6 +64,9 @@ Private Const STR_MODULE_NAME As String = "cSqliteFactory"
 '   JournalMode     -- PRAGMA journal_mode set on read/write connections i.e. WAL,
 '                      DELETE, TRUNCATE, PERSIST, MEMORY or OFF (default none i.e.
 '                      the file keeps its mode, WAL stays set in the file)
+'   RC6Compat       -- True adds the collations and SQL functions of RC6's
+'                      cConnection (NOCASE, Latin, lower, like, round, the VB
+'                      functions etc.) for databases RC6 made, not with hDB
 '
 ' Example: Data Source="C:\Data\test.db";Mode=Read;CacheSizeMB=200
 '          hDB=12345678 (shares cn.Properties("Database Handle").Value of a cn)

@@ -124,6 +124,7 @@ Two SQL functions convert GUIDs inside SQL:
 | `BusyTimeoutMs` | 5000 | Wait on a database locked by another connection |
 | `TextColumnSize` | 0 | Report `TEXT` columns as `adVarWChar(n)` instead of memo fields |
 | `JournalMode` | (file's own) | `WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY` or `OFF`, set on read/write connections |
+| `RC6Compat` | False | `True` makes SQL behave as in RC6's `cConnection`, see below |
 
 `hDB=<sqlite3*>` opens the ADO connection on an SQLite connection that is already open, so both work on the same database connection: they share one transaction, the temp schema and the page cache. The handle can be another connection of ours, read back with `cn.Properties("Database Handle")` (a provider-specific, read-only property), or one opened by other code in the process, from any thread:
 
@@ -134,6 +135,14 @@ Set cnSecond = SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Va
 It needs SQLite 3.44 or later. A handle the provider opened closes when the last ADO connection on it goes away; a handle opened by other code is never closed by the provider. The file name and read-only state come from the handle. `CacheSizeMB`, `BusyTimeoutMs` and `JournalMode` change the shared connection only when given in the connection string. `BeginTrans` on one ADO connection starts the transaction of all of them.
 
 `JournalMode=WAL` lets readers and a writer work at the same time: a commit does not wait for open readers, and they keep seeing their snapshot. Use it when, for example, a background job refreshes the cache while a grid reads it. WAL is stored in the database file, so later connections, read-only ones included, open it in WAL until `JournalMode=Delete` turns it back. Keep the default for files on network shares, where WAL does not work, and on read-only media.
+
+`RC6Compat=True` is for databases made with RC6 (vbRichClient), whose `cConnection` replaces SQLite's case handling with Unicode-aware versions. An index on a `COLLATE NOCASE` column of such a file is sorted by RC6's rules, so the provider has to use the same ones to find rows in it. With the option the connection gets:
+
+- `NOCASE` that folds all of Unicode with `CharLowerBuffW`, not just ASCII, plus the `Latin` and `Latin_NoCase` collations (invariant locale, accents and symbols ignored);
+- `lower`, `upper` and `LIKE` for all of Unicode. `LIKE` is VB's `Like` without case: `%` and `_` work as `*` and `?`, and `#` and `[a-z]` work too. `LIKE ... ESCAPE` keeps SQLite's own version;
+- banker's `round`, `iif`, and RC6's VB functions: `cdate`, `cshortdate`, `ctime`, `cdbl`, `clng`, `ccur`, `datediff`, `datepart`, `format$`, `instr`, `left$`, `right$`, `mid$`, `lcase$`, `ucase$`, `fix`, `sgn`, `sqr`, `exp`, `log` (natural), `log10`, `pow`, the trigonometric functions, and the `first`/`last(value, sortkey)` aggregates.
+
+Results match RC6's, quirks included. One example is `cdate` of text in the form `yyyy-mm-dd`. `ratcliff` is not provided. RC6's own SQL rewriting in `OpenRecordset` is not done either, because the provider runs the SQL as it is given. The option cannot be combined with `hDB`, because the replaced `NOCASE` could not be put back on a handle that someone else owns.
 
 ## Using it
 

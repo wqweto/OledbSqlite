@@ -2533,6 +2533,14 @@ library OledbSqliteHelper
                     [in] long Src,
                     [in] LONG_PTR DestStr,
                     [in] long Dest);
+        [entry("CompareStringW")]
+        long _stdcall CompareString(
+                    [in] long Locale,
+                    [in] long CmpFlags,
+                    [in] LONG_PTR String1,
+                    [in] long Count1,
+                    [in] LONG_PTR String2,
+                    [in] long Count2);
         [entry("FormatMessageW")]
         long _stdcall FormatMessage(
                     [in] long Flags,
@@ -2649,6 +2657,14 @@ library OledbSqliteHelper
     ]
     module User32
     {
+        [entry("CharLowerBuffW")]
+        long _stdcall CharLowerBuff(
+                    [in] LONG_PTR Str,
+                    [in] long Length);
+        [entry("CharUpperBuffW")]
+        long _stdcall CharUpperBuff(
+                    [in] LONG_PTR Str,
+                    [in] long Length);
         [entry("IsWindowVisible")]
         long _stdcall IsWindowVisible(
                     [in] LONG_PTR Wnd);

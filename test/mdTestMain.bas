@@ -103,6 +103,7 @@ Public Sub Main()
     TestJournalMode
     TestDbHandle
     TestDropOnRelease
+    TestRc6Compat
     TestAsAny
     If pvHasArg(aArgs, "perf") Then
         TestPerformance
@@ -1993,6 +1994,78 @@ End Function
 
 
 '--- a typelib void * (As Any) gets the address of the variable for Strings (no ANSI copy as with Declare) and Variants
+'--- RC6Compat=True answers as RC6's cConnection (values recorded from RC6 with locale-neutral results), off by default
+Private Sub TestRc6Compat()
+    Const FUNC_NAME     As String = "TestRc6Compat"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim vCases          As Variant
+    Dim lIdx            As Long
+    Dim sError          As String
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("rc6compat", "CREATE TABLE n (v TEXT COLLATE NOCASE UNIQUE)")
+    TraceLog "=== " & FUNC_NAME
+    '--- off: the builtins of SQLite
+    Set cn = pvOpenConnection(sFile)
+    AssertEqual "real 3.0", pvEvalExpr(cn, "round(2.5)"), "builtin round"
+    AssertEqual "integer 0", pvEvalExpr(cn, "char(1046) = char(1078) COLLATE NOCASE"), "builtin NOCASE"
+    AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM pragma_collation_list WHERE name = 'Latin'"), "no Latin collation"
+    sError = pvOpenError("hDB=" & cn.Properties("Database Handle").Value & ";RC6Compat=True")
+    AssertTrue InStr(sError, "RC6Compat") > 0, "RC6Compat with hDB: " & sError
+    cn.Close
+    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;RC6Compat=True")
+    vCases = Array( _
+        "'abc' LIKE 'A%'", "integer 1", "'abc' LIKE 'a_c'", "integer 1", "'a1c' LIKE 'a#c'", "integer 1", "'abc' LIKE '[a-c]BC'", "integer 1", "'' LIKE '%'", "integer 0", "NULL LIKE 'a'", "null NULL", "'a' LIKE NULL", "integer 0", "'a%c' LIKE 'a[%]c'", "integer 0", "'b' LIKE '[!a-z]'", "integer 0", "123 LIKE '1%'", "integer 1", _
+        "char(1046, 1072) LIKE char(1078) || '%'", "integer 1", "char(228) LIKE 'a'", "integer 0", "'abc' NOT LIKE 'A%'", "integer 0", "'a[' LIKE 'a['", "ERR Invalid pattern string", "char(1046) LIKE char(1078) ESCAPE 'x'", "integer 0", "lower('ABC' || char(1046))", "text 'abc" & ChrW$(1078) & "'", "upper(x'6162')", "text 'AB'", _
+        "lower(123)", "integer 123", "lcase$(1.5)", "real 1.5", "ucase$(NULL)", "null NULL", "round(2.5)", "real 2.0", "round(3.5)", "real 4.0", "round(-2.5)", "real -2.0", "round(2.675, 2)", "real 2.68", "round(0.125, 2)", "real 0.12", "round('abc')", "real 0.0", "round(1, 2, 3)", "null NULL", "round()", "null NULL", _
+        "round(25, -1)", "ERR Invalid procedure call or argument", "iif(1, 'a', 'b')", "text 'a'", "iif(NULL, 'a', 'b')", "null NULL", "iif('1x', 'a', 'b')", "text 'a'", "iif(0.5, 'a', 'b')", "text 'b'", "iif(4294967296, 'a', 'b')", "text 'b'", "iif(1, x'41', 'b')", "blob X'41'", "cdate('2024-01-02')", "text '2024-01-02 00:00:00'", _
+        "cdate(45000.5)", "text '2023-03-15 12:00:00'", "cdate('13:14:15')", "text '1899-12-30 13:14:15'", "cdate('2024-02-30')", "text '2024-02-30'", "cdate('02.01.2024')", "text '1900-01-01 00:14:24'", "cdate(-1.25)", "text '1899-12-29 06:00:00'", "cdate(NULL)", "null NULL", "cshortdate(45000.5)", "text '2023-03-15'", _
+        "cshortdate('2024-01-02T13:14:15')", "text '2024-01-02T13:14:15'", "ctime(0.5)", "text '12:00:00'", "ctime('abc')", "text '00:00:00'", "cdbl('2024-01-02 12:00:00')", "real 45293.5", "cdbl('13:14:15')", "real 0.5515625", "cdbl('1,5')", "real 1.0", "round(cdbl('99:99:99') * 86400)", "real 362439.0", "cdbl('2024-01-02 ')", "real 2024.0", _
+        "clng(2.5)", "integer 2", "clng(3.5)", "integer 4", "clng('2024-01-02')", "integer 45293", "clng(1e10)", "ERR Overflow", "ccur(1.23456)", "real 1.2346", "ccur('2024-01-02')", "real 2024.0", "datediff('d', '2024-01-01', '2024-03-01')", "real 60.0", "datediff('m', '2024-01-31', '2024-02-01')", "real 1.0", _
+        "datediff('h', 0.5, 1)", "real 12.0", "datediff('d', NULL, '2024-01-01')", "null NULL", "datediff('d', '2024-01-01', NULL)", "real -45292.0", "datediff('d', '2024-01-01')", "null NULL", "datediff('x', '2024-01-01', '2024-01-02')", "ERR Invalid procedure call or argument", "datepart('y', '2024-03-05')", "integer 65", _
+        "datepart('w', '2024-03-05', 2)", "integer 2", "datepart('ww', '2024-12-30', 2, 3)", "integer 53", "datepart('yyyy', '2024-03-05', 1, 1, 1)", "null NULL", "format$(1234.5, '0.000')", "text '1234.500'", "format$('2024-01-02', 'dd.mm.yyyy')", "text '02.01.2024'", "format$('abc', '>')", "text 'ABC'", _
+        "format$('abc', '@@@@@')", "text '  abc'", "format$(-5, '0;(0)')", "text '(5)'", "format$(9223372036854775807)", "text '9223372036854775807'", "format$(1e16)", "text '10000000000000000'", "format$('abc', '0.00')", "text '0.00'", "format$('', '0.00')", "text ''", "format$('2024-13-45', 'yyyy')", "text '2024-13-45'", _
+        "format$(NULL)", "null NULL", "format$(2.5, '0')", "text '3'", "instr('abcabc', 'c')", "integer 3", "instr(4, 'abcabc', 'c')", "integer 6", "instr(1, 'abc', 'B', 1)", "integer 2", "instr(5, 'abc', '')", "integer 5", "instr(NULL, 'a')", "null NULL", "instr(1, 'abc', NULL)", "null NULL", "instr(123123, 3)", "integer 3", _
+        "instr()", "null NULL", "left$(12345, 2)", "text '12'", "left$('abc', NULL)", "text ''", "right$(12.5, 2)", "text '.5'", "left$('abc', -1)", "ERR Invalid procedure call or argument", "mid$('abcdef', 0, 2)", "text 'ab'", "mid$('abcdef', 2, -1)", "text ''", "mid$('abc', 2, 1, 1)", "text 'abc'", "mid$('abcdef', 2)", "text 'bcdef'", _
+        "sgn(-5)", "real -1.0", "sgn('abc')", "real 0.0", "fix(-2.7)", "real -2.0", "sqr(16)", "real 4.0", "pow(2, 10)", "real 1024.0", "pow(NULL, 2)", "null NULL", "pow(2, NULL)", "real 1.0", "log(exp(1))", "real 1.0", "log10(1000)", "real 3.0", "exp(0)", "real 1.0", "exp(710) > 1e308", "integer 1", _
+        "abs(asin(-1) - 4.71238898038469) < 1e-14", "integer 1", "abs(acos(-1) - 3.141592653589793) < 1e-15", "integer 1", "abs(atn(1) * 4 - 3.141592653589793) < 1e-15", "integer 1", "abs(tanh(1) - 0.7615941559557649) < 1e-15", "integer 1", "sqr(-1)", "ERR Sqr() or Sqrt()-Function: Argument out of Range", _
+        "log(0)", "ERR Log()-Function: Argument out of Range", "log10('abc')", "ERR Log10()-Function: Argument out of Range", "asin(2)", "ERR ASin()-Function: Argument out of Range", "acos(2)", "ERR ACos()-Function: Argument out of Range", "pow(-8, 1.0 / 3)", "ERR Invalid procedure call or argument", _
+        "char(1046) = char(1078) COLLATE NOCASE", "integer 1", "char(40000) < 'a' COLLATE NOCASE", "integer 1", "'abc' < 'ABD' COLLATE NOCASE", "integer 1", "'a' = char(228) COLLATE Latin", "integer 1", "'A' = 'a' COLLATE Latin", "integer 0", "'A' = 'a' COLLATE Latin_NoCase", "integer 1", "'a-b' = 'ab' COLLATE Latin", "integer 1")
+    For lIdx = 0 To UBound(vCases) Step 2
+        AssertEqual vCases(lIdx + 1), pvEvalExpr(cn, CStr(vCases(lIdx))), CStr(vCases(lIdx))
+    Next
+    '--- the aggregates take the value at the lowest/highest sort key
+    AssertEqual "2.0 1.0", pvQueryValue(cn, "SELECT quote(first(x, k)) || ' ' || quote(last(x, k)) FROM (SELECT 1 AS x, 3 AS k UNION ALL SELECT 2, 1 UNION ALL SELECT 3, 2)"), "first/last"
+    AssertEqual "1.0 2.0", pvQueryValue(cn, "SELECT quote(first(x, k)) || ' ' || quote(last(x, k)) FROM (SELECT 1 AS x, 0 AS k UNION ALL SELECT 2, 1 UNION ALL SELECT 3, 1)"), "first/last of equal keys"
+    AssertEqual "NULL", pvQueryValue(cn, "SELECT quote(first(x, k)) FROM (SELECT 7 AS x, 1 AS k) WHERE 0"), "first of no rows"
+    sError = pvEvalExpr(cn, "(SELECT first(1))")
+    AssertTrue InStr(sError, "First() needs exactly two parameters") > 0, "first(x): " & sError
+    '--- NOCASE of the UTF-8 file: the unique index takes Cyrillic case as equal, Latin_NoCase sorts accents with their letters
+    cn.Execute "INSERT INTO n VALUES (char(1046))", , adExecuteNoRecords
+    sError = pvExecuteError(cn, "INSERT INTO n VALUES (char(1078))")
+    AssertTrue InStr(sError, "UNIQUE") > 0, "NOCASE unique index: " & sError
+    cn.Execute "CREATE TABLE l (v TEXT COLLATE Latin_NoCase);INSERT INTO l VALUES ('b'), (char(228) || 'x'), ('A'), ('c')", , adExecuteNoRecords
+    AssertEqual "A," & ChrW$(228) & "x,b,c", pvQueryValue(cn, "SELECT group_concat(v, ',') FROM (SELECT v FROM l ORDER BY v)"), "Latin_NoCase order"
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- typeof and quote of sExpr, or ERR and the message
+Private Function pvEvalExpr(cn As ADODB.Connection, sExpr As String) As String
+    Dim rs              As ADODB.Recordset
+
+    On Error GoTo EH
+    Set rs = cn.Execute("SELECT typeof(" & sExpr & ") || ' ' || quote(" & sExpr & ")")
+    pvEvalExpr = rs.Fields(0).Value & vbNullString
+    Exit Function
+EH:
+    pvEvalExpr = "ERR " & Err.Description
+End Function
+
 Private Sub TestAsAny()
     Const FUNC_NAME     As String = "TestAsAny"
     Dim sText           As String

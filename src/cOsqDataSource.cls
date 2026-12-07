@@ -28,6 +28,8 @@ Attribute VB_Exposed = False
 ' file name and read-only come from the handle, the PRAGMA options apply
 ' only when given, the handle closes with the last data source on it and
 ' never when another library opened it (SqliteAddRef/SqliteClose).
+' RC6Compat=True adds the collations and SQL functions of RC6 (mdOsqRc6) to
+' a handle SqliteOpen made, never to a shared one.
 '
 ' DBINIT properties stay writable after Initialize, ADO sets the timeout
 ' and OLE DB services on a wrapped connection. IDBInfo returns SQLite's
@@ -67,6 +69,7 @@ Private m_sJournalMode              As String
 Private m_oFts                      As cOsqFts
 Private m_bSharedDb                 As Boolean
 Private m_hSharedDb                 As LongPtr
+Private m_bRc6Compat                As Boolean
 
 
 '=========================================================================
@@ -149,6 +152,7 @@ End Sub
 Friend Function frInitialize() As Long
     Const FUNC_NAME     As String = "frInitialize"
     Dim sFile           As String
+    Dim lResult         As Long
 
     On Error GoTo EH
     If m_hDb <> 0 Then
@@ -170,6 +174,13 @@ Friend Function frInitialize() As Long
     Else
         sFile = m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_DATASOURCE) & vbNullString
         m_hDb = SqliteOpen(sFile, frIsReadOnly)
+        If m_bRc6Compat Then
+            lResult = Rc6RegisterFunctions(m_hDb)
+            If lResult <> SQLITE_OK Then
+                On Error GoTo 0
+                Err.Raise E_FAIL, , "Cannot register the RC6 functions: " & SqliteGetError(m_hDb, lResult)
+            End If
+        End If
     End If
     '--- a shared handle keeps its settings unless the connection string has them
     If m_lBusyTimeoutMs >= 0 Then
@@ -447,6 +458,12 @@ Private Sub pvParseOptions(sText As String)
     m_lBusyTimeoutMs = pvGetLongOption(sText, "busytimeoutms", IIf(m_bSharedDb, -1, DEF_BUSY_TIMEOUT_MS))
     m_lTextColumnSize = pvGetLongOption(sText, "textcolumnsize", 0)
     m_sJournalMode = UCase$(GetConnStrOption(sText, "journalmode"))
+    m_bRc6Compat = pvGetBoolOption(sText, "rc6compat")
+    '--- the overridden NOCASE of a shared handle could not be restored when the last data source releases it
+    If m_bRc6Compat And m_bSharedDb Then
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "RC6Compat cannot be used with hDB"
+    End If
     If LenB(m_sJournalMode) <> 0 Then
         If InStr(STR_JOURNAL_MODES, "|" & m_sJournalMode & "|") = 0 Or InStr(m_sJournalMode, "|") > 0 Then
             On Error GoTo 0
@@ -464,6 +481,13 @@ Private Function pvGetLongOption(sText As String, sKey As String, ByVal lDefault
     Else
         pvGetLongOption = Val(sValue)
     End If
+End Function
+
+Private Function pvGetBoolOption(sText As String, sKey As String) As Boolean
+    Select Case LCase$(Trim$(GetConnStrOption(sText, sKey)))
+    Case "true", "yes", "1", "-1"
+        pvGetBoolOption = True
+    End Select
 End Function
 
 Private Function pvGetStrLen(ByVal lPtr As LongPtr) As Long
