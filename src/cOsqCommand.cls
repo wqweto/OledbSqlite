@@ -531,9 +531,7 @@ Private Sub pvBindParams(ByVal hStmt As LongPtr, uParams As DBPARAMS, ByVal lSet
                 On Error GoTo 0
                 Err.Raise DB_E_ERRORSOCCURRED, , "Cannot convert the value of parameter " & uBinding.iOrdinal
             End If
-            If pvIsGuidParam(uBinding) Then
-                vValue = GetGuidBindValue(vValue)
-            End If
+            vValue = GetColumnBindValue(vValue, pvGetParamType(uBinding))
             lResult = SqliteBindVariant(hStmt, lStmtIndex, vValue)
             If lResult <> SQLITE_OK Then
                 On Error GoTo 0
@@ -543,12 +541,16 @@ Private Sub pvBindParams(ByVal hStmt As LongPtr, uParams As DBPARAMS, ByVal lSet
     Next
 End Sub
 
-'--- bound or declared (SetParameterInfo) as DBTYPE_GUID, its GUID text binds as the 16-byte blob of GUID columns
-Private Function pvIsGuidParam(uBinding As DBBINDING) As Boolean
-    If ((uBinding.wType And &HFFFF&) And Not DBTYPE_BYREF) = DBTYPE_GUID Then
-        pvIsGuidParam = True
-    ElseIf uBinding.iOrdinal >= 1 And uBinding.iOrdinal <= m_lParamCount Then
-        pvIsGuidParam = (GetTypeFromName(m_aParams(uBinding.iOrdinal - 1).TypeName) = DBTYPE_GUID)
+'--- type bound or declared (SetParameterInfo), GUID text binds as the 16-byte blob of GUID columns,
+'--- DBDATE and DBTIME values as the text of SHORTDATE and TIME columns
+Private Function pvGetParamType(uBinding As DBBINDING) As Long
+    pvGetParamType = (uBinding.wType And &HFFFF&) And Not DBTYPE_BYREF
+    Select Case pvGetParamType
+    Case DBTYPE_GUID, DBTYPE_DATE, DBTYPE_DBDATE, DBTYPE_DBTIME, DBTYPE_DBTIMESTAMP
+        Exit Function
+    End Select
+    If uBinding.iOrdinal >= 1 And uBinding.iOrdinal <= m_lParamCount Then
+        pvGetParamType = GetTypeFromName(m_aParams(uBinding.iOrdinal - 1).TypeName)
     End If
 End Function
 

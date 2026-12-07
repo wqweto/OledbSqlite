@@ -230,6 +230,10 @@ Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal 
         pvSetColumn uCol, DBTYPE_GUID, 16, 0
     ElseIf pvHasAny(sDecl, "BIGINT|INT64|INT8|UNSIGNED BIG INT") Then
         pvSetColumn uCol, DBTYPE_I8, 8, 19
+    ElseIf pvHasAny(sDecl, "SHORTDATE") Then
+        pvSetColumn uCol, DBTYPE_DBDATE, 6, 0
+    ElseIf pvHasAny(sDecl, "TIME") And Not pvHasAny(sDecl, "DATE|STAMP") Then
+        pvSetColumn uCol, DBTYPE_DBTIME, 6, 0
     ElseIf pvHasAny(sDecl, "DATE|TIME") Then
         pvSetColumn uCol, DBTYPE_DATE, 8, 0
     ElseIf pvHasAny(sDecl, "BOOL|BIT") Then
@@ -438,17 +442,31 @@ Public Function ParseIsoDate(sText As String) As Variant
     End If
 End Function
 
-'--- value bound for a GUID column: GUID text becomes its 16-byte blob, other values stay as they are
-Public Function GetGuidBindValue(vValue As Variant) As Variant
+'--- value bound for a column of lDbType: GUID text becomes its 16-byte blob, dates of DBDATE and DBTIME columns
+'--- their yyyy-mm-dd and hh:nn:ss text, other values stay as they are
+Public Function GetColumnBindValue(vValue As Variant, ByVal lDbType As Long) As Variant
     Dim uGuid           As VBGUID
 
-    If VarType(vValue) = vbString Then
-        If TryParseGuid(CStr(vValue), uGuid) Then
-            GetGuidBindValue = GuidToArray(uGuid)
+    Select Case lDbType
+    Case DBTYPE_GUID
+        If VarType(vValue) = vbString Then
+            If TryParseGuid(CStr(vValue), uGuid) Then
+                GetColumnBindValue = GuidToArray(uGuid)
+                Exit Function
+            End If
+        End If
+    Case DBTYPE_DBDATE
+        If VarType(vValue) = vbDate Then
+            GetColumnBindValue = Format$(vValue, "yyyy-mm-dd")
             Exit Function
         End If
-    End If
-    GetGuidBindValue = vValue
+    Case DBTYPE_DBTIME
+        If VarType(vValue) = vbDate Then
+            GetColumnBindValue = Format$(vValue, "hh:nn:ss")
+            Exit Function
+        End If
+    End Select
+    GetColumnBindValue = vValue
 End Function
 
 '--- Currency holding the raw bits of an int64 (sqlite3_column_int64 on x86) to a VT_I8 Variant

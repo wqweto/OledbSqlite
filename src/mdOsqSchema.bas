@@ -310,7 +310,7 @@ Private Function pvGetTypeDetails(uCol As UcsOsqColumn) As Variant
         pvGetTypeDetails = Array(CLng(uCol.Size), CLng(uCol.Size) * 2, Null, Null, Null)
     Case DBTYPE_BYTES
         pvGetTypeDetails = Array(CLng(uCol.Size), CLng(uCol.Size), Null, Null, Null)
-    Case DBTYPE_DATE
+    Case DBTYPE_DATE, DBTYPE_DBDATE, DBTYPE_DBTIME
         pvGetTypeDetails = Array(Null, Null, Null, Null, 0&)
     Case DBTYPE_BOOL, DBTYPE_GUID
         pvGetTypeDetails = Array(Null, Null, Null, Null, Null)

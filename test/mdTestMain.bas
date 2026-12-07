@@ -104,6 +104,7 @@ Public Sub Main()
     TestDbHandle
     TestDropOnRelease
     TestRc6Compat
+    TestDateTimeTypes
     TestAsAny
     If pvHasArg(aArgs, "perf") Then
         TestPerformance
@@ -1994,6 +1995,89 @@ End Function
 
 
 '--- a typelib void * (As Any) gets the address of the variable for Strings (no ANSI copy as with Declare) and Variants
+'--- SHORTDATE columns are adDBDate and TIME columns adDBTime, written as yyyy-mm-dd and hh:nn:ss text
+Private Sub TestDateTimeTypes()
+    Const FUNC_NAME     As String = "TestDateTimeTypes"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim sInfo           As String
+    Dim cmd             As ADODB.Command
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("datetypes", "CREATE TABLE t (id INTEGER PRIMARY KEY, d SHORTDATE, tm TIME, dt DATETIME, ts TIMESTAMP);" & _
+        "INSERT INTO t VALUES (1, '2024-01-02', '13:14:15', '2024-01-02 13:14:15', '2024-01-02 13:14:15')," & _
+        "(2, '2024-03-04 10:00:00', '2024-03-04 08:09:10', NULL, NULL), (3, 45000.5, 0.75, NULL, NULL)")
+    TraceLog "=== " & FUNC_NAME
+    Set cn = pvOpenConnection(sFile)
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseServer
+    rs.Open "t", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    pvAssertField rs.Fields("d"), adDBDate, 6
+    pvAssertField rs.Fields("tm"), adDBTime, 6
+    pvAssertField rs.Fields("dt"), adDate, 8
+    pvAssertField rs.Fields("ts"), adDate, 8
+    AssertEqual DateSerial(2024, 1, 2), rs!d.Value, "d of row 1"
+    AssertEqual TimeSerial(13, 14, 15), rs!tm.Value, "tm of row 1"
+    AssertEqual DateSerial(2024, 1, 2) + TimeSerial(13, 14, 15), rs!dt.Value, "dt of row 1"
+    rs.MoveNext
+    AssertEqual DateSerial(2024, 3, 4), rs!d.Value, "d of datetime text"
+    AssertEqual TimeSerial(8, 9, 10), rs!tm.Value, "tm of datetime text"
+    rs.MoveNext
+    AssertEqual DateSerial(2023, 3, 15), rs!d.Value, "d of a date serial"
+    AssertEqual TimeSerial(18, 0, 0), rs!tm.Value, "tm of a date serial"
+    '--- server-side writes store the text of the column type
+    rs.AddNew
+    rs!id.Value = 4
+    rs!d.Value = DateSerial(2025, 5, 6) + TimeSerial(7, 8, 9)
+    rs!tm.Value = DateSerial(2025, 5, 6) + TimeSerial(7, 8, 9)
+    rs!dt.Value = DateSerial(2025, 5, 6) + TimeSerial(7, 8, 9)
+    rs.Update
+    AssertEqual "2025-05-06|07:08:09|2025-05-06 07:08:09", pvQueryValue(cn, "SELECT d || '|' || tm || '|' || dt FROM t WHERE id = 4"), "stored text of AddNew"
+    AssertEqual DateSerial(2025, 5, 6), rs!d.Value, "d after AddNew"
+    AssertEqual TimeSerial(7, 8, 9), rs!tm.Value, "tm after AddNew"
+    rs.MoveFirst
+    rs!d.Value = DateSerial(2024, 1, 3)
+    rs!tm.Value = TimeSerial(23, 59, 58)
+    rs.Update
+    AssertEqual "2024-01-03|23:59:58", pvQueryValue(cn, "SELECT d || '|' || tm FROM t WHERE id = 1"), "stored text of Update"
+    '--- filters and Find compare with the same text
+    rs.Filter = "d = #2025-05-06#"
+    AssertEqual 1, rs.RecordCount, "Filter on d"
+    rs.Filter = adFilterNone
+    rs.MoveFirst
+    rs.Find "tm = #23:59:58#"
+    AssertTrue Not rs.EOF, "Find on tm"
+    rs.Close
+    '--- adDBDate and adDBTime parameters
+    Set cmd = New ADODB.Command
+    Set cmd.ActiveConnection = cn
+    cmd.CommandText = "SELECT count(*) FROM t WHERE d = ? AND tm = ?"
+    cmd.Parameters.Append cmd.CreateParameter("d", adDBDate, adParamInput, , DateSerial(2024, 1, 3))
+    cmd.Parameters.Append cmd.CreateParameter("tm", adDBTime, adParamInput, , TimeSerial(23, 59, 58))
+    Set rs = cmd.Execute
+    AssertEqual 1, rs.Fields(0).Value, "adDBDate and adDBTime parameters"
+    rs.Close
+    '--- client-side writes go through the same parameters
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseClient
+    rs.Open "SELECT * FROM t WHERE id = 4", cn, adOpenStatic, adLockOptimistic
+    pvAssertField rs.Fields("d"), adDBDate, 6
+    pvAssertField rs.Fields("tm"), adDBTime, 6
+    rs!d.Value = DateSerial(2025, 12, 31)
+    rs!tm.Value = TimeSerial(1, 2, 3)
+    rs.Update
+    rs.Close
+    AssertEqual "2025-12-31|01:02:03", pvQueryValue(cn, "SELECT d || '|' || tm FROM t WHERE id = 4"), "stored text of a client-side Update"
+    sInfo = pvSchemaInfo(cn, adSchemaColumns, "COLUMN_NAME", "DATA_TYPE", Restrictions:=Array(Empty, Empty, "t"))
+    AssertTrue InStr(sInfo, "|d:133|tm:134|dt:7|ts:7") > 0, "schema columns " & sInfo
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
 '--- RC6Compat=True answers as RC6's cConnection (values recorded from RC6 with locale-neutral results), off by default
 Private Sub TestRc6Compat()
     Const FUNC_NAME     As String = "TestRc6Compat"

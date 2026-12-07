@@ -526,7 +526,7 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
             sExpr = STR_SORTKEY_FUNCTION & "(" & sColumn & ")" & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & _
                 STR_SORTKEY_FUNCTION & "(" & pvAddParam(vValue, aParams, lParamCount) & ")"
         Else
-            sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & pvAddParam(vValue, aParams, lParamCount)
+            sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & pvAddParam(GetColumnBindValue(vValue, m_aColumnTypes(lOrdinal)), aParams, lParamCount)
         End If
     Case DBCOMPAREOPS_BEGINSWITH, DBCOMPAREOPS_NOTBEGINSWITH
         sPattern = pvGetGlobPattern(CStr(vValue), CaseSensitive:=bCaseSensitive And Not bGuid) & "*"

@@ -1956,9 +1956,7 @@ Friend Function frSeek(ByVal hAccessor As LongPtr, ByVal lKeyCount As LongPtr, B
                 frSeek = DB_E_ERRORSOCCURRED
                 Exit Function
             End If
-            If m_aColumnTypes(uBinding.iOrdinal) = DBTYPE_GUID Then
-                aKeys(lKey) = GetGuidBindValue(aKeys(lKey))
-            End If
+            aKeys(lKey) = GetColumnBindValue(aKeys(lKey), m_aColumnTypes(uBinding.iOrdinal))
             aBound(lKey) = True
         End If
     Next
@@ -3963,11 +3961,7 @@ Private Sub pvApplyPending(ByVal lPend As Long)
     ReDim aValues(0 To m_lColumnCount - 1) As Variant
     For lCol = 0 To m_lColumnCount - 1
         If m_aPending(lPend).Changed(lCol) Then
-            If m_aColumnTypes(lCol + 1) = DBTYPE_GUID Then
-                aValues(lCount) = GetGuidBindValue(m_aPending(lPend).Values(lCol))
-            Else
-                aValues(lCount) = m_aPending(lPend).Values(lCol)
-            End If
+            aValues(lCount) = GetColumnBindValue(m_aPending(lPend).Values(lCol), m_aColumnTypes(lCol + 1))
             lCount = lCount + 1
             sName = QuoteIdentifier(m_aColumns(lCol).Name)
             sColumns = sColumns & IIf(lCount > 1, ", ", vbNullString) & sName

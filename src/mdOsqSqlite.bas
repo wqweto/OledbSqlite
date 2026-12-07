@@ -411,6 +411,7 @@ End Function
 '--- reads a column value already shaped for the column DBTYPE (dates parsed, booleans, int64)
 Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByVal lDbType As Long) As Variant
     Dim lType           As Long
+    Dim vDate           As Variant
     Dim dblValue        As Double
     Dim lPtr            As LongPtr
     Dim sText           As String
@@ -422,18 +423,26 @@ Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByV
         Exit Function
     End If
     Select Case lDbType
-    Case DBTYPE_DATE
+    Case DBTYPE_DATE, DBTYPE_DBDATE, DBTYPE_DBTIME
         If lType = SQLITE_TEXT Then
-            SqliteReadColumn = ParseIsoDate(SqliteColumnText(hStmt, lCol))
+            vDate = ParseIsoDate(SqliteColumnText(hStmt, lCol))
         ElseIf lType = SQLITE_INTEGER Or lType = SQLITE_FLOAT Then
             dblValue = stub_sqlite3_column_double(hStmt, lCol)
             If dblValue > -657435 And dblValue < 2958466 Then
-                SqliteReadColumn = CDate(dblValue)
+                vDate = CDate(dblValue)
             Else
-                SqliteReadColumn = Null
+                vDate = Null
             End If
         Else
-            SqliteReadColumn = Null
+            vDate = Null
+        End If
+        '--- DBDATE columns drop the time of day, DBTIME columns drop the date
+        If IsNull(vDate) Or lDbType = DBTYPE_DATE Then
+            SqliteReadColumn = vDate
+        ElseIf lDbType = DBTYPE_DBDATE Then
+            SqliteReadColumn = DateSerial(Year(vDate), Month(vDate), Day(vDate))
+        Else
+            SqliteReadColumn = TimeSerial(Hour(vDate), Minute(vDate), Second(vDate))
         End If
     Case DBTYPE_BOOL
         If lType = SQLITE_INTEGER Or lType = SQLITE_FLOAT Then

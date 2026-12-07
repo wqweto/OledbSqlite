@@ -96,7 +96,9 @@ ADO field types come from the declared column type (substring match, case-insens
 | `BIT`, `BOOL` | `adBoolean` |
 | `REAL`, `FLOAT`, `DOUBLE`, `DECIMAL`, `NUMERIC` | `adDouble` |
 | `MONEY`, `CURRENCY` | `adCurrency` |
-| anything with `DATE` or `TIME` | `adDate` (stored as ISO text, numbers read as VB date serials) |
+| `SHORTDATE` | `adDBDate` (stored as `yyyy-mm-dd` text, the time of day dropped on read) |
+| `TIME` (not `DATETIME` or `TIMESTAMP`) | `adDBTime` (stored as `hh:nn:ss` text, the date dropped on read) |
+| anything else with `DATE` or `TIME` | `adDate` (stored as ISO text, numbers read as VB date serials) |
 | `UNIQUEIDENTIFIER`, `GUID` | `adGUID` (stored as 16-byte blobs in SQL Server's `binary(16)` order) |
 | `CHAR(n)`, `VARCHAR(n)`, `NVARCHAR(n)` | `adVarWChar(n)` |
 | `TEXT`, `CLOB` | `adLongVarWChar` (or `adVarWChar` with `TextColumnSize`) |
