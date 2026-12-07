@@ -29,6 +29,9 @@ Attribute VB_Exposed = False
 ' count and names SQLite finds, typed DBTYPE_VARIANT. GUID parameters bind
 ' as the 16-byte blobs of GUID columns. "SELECT @@IDENTITY" of ADO's cursor
 ' engine becomes SELECT last_insert_rowid(). Prepare only checks syntax.
+' DBPROP_COMMANDTIMEOUT limits Execute (snapshots of scrolling rowsets
+' included) through SqliteSetTimeout: past it the statement is interrupted
+' and Execute fails with DB_E_ABORTLIMITREACHED, "Query timeout expired".
 '
 '=========================================================================
 Option Explicit
@@ -133,10 +136,13 @@ Friend Function frExecute(ByVal lUnkOuterPtr As LongPtr, ByVal lIidPtr As LongPt
     '--- riid IID_NULL means the consumer discards any results
     uIid = GuidFromPtr(lIidPtr)
     bWantRows = (lRowsetPtr <> NULL_PTR And Not IsEqualGuid(uIid, uNullIid))
+    '--- ADO sets the timeout from cn.CommandTimeout or cmd.CommandTimeout, the statements of a forward-only rowset step later without it
+    SqliteSetTimeout m_oSession.frDbHandle, m_oProps.frValue(ucsPsRowset, DBPROP_COMMANDTIMEOUT)
     '--- every parameter set runs the whole text
     For lSetIdx = 0 To IIf(uParams.cParamSets > 1, uParams.cParamSets - 1, 0)
         dblAffected = dblAffected + pvExecuteText(uParams, lSetIdx, bWantRows, oRowset)
     Next
+    SqliteSetTimeout m_oSession.frDbHandle, 0
     If lRowsAffectedPtr <> NULL_PTR And (oRowset Is Nothing Or dblAffected <> 0) Then
         Call PokePtr(lRowsAffectedPtr, dblAffected)
     End If
@@ -147,6 +153,7 @@ Friend Function frExecute(ByVal lUnkOuterPtr As LongPtr, ByVal lIidPtr As LongPt
     Exit Function
 EH:
     frExecute = ComError(FUNC_NAME)
+    SqliteSetTimeout m_oSession.frDbHandle, 0
 End Function
 
 Friend Function frGetDBSession(ByVal lIidPtr As LongPtr, ByVal lSessionPtr As LongPtr) As Long
@@ -531,7 +538,7 @@ Private Sub pvBindParams(ByVal hStmt As LongPtr, uParams As DBPARAMS, ByVal lSet
                 On Error GoTo 0
                 Err.Raise DB_E_ERRORSOCCURRED, , "Cannot convert the value of parameter " & uBinding.iOrdinal
             End If
-            vValue = GetColumnBindValue(vValue, pvGetParamType(uBinding))
+            vValue = GetColumnBindValue(vValue, pvGetParamType(uBinding), m_oSession.frDataSource.frValueFlags)
             lResult = SqliteBindVariant(hStmt, lStmtIndex, vValue)
             If lResult <> SQLITE_OK Then
                 On Error GoTo 0

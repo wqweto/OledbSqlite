@@ -55,7 +55,6 @@ Public Sub Main()
     Dim sLogFile        As String
     Dim lCacheSizeMB    As Long
     Dim sFilter         As String
-    Dim oFactory        As cSqliteFactory
     Dim oInvDocs        As frmInvDocs
     Dim oForm           As frmGridTest
 
@@ -73,8 +72,7 @@ Public Sub Main()
     lCacheSizeMB = Val(pvGetArgValue(aArgs, "cachemb"))
     sFilter = pvGetArgValue(aArgs, "filter")
     If pvHasArg(aArgs, "trace") Then
-        Set oFactory = New cSqliteFactory
-        oFactory.StartTrace App.Path & "\gridtrace.log"
+        StartTrace App.Path & "\gridtrace.log"
     End If
     If pvHasArg(aArgs, "invdocs") Then
         Set oInvDocs = New frmInvDocs

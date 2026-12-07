@@ -520,7 +520,8 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
                 sExpr = sColumn & " IN (" & pvAddParam(GuidToArray(uGuid), aParams, lParamCount) & ", " & _
                     pvAddParam(GuidToString(uGuid), aParams, lParamCount) & ")"
             Else
-                sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", vbNullString, " >= ", " > ") & pvAddParam(GuidToArray(uGuid), aParams, lParamCount)
+                sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", vbNullString, " >= ", " > ") & _
+                    pvAddParam(GetColumnBindValue(GuidToString(uGuid), DBTYPE_GUID, m_oRowset.frValueFlags), aParams, lParamCount)
             End If
         ElseIf bText And Not bCaseSensitive Then
             sExpr = STR_SORTKEY_FUNCTION & "(" & sColumn & ")" & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & _
@@ -533,7 +534,7 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
                 sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", vbNullString, " >= ", " > ") & pvAddParam(ParseNumberText(CStr(vValue)), aParams, lParamCount)
             End If
         Else
-            sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & pvAddParam(GetColumnBindValue(vValue, m_aColumnTypes(lOrdinal)), aParams, lParamCount)
+            sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & pvAddParam(GetColumnBindValue(vValue, m_aColumnTypes(lOrdinal), m_oRowset.frValueFlags), aParams, lParamCount)
         End If
     Case DBCOMPAREOPS_BEGINSWITH, DBCOMPAREOPS_NOTBEGINSWITH
         sPattern = pvGetGlobPattern(CStr(vValue), CaseSensitive:=bCaseSensitive And Not bGuid) & "*"

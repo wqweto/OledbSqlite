@@ -32,8 +32,6 @@ Private Type UcsProbeRow
     Text                        As String
 End Type
 
-Private m_oFactory                  As cSqliteFactory
-
 '=========================================================================
 ' Functions
 '=========================================================================
@@ -52,7 +50,7 @@ Public Sub Main()
         If LenB(Dir$(sTraceFile)) <> 0 Then
             Kill sTraceFile
         End If
-        pvGetFactory().StartTrace sTraceFile
+        StartTrace sTraceFile
     End If
     If pvHasArg(aArgs, "chapscan") Or LenB(pvGetArgValue(aArgs, "chapscan")) <> 0 Then
         TestChapterScan OnlyCase:=Val(pvGetArgValue(aArgs, "chapscan"))
@@ -106,6 +104,9 @@ Public Sub Main()
     TestRc6Compat
     TestDateTimeTypes
     TestRc6CompatColumns
+    TestFieldProperties
+    TestConnOptions
+    TestProviderProgId
     TestAsAny
     If pvHasArg(aArgs, "perf") Then
         TestPerformance
@@ -369,15 +370,15 @@ Private Sub TestConnStr()
     pvDeleteFile sFile
     '--- the last Data Source wins, '' and ; inside quotes, "" inside quotes must not end the value
     sConnStr = "Data Source=" & App.Path & "\missing-folder\x.db; data source = '" & Replace(sFile, "'", "''") & "' ;;" & _
-        "Junk=""a"""";Data Source=bad"";CacheSizeMB='10';BusyTimeoutMs=;Mode=""ReadWrite"""
-    Set cn = pvGetFactory().SqliteOpenConnection(sConnStr)
+        "Junk=""a"""";Data Source=bad"";CacheSizeMB='10';BusyTimeoutMs=;Mode=""ReadWriteCreate"""
+    Set cn = SqliteOpenConnection(sConnStr)
     AssertEqual sFile, cn.Properties("Data Source").Value, "Data Source"
     AssertEqual -10240, cn.Execute("PRAGMA cache_size").Fields(0).Value, "cache_size"
     AssertEqual -2048, cn.Execute("PRAGMA temp.cache_size").Fields(0).Value, "temp.cache_size"
     cn.Execute "CREATE TABLE t (s TEXT)"
     cn.Close
     '--- double quotes, read-only
-    Set cn = pvGetFactory().SqliteOpenConnection("Mode = 'Read' ; Data Source = """ & sFile & """")
+    Set cn = SqliteOpenConnection("Mode = 'Read' ; Data Source = """ & sFile & """")
     AssertEqual 0, cn.Execute("SELECT COUNT(*) FROM t").Fields(0).Value, "read-only count"
     AssertTrue LenB(pvExecuteError(cn, "INSERT INTO t VALUES ('x')")) <> 0, "read-only insert fails"
     cn.Close
@@ -583,6 +584,8 @@ Private Sub TestUpdate()
     TestLog "  CursorType=" & rs.CursorType & ", LockType=" & rs.LockType
     AssertEqual adLockOptimistic, rs.LockType, "LockType"
     AssertTrue (rs!Name.Attributes And adFldUpdatable) <> 0, "name is updatable"
+    AssertEqual 0, rs!Name.Attributes And adFldIsNullable, "NOT NULL name is not nullable"
+    AssertTrue (rs!amount.Attributes And adFldIsNullable) <> 0, "amount is nullable"
     AssertTrue rs.Supports(adUpdate), "Supports(adUpdate)"
     AssertTrue rs.Supports(adAddNew), "Supports(adAddNew)"
     AssertTrue rs.Supports(adDelete), "Supports(adDelete)"
@@ -820,6 +823,8 @@ Private Sub TestClientSide()
     AssertEqual 10, rs.RecordCount, "RecordCount"
     pvAssertField rs.Fields("name"), adVarWChar, 50
     TestLog "  id attributes=&H" & Hex$(rs!id.Attributes) & ", name attributes=&H" & Hex$(rs!Name.Attributes)
+    AssertEqual 0, rs!Name.Attributes And adFldIsNullable, "NOT NULL name is not nullable"
+    AssertEqual adFldIsNullable Or adFldMayBeNull, rs!amount.Attributes And (adFldIsNullable Or adFldMayBeNull), "amount is nullable"
     TestLog "  BASETABLENAME=" & pvTryProperty(rs!Name, "BASETABLENAME") & ", KEYCOLUMN=" & pvTryProperty(rs!id, "KEYCOLUMN")
     '--- Sort, Filter and Find come from the cursor engine
     rs.Sort = "amount DESC"
@@ -1443,7 +1448,7 @@ Private Function pvGetExpectedSignature(cn As ADODB.Connection, sWhere As String
 End Function
 
 '--- every value of a filtered and sorted server recordset against a client one, also after edits through it,
-'--- RowCacheRows=200 keeps two cache blocks so the scattered rows of the sort reuse them all the time
+'--- Cursor Cache Rows=200 keeps two cache blocks so the scattered rows of the sort reuse them all the time
 '--- rs.Find on a server-side recordset goes through IRowsetFind and finds the rows of the client cursor
 Private Sub TestFind()
     Const FUNC_NAME     As String = "TestFind"
@@ -1562,7 +1567,7 @@ Private Sub TestChapterValues()
         "ELSE 'note ' || i || ' ' || substr('абвгдежзийклмнопрстуфхцчшщъьюя', 1, i % 30) END, i * 1.5, " & _
         "date('2020-01-01', '+' || (i % 400) || ' days'), i % 2 FROM n"
     sFile = pvCreateDb("chapter", sSql)
-    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;RowCacheRows=200")
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;Cursor Cache Rows=200")
     TraceLog "=== " & FUNC_NAME
     Set rs = pvOpenFilterTable(cn, adUseServer, adLockOptimistic)
     Set rsServer = rs.Clone()
@@ -1798,15 +1803,15 @@ Private Sub TestJournalMode()
     AssertEqual "delete", pvQueryValue(cn, "PRAGMA journal_mode"), "default journal_mode"
     cn.Close
     '--- read-only skips it, the file stays in rollback mode
-    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;Mode=Read;JournalMode=WAL")
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;Mode=Read;JournalMode=WAL")
     AssertEqual "delete", pvQueryValue(cn, "PRAGMA journal_mode"), "read-only journal_mode"
     cn.Close
-    sError = pvOpenError("Data Source=""" & sFile & """;JournalMode=fast")
-    AssertTrue InStr(sError, "JournalMode") > 0, "invalid JournalMode: " & sError
+    sError = pvOpenError("Data Source=""" & sFile & """;Journal Mode=fast")
+    AssertTrue InStr(sError, "Journal Mode") > 0, "invalid Journal Mode: " & sError
     sError = pvOpenError("Data Source=""" & sFile & """;JournalMode='WAL|OFF'")
-    AssertTrue InStr(sError, "JournalMode") > 0, "invalid JournalMode list: " & sError
+    AssertTrue InStr(sError, "Journal Mode") > 0, "invalid Journal Mode list: " & sError
     '--- WAL: a commit does not wait for an open read transaction, which keeps its snapshot
-    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;journalmode = 'wal';BusyTimeoutMs=500")
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;journal mode = 'wal';Busy Timeout=0.5")
     AssertEqual "wal", pvQueryValue(cn, "PRAGMA journal_mode"), "WAL journal_mode"
     Set cnRead = pvOpenConnection(sFile, ReadOnly:=True)
     AssertEqual "wal", pvQueryValue(cnRead, "PRAGMA journal_mode"), "WAL stays in the file"
@@ -1820,7 +1825,7 @@ Private Sub TestJournalMode()
     cnRead.Close
     cn.Close
     '--- DELETE turns it back
-    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;JournalMode=Delete")
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;JournalMode=Delete")
     AssertEqual "delete", pvQueryValue(cn, "PRAGMA journal_mode"), "back to delete"
     cn.Close
     AssertTrue LenB(Dir$(sFile & "-wal")) = 0, "-wal file removed"
@@ -1850,7 +1855,7 @@ Private Sub TestDbHandle()
     Set cn = pvOpenConnection(sFile)
     vHandle = cn.Properties("Database Handle").Value
     AssertTrue vHandle <> 0, "hDB " & vHandle
-    Set cnShared = pvGetFactory().SqliteOpenConnection("Database Handle=" & vHandle)
+    Set cnShared = SqliteOpenConnection("Database Handle=" & vHandle)
     AssertEqual vHandle, cnShared.Properties("Database Handle").Value, "shared Database Handle"
     AssertEqual sFile, cnShared.Properties("Data Source Name").Value, "shared Data Source Name"
     AssertEqual False, cnShared.Properties("Read-Only Data Source").Value, "shared Read-Only Data Source"
@@ -1875,19 +1880,19 @@ Private Sub TestDbHandle()
     cnShared.Close
     '--- a read-only handle makes a read-only connection
     Set cn = pvOpenConnection(sFile, ReadOnly:=True)
-    Set cnShared = pvGetFactory().SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
+    Set cnShared = SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
     AssertEqual True, cnShared.Properties("Read-Only Data Source").Value, "shared read-only handle"
     cnShared.Close
     cn.Close
     '--- a handle of other code gets the SQL functions while shared and is never closed by us
     baFile = ToUtf8Array(sFile)
     AssertEqual SQLITE_OK, stub_sqlite3_open_v2(VarPtr(baFile(0)), VarPtr(hDb), SQLITE_OPEN_READWRITE, 0), "foreign open"
-    Set cnShared = pvGetFactory().SqliteOpenConnection("hDB=&H" & Hex$(hDb))
+    Set cnShared = SqliteOpenConnection("hDB=&H" & Hex$(hDb))
     Set rsShared = pvOpenSharedFts(cnShared, "Name LIKE 'MATCH(beta)'", "Name DESC")
     AssertEqual "gamma beta", rsShared!Name.Value, "foreign sorted first row"
     rsShared.Close
     cnShared.Close
-    Set cnShared = pvGetFactory().SqliteOpenConnection("hDB=0x" & Hex$(hDb))
+    Set cnShared = SqliteOpenConnection("hDB=0x" & Hex$(hDb))
     AssertEqual hDb, cnShared.Properties("Database Handle").Value, "hDB in C hex"
     cnShared.Close
     AssertEqual 0, SqliteQueryValue(hDb, "SELECT count(*) FROM temp.sqlite_master"), "foreign temp objects left"
@@ -1968,7 +1973,7 @@ Private Sub TestDropOnRelease()
     AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM sqlite_master WHERE name LIKE 'dropme%'"), "main table and its FTS dropped with the property"
     AssertEqual 2, pvQueryValue(cn, "SELECT count(*) FROM t"), "other main table untouched"
     '--- the owners are counted on the handle, a rowset of another connection on it keeps the table
-    Set cnShared = pvGetFactory().SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
+    Set cnShared = SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
     cn.Execute "CREATE TEMP TABLE ""#shared"" (id INTEGER PRIMARY KEY, Name TEXT);INSERT INTO ""#shared"" (Name) VALUES ('beta'), ('alpha')", , adExecuteNoRecords
     Set rs = pvOpenTable(cn, "#shared")
     Set rsSecond = pvOpenTable(cnShared, "#shared")
@@ -2094,7 +2099,7 @@ Private Sub TestRc6CompatColumns()
     sFile = pvCreateDb("rc6columns", "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, qty REAL);INSERT INTO t VALUES (1, 'a', 1), (2, 'b', 2);" & _
         "CREATE TABLE u (a, b)")
     TraceLog "=== " & FUNC_NAME
-    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;RC6Compat=True")
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;RC6Compat=True")
     Set rs = New ADODB.Recordset
     rs.CursorLocation = adUseClient
     rs.Open "SELECT id, name, qty, 0.0 AS Quantity, '' AS Lot, NULL AS Discount, -1 AS IsService, (SELECT count(*) FROM t) AS Cnt FROM t", cn, adOpenStatic, adLockBatchOptimistic
@@ -2227,10 +2232,10 @@ Private Sub TestRc6Compat()
     AssertEqual "real 3.0", pvEvalExpr(cn, "round(2.5)"), "builtin round"
     AssertEqual "integer 0", pvEvalExpr(cn, "char(1046) = char(1078) COLLATE NOCASE"), "builtin NOCASE"
     AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM pragma_collation_list WHERE name = 'Latin'"), "no Latin collation"
-    sError = pvOpenError("hDB=" & cn.Properties("Database Handle").Value & ";RC6Compat=True")
-    AssertTrue InStr(sError, "RC6Compat") > 0, "RC6Compat with hDB: " & sError
+    sError = pvOpenError("hDB=" & cn.Properties("Database Handle").Value & ";RC6 Compat=True")
+    AssertTrue InStr(sError, "RC6 Compat") > 0, "RC6 Compat with hDB: " & sError
     cn.Close
-    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;RC6Compat=True")
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;RC6Compat=True")
     vCases = Array( _
         "'abc' LIKE 'A%'", "integer 1", "'abc' LIKE 'a_c'", "integer 1", "'a1c' LIKE 'a#c'", "integer 1", "'abc' LIKE '[a-c]BC'", "integer 1", "'' LIKE '%'", "integer 0", "NULL LIKE 'a'", "null NULL", "'a' LIKE NULL", "integer 0", "'a%c' LIKE 'a[%]c'", "integer 0", "'b' LIKE '[!a-z]'", "integer 0", "123 LIKE '1%'", "integer 1", _
         "char(1046, 1072) LIKE char(1078) || '%'", "integer 1", "char(228) LIKE 'a'", "integer 0", "'abc' NOT LIKE 'A%'", "integer 0", "'a[' LIKE 'a['", "ERR Invalid pattern string", "char(1046) LIKE char(1078) ESCAPE 'x'", "integer 0", "lower('ABC' || char(1046))", "text 'abc" & ChrW$(1078) & "'", "upper(x'6162')", "text 'AB'", _
@@ -2281,6 +2286,196 @@ EH:
     pvEvalExpr = "ERR " & Err.Description
 End Function
 
+'--- server-side cursors of every kind report base columns, keys, defaults, uniqueness and RC6's ColumnType/OriginalDataType
+Private Sub TestFieldProperties()
+    Const FUNC_NAME     As String = "TestFieldProperties"
+    Const STR_SQL       As String = "SELECT id, code, qty, sd, 1 AS x FROM k"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim vCursor         As Variant
+    Dim rs              As ADODB.Recordset
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("fieldprops", "CREATE TABLE k (id INTEGER PRIMARY KEY, code VARCHAR(10) NOT NULL UNIQUE, qty DECIMAL(10,2) DEFAULT 1.5, sd SHORTDATE);" & _
+        "INSERT INTO k VALUES (1, 'a', 2, '2024-01-02')")
+    TraceLog "=== " & FUNC_NAME
+    Set cn = pvOpenConnection(sFile)
+    For Each vCursor In Array(adOpenForwardOnly, adOpenStatic, adOpenKeyset)
+        Set rs = New ADODB.Recordset
+        rs.Open STR_SQL, cn, vCursor, adLockReadOnly
+        AssertEqual "1|INTEGER||True|True|k", pvFieldProps(rs!id), "id with cursor " & vCursor
+        AssertEqual "3|VARCHAR(10)||True|False|k", pvFieldProps(rs!code), "code with cursor " & vCursor
+        AssertEqual "2|DECIMAL(10,2)|1.5|False|False|k", pvFieldProps(rs!qty), "qty with cursor " & vCursor
+        AssertEqual "8|SHORTDATE||False|False|k", pvFieldProps(rs!sd), "sd with cursor " & vCursor
+        AssertEqual "1|||False|False|", pvFieldProps(rs!x), "expression with cursor " & vCursor
+        rs.Close
+    Next
+    rs.Open "k", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    AssertEqual "3|VARCHAR(10)||True|False|k", pvFieldProps(rs!code), "code of an updatable keyset"
+    rs!code.Value = "b"
+    rs.Update
+    AssertEqual "b", pvQueryValue(cn, "SELECT code FROM k"), "update after reading the properties"
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+'--- connection string options of Microsoft.Data.Sqlite and System.Data.SQLite: Mode, PRAGMAs, value formats
+Private Sub TestConnOptions()
+    Const FUNC_NAME     As String = "TestConnOptions"
+    Const STR_GUID      As String = "{0B9B5F55-1A2B-4C3D-8E9F-A1B2C3D4E5F6}"
+    Dim sFile           As String
+    Dim sError          As String
+    Dim cn              As ADODB.Connection
+    Dim dblStart        As Double
+    Dim rs              As ADODB.Recordset
+    Dim vFormats        As Variant
+    Dim lIdx            As Long
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    TraceLog "=== " & FUNC_NAME
+    '--- Mode=ReadWrite does not create a missing file, ReadWriteCreate (the default) does
+    sFile = App.Path & "\test_connoptions.db"
+    pvDeleteFile sFile
+    sError = pvOpenError("Data Source=""" & sFile & """;Mode=ReadWrite")
+    AssertTrue InStr(sError, "unable to open") > 0, "ReadWrite of a missing file: " & sError
+    AssertTrue LenB(Dir$(sFile)) = 0, "ReadWrite creates no file"
+    sError = pvOpenError("Data Source=""" & sFile & """;Mode=Write")
+    AssertTrue InStr(sError, "Invalid Mode") > 0, "invalid Mode: " & sError
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;Mode=ReadWriteCreate")
+    cn.Execute "CREATE TABLE p (id INTEGER PRIMARY KEY);CREATE TABLE c (id INTEGER PRIMARY KEY, p INTEGER REFERENCES p(id))", , adExecuteNoRecords
+    AssertEqual 0, pvQueryValue(cn, "PRAGMA foreign_keys"), "foreign_keys left alone"
+    cn.Close
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;Mode=ReadWrite;Foreign Keys=True;Synchronous=Normal;Busy Timeout=0.25")
+    AssertEqual 1, pvQueryValue(cn, "PRAGMA foreign_keys"), "Foreign Keys=True"
+    AssertEqual 1, pvQueryValue(cn, "PRAGMA synchronous"), "Synchronous=Normal"
+    AssertEqual 250, pvQueryValue(cn, "PRAGMA busy_timeout"), "Busy Timeout in seconds"
+    AssertTrue InStr(pvExecuteError(cn, "INSERT INTO c VALUES (1, 7)"), "FOREIGN KEY") > 0, "foreign key enforced"
+    cn.Close
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;ForeignKeys=False;BusyTimeoutMs=300")
+    AssertEqual 0, pvQueryValue(cn, "PRAGMA foreign_keys"), "Foreign Keys=False"
+    AssertEqual 300, pvQueryValue(cn, "PRAGMA busy_timeout"), "BusyTimeoutMs still in milliseconds"
+    cn.Close
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;Locking Mode=Exclusive")
+    AssertEqual "exclusive", pvQueryValue(cn, "PRAGMA locking_mode"), "Locking Mode=Exclusive"
+    cn.Close
+    '--- Command Timeout is cn.CommandTimeout, a statement past it is interrupted
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;Command Timeout=1")
+    AssertEqual 1, cn.CommandTimeout, "Command Timeout"
+    dblStart = Timer
+    sError = pvExecuteError(cn, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000000000) SELECT COUNT(*) FROM n")
+    AssertTrue InStr(sError, "&H80040E31 Query timeout expired") > 0, "statement past Command Timeout: " & sError
+    AssertTrue Timer - dblStart < 10, "interrupted after Command Timeout"
+    AssertEqual 3, pvQueryValue(cn, "SELECT 1 + 2"), "connection works after a timeout"
+    cn.Close
+    sError = pvOpenError("Data Source=""" & sFile & """;locking_mode=Shared")
+    AssertTrue InStr(sError, "Invalid Locking Mode") > 0, "invalid Locking Mode: " & sError
+    sError = pvOpenError("Data Source=""" & sFile & """;Synchronous=Fast")
+    AssertTrue InStr(sError, "Invalid Synchronous") > 0, "invalid Synchronous: " & sError
+    sError = pvOpenError("Data Source=""" & sFile & """;Foreign Keys=Maybe")
+    AssertTrue InStr(sError, "Invalid Foreign Keys") > 0, "invalid Foreign Keys: " & sError
+    sError = pvOpenError("Data Source=""" & sFile & """;DateTime Format=Fortnight")
+    AssertTrue InStr(sError, "Invalid DateTime Format") > 0, "invalid DateTime Format: " & sError
+    sError = pvOpenError("Data Source=""" & sFile & """;Command Timeout=1.5")
+    AssertTrue InStr(sError, "Invalid Command Timeout") > 0, "invalid Command Timeout: " & sError
+    pvDeleteFile sFile
+    '--- spaced keys, Unix dates, GUID text and INTEGER as adBigInt
+    sFile = pvCreateDb("connoptions", "CREATE TABLE g (id INTEGER PRIMARY KEY, u GUID, d DATETIME, sd SHORTDATE, s TEXT)")
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;Cache Size=10;Text Column Size=100;Temp Directory=""" & App.Path & """;" & _
+        "DateTime Format=Unix;Binary GUID=False;Integer As BigInt=True")
+    AssertEqual -10240, pvQueryValue(cn, "PRAGMA cache_size"), "Cache Size in MB"
+    Set rs = New ADODB.Recordset
+    rs.Open "g", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    pvAssertField rs.Fields("id"), adBigInt, 8
+    pvAssertField rs.Fields("s"), adVarWChar, 100
+    rs.AddNew
+    rs!u.Value = STR_GUID
+    rs!d.Value = #1/2/2024 3:04:05 AM#
+    rs!sd.Value = #1/2/2024#
+    rs.Update
+    rs.AddNew
+    rs!d.Value = #6/1/1800 6:00:00 PM#
+    rs.Update
+    AssertEqual "text|integer|integer", pvQueryValue(cn, "SELECT typeof(u) || '|' || typeof(d) || '|' || typeof(sd) FROM g WHERE id = 1"), "stored types"
+    AssertEqual "1704164645|1704153600", pvQueryValue(cn, "SELECT d || '|' || sd FROM g WHERE id = 1"), "Unix time"
+    AssertEqual STR_GUID, pvQueryValue(cn, "SELECT u FROM g WHERE id = 1"), "GUID text"
+    rs.Requery
+    AssertEqual STR_GUID, rs!u.Value, "GUID read back"
+    AssertEqual #1/2/2024 3:04:05 AM#, rs!d.Value, "date read back"
+    AssertEqual #1/2/2024#, rs!sd.Value, "short date read back"
+    rs.MoveNext
+    AssertEqual #6/1/1800 6:00:00 PM#, rs!d.Value, "date before 1899 read back"
+    rs.Filter = "d = #2024-01-02 03:04:05#"
+    AssertEqual 1, rs.RecordCount, "filter on a Unix date"
+    rs.Filter = "u = '" & STR_GUID & "'"
+    AssertEqual 1, rs.RecordCount, "filter on GUID text"
+    rs.Close
+    cn.Close
+    '--- every DateTime Format stores the same date its own way and reads it back
+    vFormats = Array("ISO8601", "text|2024-01-02 03:04:05", "UnixEpoch", "integer|1704164645", "JulianDay", "real|2460311.627836", _
+        "Ticks", "integer|638397614450000000", "InvariantCulture", "text|01/02/2024 03:04:05", "CurrentCulture", "text|" & CStr(#1/2/2024 3:04:05 AM#))
+    For lIdx = 0 To UBound(vFormats) Step 2
+        sFile = pvCreateDb("dateformat", "CREATE TABLE t (id INTEGER PRIMARY KEY, d DATETIME)")
+        Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;DateTime Format=" & vFormats(lIdx))
+        Set rs = New ADODB.Recordset
+        rs.Open "t", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+        rs.AddNew
+        rs!d.Value = #1/2/2024 3:04:05 AM#
+        rs.Update
+        AssertEqual vFormats(lIdx + 1), pvQueryValue(cn, "SELECT typeof(d) || '|' || CASE typeof(d) WHEN 'real' THEN printf('%.6f', d) ELSE d END FROM t"), _
+            "stored as " & vFormats(lIdx)
+        rs.Requery
+        AssertEqual #1/2/2024 3:04:05 AM#, rs!d.Value, "read back as " & vFormats(lIdx)
+        rs.Close
+        cn.Close
+    Next
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- the provider's ProgID needs the Provider class registered (regsvr32 of the DLL or a manifest)
+Private Sub TestProviderProgId()
+    Const FUNC_NAME     As String = "TestProviderProgId"
+    Const STR_PROGID    As String = "OledbSqlite.Provider"
+    Dim uClsid          As VBGUID
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim sConnStr        As String
+    Dim cnCopy          As ADODB.Connection
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    TraceLog "=== " & FUNC_NAME
+    If CLSIDFromProgID(StrPtr(STR_PROGID), uClsid) < 0 Then
+        TestLog "  skipped: no " & STR_PROGID
+        Exit Sub
+    End If
+    sFile = pvCreateDb("provider", "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);INSERT INTO t (name) VALUES ('a'), ('b')")
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;Cache Size=10")
+    AssertEqual STR_PROGID, cn.Provider, "cn.Provider"
+    sConnStr = cn.ConnectionString
+    AssertTrue InStr(sConnStr, "Provider=" & STR_PROGID & ";") = 1, "cn.ConnectionString: " & sConnStr
+    AssertTrue InStr(sConnStr, "Extended Properties=""Data Source=") > 0, "options in Extended Properties: " & sConnStr
+    '--- a connection string of the provider opens through the class factory while a connection is open
+    Set cnCopy = New ADODB.Connection
+    cnCopy.Open sConnStr
+    AssertEqual 2, pvQueryValue(cnCopy, "SELECT COUNT(*) FROM t"), "reopened from cn.ConnectionString"
+    AssertEqual -10240, pvQueryValue(cnCopy, "PRAGMA cache_size"), "Cache Size of Extended Properties"
+    cnCopy.Close
+    cnCopy.Open "Provider=" & STR_PROGID & ";Data Source=" & sFile & ";Mode=Read"
+    AssertEqual 2, pvQueryValue(cnCopy, "SELECT COUNT(*) FROM t"), "opened by ProgID"
+    AssertTrue InStr(LCase$(pvExecuteError(cnCopy, "INSERT INTO t (name) VALUES ('c')")), "readonly") > 0, "Mode=Read"
+    cnCopy.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
 Private Sub TestAsAny()
     Const FUNC_NAME     As String = "TestAsAny"
     Dim sText           As String
@@ -2289,7 +2484,6 @@ Private Sub TestAsAny()
     Dim vValue          As Variant
     Dim aValues(0 To 1) As Variant
     Dim lByRef          As Long
-    Dim nVt             As Integer
 
     On Error GoTo EH
     TestBegin FUNC_NAME
@@ -2314,11 +2508,10 @@ Private Sub TestAsAny()
     lByRef = 7
     AssertEqual &H4003&, pvGetByRefVt(lByRef), "Variant ByRef param (VT_BYREF|VT_I4)"
     AssertEqual vbString, pvGetReturnVt(), "Variant return value"
-    '--- writes go to the variable itself
+    '--- writes go to the variable itself, a constant source goes through a temporary of its type
     vValue = 12345&
-    nVt = vbInteger
-    Call CopyMemory(vValue, nVt, 2)
-    AssertEqual vbInteger, VarType(vValue), "vt written into a Variant"
+    Call CopyMemory(vValue, vbInteger, 2)
+    AssertEqual vbInteger, VarType(vValue), "vt of a constant written into a Variant"
     Exit Sub
 EH:
     TestError FUNC_NAME
@@ -2486,7 +2679,7 @@ Private Sub TestMemScan(ByVal lCase As Long, Optional ByVal CacheSizeMB As Long,
         rs.Open "SELECT * FROM contragents", cn, adOpenStatic, adLockBatchOptimistic, adCmdText
         pvLogMemory "  client open " & Format$(Timer - dblTimer, "0.00") & " s, " & rs.RecordCount & " rows x " & rs.Fields.Count & " fields"
     Case 3
-        Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """" & IIf(CacheSizeMB > 0, ";CacheSizeMB=" & CacheSizeMB, vbNullString))
+        Set cn = SqliteOpenConnection("Data Source=""" & sFile & """" & IIf(CacheSizeMB > 0, ";Cache Size=" & CacheSizeMB, vbNullString))
         pvLogMemory "  connected"
         rs.CursorLocation = adUseServer
         dblTimer = Timer
@@ -2905,6 +3098,10 @@ EH:
     pvTryProperty = "<error &H" & Hex$(Err.Number) & ">"
 End Function
 
+Private Function pvFieldProps(oField As ADODB.Field) As String
+    pvFieldProps = pvTryProperty(oField, "ColumnType") & "|" & pvTryProperty(oField, "OriginalDataType") & "|" & pvTryProperty(oField, "DEFAULTVALUE") & "|" & _
+        pvTryProperty(oField, "ISUNIQUE") & "|" & pvTryProperty(oField, "KEYCOLUMN") & "|" & pvTryProperty(oField, "BASETABLENAME")
+End Function
 Private Function pvQueryValue(cn As ADODB.Connection, sSql As String) As Variant
     Dim rs              As ADODB.Recordset
 
@@ -3007,22 +3204,15 @@ EH:
     TestLog "  expected error: " & pvTransError
 End Function
 
-Private Function pvGetFactory() As cSqliteFactory
-    If m_oFactory Is Nothing Then
-        Set m_oFactory = New cSqliteFactory
-    End If
-    Set pvGetFactory = m_oFactory
-End Function
-
 Private Function pvOpenConnection(sFile As String, Optional ByVal ReadOnly As Boolean) As ADODB.Connection
-    Set pvOpenConnection = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """" & IIf(ReadOnly, ";Mode=Read", vbNullString))
+    Set pvOpenConnection = SqliteOpenConnection("Data Source=""" & sFile & """" & IIf(ReadOnly, ";Mode=Read", vbNullString))
 End Function
 
 Private Function pvOpenError(sConnStr As String) As String
     Dim cn              As ADODB.Connection
 
     On Error GoTo EH
-    Set cn = pvGetFactory().SqliteOpenConnection(sConnStr)
+    Set cn = SqliteOpenConnection(sConnStr)
     cn.Close
     Exit Function
 EH:

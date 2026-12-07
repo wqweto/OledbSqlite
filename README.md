@@ -6,7 +6,7 @@
 Dim cn As ADODB.Connection
 Dim rs As ADODB.Recordset
 
-Set cn = SqliteOpenConnection("Data Source=C:\Data\lists.db;CacheSizeMB=10")
+Set cn = SqliteOpenConnection("Data Source=C:\Data\lists.db;Cache Size=10")
 Set rs = New ADODB.Recordset
 rs.CursorLocation = adUseServer
 rs.Open "contragents", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
@@ -30,12 +30,12 @@ Contragents list from a production database, 83,758 rows × 101 columns, 32-bit 
 | SQL Server stored procedure, `adUseClient` (SQLOLEDB) | 18.4 s | 598 MB |
 | Same data in SQLite, `adUseClient` | 6.7 s | 432 MB |
 | Same data in SQLite, `adUseServer` | **0.08 s** | **89 MB** |
-| `adUseServer` with `CacheSizeMB=10` | **0.07 s** | **15 MB** |
+| `adUseServer` with `Cache Size=10` | **0.07 s** | **15 MB** |
 
 On the server-side recordset:
 
 - A `Filter` or `Sort` on all 83k rows takes 13 to 180 ms. ADO's own client-side filter and sort takes 0.45 to 2.3 s.
-- Reading every field of every row costs 6 s and ends at 138 MB with the default page cache, or 63 MB with `CacheSizeMB=10`.
+- Reading every field of every row costs 6 s and ends at 138 MB with the default page cache, or 63 MB with `Cache Size=10`.
 - The full-text quick filter (see below) builds its index on first use in 2 to 4 s. After that, each query takes 2 to 30 ms.
 
 ## How it works
@@ -90,43 +90,66 @@ ADO field types come from the declared column type (substring match, case-insens
 
 | Declared type | ADO type |
 |---|---|
-| `INTEGER`, `INT`, `MEDIUMINT` | `adInteger` |
+| `INTEGER`, `INT`, `MEDIUMINT` | `adInteger` (`adBigInt` with `Integer As BigInt=True`) |
 | `BIGINT`, `INT64`, `INT8` | `adBigInt` |
 | `SMALLINT` / `TINYINT` | `adSmallInt` / `adUnsignedTinyInt` |
 | `BIT`, `BOOL` | `adBoolean` |
 | `REAL`, `FLOAT`, `DOUBLE`, `DECIMAL`, `NUMERIC` | `adDouble` |
 | `MONEY`, `CURRENCY` | `adCurrency` |
-| `SHORTDATE` | `adDBDate` (stored as `yyyy-mm-dd` text, the time of day dropped on read) |
+| `SHORTDATE` | `adDBDate` (stored in the `DateTime Format`, `yyyy-mm-dd` text by default, the time of day dropped on read) |
 | `TIME` (not `DATETIME` or `TIMESTAMP`) | `adDBTime` (stored as `hh:nn:ss` text, the date dropped on read) |
-| anything else with `DATE` or `TIME` | `adDate` (stored as ISO text, numbers read as VB date serials) |
-| `UNIQUEIDENTIFIER`, `GUID` | `adGUID` (stored as 16-byte blobs in SQL Server's `binary(16)` order) |
+| anything else with `DATE` or `TIME` | `adDate` (stored in the `DateTime Format`, ISO text by default, where numbers read as VB date serials) |
+| `UNIQUEIDENTIFIER`, `GUID` | `adGUID` (stored as 16-byte blobs in SQL Server's `binary(16)` order, or as text with `Binary GUID=False`) |
 | `CHAR(n)`, `VARCHAR(n)`, `NVARCHAR(n)` | `adVarWChar(n)` |
-| `TEXT`, `CLOB` | `adLongVarWChar` (or `adVarWChar` with `TextColumnSize`) |
+| `TEXT`, `CLOB` | `adLongVarWChar` (or `adVarWChar` with `Text Column Size`) |
 | `BLOB`, `BINARY` | `adLongVarBinary` / `adVarBinary(n)` |
 
-GUID columns stored as text, as older databases do, are still read.
+GUID columns stored as text, as older databases do, are read in both `Binary GUID` modes, and dates stored as ISO text are read in every `DateTime Format`.
 
 Two SQL functions convert GUIDs inside SQL:
 
 - `osq_guid('{...}')` turns GUID text into the 16-byte blob.
 - `osq_guid_str(x)` turns a blob back into `{...}` text.
 
+## Field properties
+
+`Field.Properties` of a server-side recordset come from the provider:
+
+| Property | Value |
+|---|---|
+| `BASECATALOGNAME`, `BASESCHEMANAME`, `BASETABLENAME`, `BASECOLUMNNAME` | Where a column comes from: empty catalog, `main` or the attached database, table and column. Empty for expressions |
+| `KEYCOLUMN` | Part of the primary key |
+| `ISAUTOINCREMENT` | `AUTOINCREMENT` column or the rowid alias `INTEGER PRIMARY KEY` |
+| `DEFAULTVALUE` | The `DEFAULT` of the column as SQL text (`'x'`, `1.5`, `CURRENT_TIMESTAMP`), `Null` without one |
+| `ISUNIQUE` | No two rows can have the same value: a single-column primary key or `UNIQUE` index |
+| `ColumnType` | RC6's `cField.ColumnType`: 1 integer, 2 double, 3 text, 4 blob, 5 null (`adVariant`), 6 date, 7 boolean, 8 short date, 9 time |
+| `OriginalDataType` | RC6's `cField.OriginalDataType`: the declared type as written (`VARCHAR(50)`, `DECIMAL(10,2)`), empty for expressions |
+
+A client-side recordset gets the properties of ADO's cursor engine instead. That is a fixed list of `BASECOLUMNNAME`, `BASETABLENAME`, `BASECATALOGNAME`, `BASESCHEMANAME`, `KEYCOLUMN`, `ISAUTOINCREMENT`, `RELATIONCONDITIONS`, `CALCULATIONINFO` and `OPTIMIZE`, and the engine drops any other provider column.
+
 ## Connection string
 
-`SqliteOpenConnection` takes `Key=Value` pairs separated by `;`. Keys are case-insensitive, and values may be quoted with `"` or `'`.
+`SqliteOpenConnection` takes `Key=Value` pairs separated by `;`. Keys are case-insensitive, and values may be quoted with `"` or `'`. Where an option exists in Microsoft.Data.Sqlite or System.Data.SQLite, it has the same name and values.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `Data Source` (or `Database`, `Filename`) | (required without `hDB`) | Database file |
 | `hDB` (or `Database Handle`) | | An open `sqlite3*` to share instead of `Data Source` (decimal, `&H...` or `0x...`), see below |
-| `Mode` | read/write | `Read` opens the file read-only |
-| `CacheSizeMB` | 100 | SQLite page cache. The temp database (snapshots, full-text indexes) gets another 20% |
-| `RowCacheRows` | 1000 | Rows cached by each server-side cursor |
-| `TempDirectory` | system temp | Folder for SQLite temp files |
-| `BusyTimeoutMs` | 5000 | Wait on a database locked by another connection |
-| `TextColumnSize` | 0 | Report `TEXT` columns as `adVarWChar(n)` instead of memo fields |
-| `JournalMode` | (file's own) | `WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY` or `OFF`, set on read/write connections |
-| `RC6Compat` | False | `True` makes SQL behave as in RC6's `cConnection`, see below |
+| `Mode` | `ReadWriteCreate` | `ReadWriteCreate` creates a missing file, `ReadWrite` fails on it, `ReadOnly` opens the file read-only |
+| `Cache Size` | 100 | SQLite page cache in MB. The temp database (snapshots, full-text indexes) gets another 20% |
+| `Cursor Cache Rows` | 1000 | Rows cached by each server-side cursor |
+| `Temp Directory` | system temp | Folder for SQLite temp files |
+| `Busy Timeout` | 5 | Seconds (fractions too) to wait on a database locked by another connection |
+| `Command Timeout` | 30 | `cn.CommandTimeout` in whole seconds, 0 for none. A statement still running past it is interrupted with "Query timeout expired" (`DB_E_ABORTLIMITREACHED`). It limits `Execute` and the snapshot of a scrolling recordset, not the reading of a forward-only one. An `ADODB.Command` has its own `CommandTimeout`, 30 by default |
+| `Text Column Size` | 0 | Report `TEXT` columns as `adVarWChar(n)` instead of memo fields |
+| `Journal Mode` | (file's own) | `WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY` or `OFF`, set on read/write connections |
+| `Synchronous` | (SQLite's `FULL`) | `OFF`, `NORMAL`, `FULL` or `EXTRA` |
+| `Locking Mode` | (SQLite's `NORMAL`) | `NORMAL` or `EXCLUSIVE` |
+| `Foreign Keys` | (unchanged) | `True` turns foreign key checks on, `False` off. Without it SQLite's default (off) stays |
+| `DateTime Format` | `ISO8601` | How dates are stored: `ISO8601` (`yyyy-mm-dd hh:nn:ss` text), `UnixEpoch` (seconds since 1970-01-01), `JulianDay` (real), `Ticks` (.NET ticks), `InvariantCulture` (`mm/dd/yyyy hh:nn:ss` text) or `CurrentCulture` (`CStr` text). Whole seconds, no time zone conversion |
+| `Binary GUID` | True | `False` stores GUID columns as `{...}` text instead of 16-byte blobs |
+| `Integer As BigInt` | False | `True` reports `INT` and `INTEGER` columns as `adBigInt` |
+| `RC6 Compat` | False | `True` makes SQL behave as in RC6's `cConnection`, see below |
 
 `hDB=<sqlite3*>` opens the ADO connection on an SQLite connection that is already open, so both work on the same database connection: they share one transaction, the temp schema and the page cache. The handle can be another connection of ours, read back with `cn.Properties("Database Handle")` (a provider-specific, read-only property), or one opened by other code in the process, from any thread:
 
@@ -134,11 +157,11 @@ Two SQL functions convert GUIDs inside SQL:
 Set cnSecond = SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
 ```
 
-It needs SQLite 3.44 or later. A handle the provider opened closes when the last ADO connection on it goes away; a handle opened by other code is never closed by the provider. The file name and read-only state come from the handle. `CacheSizeMB`, `BusyTimeoutMs` and `JournalMode` change the shared connection only when given in the connection string. `BeginTrans` on one ADO connection starts the transaction of all of them.
+It needs SQLite 3.44 or later. A handle the provider opened closes when the last ADO connection on it goes away; a handle opened by other code is never closed by the provider. The file name and read-only state come from the handle. `Cache Size`, `Busy Timeout`, `Journal Mode`, `Synchronous`, `Locking Mode` and `Foreign Keys` change the shared connection only when given in the connection string. `BeginTrans` on one ADO connection starts the transaction of all of them.
 
-`JournalMode=WAL` lets readers and a writer work at the same time: a commit does not wait for open readers, and they keep seeing their snapshot. Use it when, for example, a background job refreshes the cache while a grid reads it. WAL is stored in the database file, so later connections, read-only ones included, open it in WAL until `JournalMode=Delete` turns it back. Keep the default for files on network shares, where WAL does not work, and on read-only media.
+`Journal Mode=WAL` lets readers and a writer work at the same time: a commit does not wait for open readers, and they keep seeing their snapshot. Use it when, for example, a background job refreshes the cache while a grid reads it. WAL is stored in the database file, so later connections, read-only ones included, open it in WAL until `Journal Mode=Delete` turns it back. Keep the default for files on network shares, where WAL does not work, and on read-only media.
 
-`RC6Compat=True` is for databases made with RC6 (vbRichClient), whose `cConnection` replaces SQLite's case handling with Unicode-aware versions. An index on a `COLLATE NOCASE` column of such a file is sorted by RC6's rules, so the provider has to use the same ones to find rows in it. With the option the connection gets:
+`RC6 Compat=True` is for databases made with RC6 (vbRichClient), whose `cConnection` replaces SQLite's case handling with Unicode-aware versions. An index on a `COLLATE NOCASE` column of such a file is sorted by RC6's rules, so the provider has to use the same ones to find rows in it. With the option the connection gets:
 
 - `NOCASE` that folds all of Unicode with `CharLowerBuffW`, not just ASCII, plus the `Latin` and `Latin_NoCase` collations (invariant locale, accents and symbols ignored);
 - `lower`, `upper` and `LIKE` for all of Unicode. `LIKE` is VB's `Like` without case: `%` and `_` work as `*` and `?`, and `#` and `[a-z]` work too. `LIKE ... ESCAPE` keeps SQLite's own version;
@@ -146,10 +169,31 @@ It needs SQLite 3.44 or later. A handle the provider opened closes when the last
 
 Recordsets follow RC6's `cRecordset` too:
 
-- a result column without a declared type, such as an expression, a `PRAGMA` column or a column of an untyped table, takes the type of its first value: a number, integer or real, is `adDouble` (SQLite stores both as numbers, and an integer would otherwise be the `Decimal` of `adBigInt`), and text is `adVarWChar(4000)` (or `TextColumnSize`), so `Find`, `Filter` and `Sort` of client-side recordsets work on them. A later value that the column type cannot hold reads as `NULL`. Examples are text that is not a number in a number column, or a blob. Without a first value (`NULL` or no rows, as in `NULL AS Discount`) the column is `adVariant` and each value keeps its own type, so a `Double` set into it stays a `Double`. The cursor engine cannot find, filter or sort on `adVariant` columns;
+- a result column without a declared type, such as an expression, a `PRAGMA` column or a column of an untyped table, takes the type of its first value: a number, integer or real, is `adDouble` (SQLite stores both as numbers, and an integer would otherwise be the `Decimal` of `adBigInt`), and text is `adVarWChar(4000)` (or `Text Column Size`), so `Find`, `Filter` and `Sort` of client-side recordsets work on them. A later value that the column type cannot hold reads as `NULL`. Examples are text that is not a number in a number column, or a blob. Without a first value (`NULL` or no rows, as in `NULL AS Discount`) the column is `adVariant` and each value keeps its own type, so a `Double` set into it stays a `Double`. The cursor engine cannot find, filter or sort on `adVariant` columns;
 - every column can be written, expressions included, so a client-side recordset can change calculated columns. The cursor engine writes back only the columns of a base table.
 
 Results match RC6's, quirks included. One example is `cdate` of text in the form `yyyy-mm-dd`. `ratcliff` is not provided. RC6's own SQL rewriting in `OpenRecordset` is not done either, because the provider runs the SQL as it is given. The option cannot be combined with `hDB`, because the replaced `NOCASE` could not be put back on a handle that someone else owns.
+
+### Provider and connection string
+
+With the DLL registered (or listed in a manifest, see Registration-free use), `cn.Provider` is `OledbSqlite.Provider` and `cn.ConnectionString` gives a full ADO connection string. Its `Extended Properties` hold the string that `SqliteOpenConnection` got:
+
+```
+Provider=OledbSqlite.Provider;Persist Security Info=False;User ID="";Data Source=C:\Data\lists.db;Mode=ReadWrite;Extended Properties="Data Source=C:\Data\lists.db;Cache Size=10"
+```
+
+While a connection of `SqliteOpenConnection` is open, `cn.Open` with such a string opens another connection of the provider, as components that reconnect from `cn.ConnectionString` expect:
+
+```vb
+Set cnCopy = New ADODB.Connection
+cnCopy.Open cn.ConnectionString
+cnCopy.Close
+cnCopy.Open "Provider=OledbSqlite.Provider;Data Source=C:\Data\lists.db;Extended Properties=""Cache Size=10"""
+```
+
+ADO passes on only the keys it knows, `Data Source`, `Mode` and `Extended Properties`, so the provider's own options go in `Extended Properties`. ADO reads `Mode` itself with its own values (`Read`, `ReadWrite`, `Share Deny None` and so on), and a missing file is then created. `Mode=ReadWrite` inside `Extended Properties` keeps the provider's meaning and does not create one.
+
+The provider registers its class factory in the process with the first `SqliteOpenConnection` and revokes it when the last connection closes. So without an open connection, or in a process that never called `SqliteOpenConnection`, `cn.Open "Provider=OledbSqlite.Provider;..."` fails with "No such interface supported" (`E_NOINTERFACE`): COM then creates the `Provider` class itself, which is no data source.
 
 ## Using it
 
@@ -157,11 +201,11 @@ There are two ways to ship it, both from the same source:
 
 | | SQLite | Registration |
 |---|---|---|
-| **ActiveX DLL** `OledbSqlite.dll`, static build | Statically linked SQLite 3.53.4 with FTS5. No `winsqlite3.dll` needed | Registered, or registration-free through a manifest for `cSqliteFactory` |
+| **ActiveX DLL** `OledbSqlite.dll`, static build | Statically linked SQLite 3.53.4 with FTS5. No `winsqlite3.dll` needed | Registered, or registration-free through a manifest for `Provider` |
 | **ActiveX DLL** `OledbSqlite.dll`, `winsqlite3` build | Windows' own `winsqlite3.dll` (Windows 10 and later) | Same |
 | **Modules in your EXE** (add `src\*` to the project) | Windows' own `winsqlite3.dll` (Windows 10 and later) | None |
 
-Only `cSqliteFactory` is public. It is `GlobalMultiUse`, so `SqliteOpenConnection` can be called directly. Module names are prefixed (`mdOsq*`, `cOsq*`) so they can live next to your own code.
+Only `Provider` is public. It is `GlobalMultiUse`, so `SqliteOpenConnection` can be called directly. Module names are prefixed (`mdOsq*`, `cOsq*`) so they can live next to your own code.
 
 ## Examples
 
@@ -281,25 +325,25 @@ Set rs.ActiveConnection = Nothing
 
 ## Registration-free use
 
-`OledbSqlite.dll` is an ordinary ActiveX DLL, so it can ship without `regsvr32` through a Windows side-by-side manifest. The application's manifest names the DLL, its type library and the `cSqliteFactory` class:
+`OledbSqlite.dll` is an ordinary ActiveX DLL, so it can ship without `regsvr32` through a Windows side-by-side manifest. The application's manifest names the DLL, its type library and the `Provider` class:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity name="MyCompany.MyApp" version="1.0.0.0" type="win32" processorArchitecture="x86"/>
   <file name="OledbSqlite.dll">
-    <typelib tlbid="{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}" version="1.0" flags="" helpdir=""/>
-    <comClass clsid="{29F2F761-9B59-4B08-B466-F35DA47AA1F2}"
+    <typelib tlbid="{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}" version="2.0" flags="" helpdir=""/>
+    <comClass clsid="{313AF9B1-711F-4246-B1B9-7B7C40ADB99E}"
               tlbid="{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}"
               threadingModel="Apartment"
-              progid="OledbSqlite.cSqliteFactory"/>
+              progid="OledbSqlite.Provider"/>
   </file>
 </assembly>
 ```
 
 - Put `OledbSqlite.dll` in the application folder, next to the EXE. The `name` of `<file>` is relative to the manifest.
 - Use the manifest either as a file `MyApp.exe.manifest` next to the EXE, or embedded as resource `RT_MANIFEST` (type 24) with ID 1, for example with `mt.exe -manifest MyApp.exe.manifest -outputresource:MyApp.exe;#1`. An embedded manifest wins over an external one. If the EXE already has a manifest (common controls 6, DPI awareness), add the `<file>` element to it.
-- `New cSqliteFactory`, the global `SqliteOpenConnection` and `CreateObject("OledbSqlite.cSqliteFactory")` then all load the DLL from the application folder, and nothing is written to the registry.
+- `New Provider`, the global `SqliteOpenConnection`, `CreateObject("OledbSqlite.Provider")` and `cn.Provider` then all load the DLL from the application folder, and nothing is written to the registry.
 - ADO itself (`msado15.dll`) is part of Windows and needs no entry.
 - The VB6 IDE still needs the DLL registered once on the development machine, so the project can reference it. Only the deployed application runs registration-free.
 - The project is built with binary compatibility against `bin\OledbSqlite.cmp`, so the CLSID and the type library ID above stay the same from build to build.
@@ -330,12 +374,66 @@ Everything is VB6, x86. The code uses `LongPtr` throughout, ready for a later tw
 
 [PLAN.md](PLAN.md) describes the design, the implementation stages and their status.
 
+## OLE DB interfaces
+
+These are the OLE DB interfaces the provider implements, and the ADO features that depend on each. `ISupportErrorInfo` is on every object, so a provider error comes back to VB as `Err.Description` and in `cn.Errors`. `SqliteOpenConnection` hands the data source and session objects to ADO through `WrapDSOandSession`.
+
+| Object | Interface | What ADO uses it for |
+|---|---|---|
+| Data source | `IDBInitialize` | `Initialize` opens the database with the connection string options, `Uninitialize` closes it on `cn.Close` |
+| | `IDBProperties` | Initialization and data source info properties in `cn.Properties` (`DBMS Name`, `DBMS Version`, `Database Handle`). It also describes the session and rowset properties, which ADO uses to fill `Command.Properties` and `Recordset.Properties` before `Open` |
+| | `IDBInfo` | SQL keywords and literal rules, such as the `"` quote of identifiers that the Cursor Engine uses when it builds its `UPDATE` and `INSERT` statements |
+| | `IDBCreateSession` | Extra sessions on the same database |
+| | `IPersist` | The class id of `OledbSqlite.Provider`. ADO turns it into `cn.Provider`, and creates a data source of it to build `cn.ConnectionString` |
+| Session | `IOpenRowset` | `rs.Open` with `adCmdTableDirect`. This opens a table without SQL, and it is the only way to get an updatable server-side cursor and `rs.Index`/`rs.Seek` |
+| | `IDBCreateCommand` | `cn.Execute`, `ADODB.Command` and `rs.Open` of SQL text |
+| | `ITransactionLocal` | `cn.BeginTrans`, `CommitTrans` and `RollbackTrans` |
+| | `IDBSchemaRowset` | `cn.OpenSchema` with `adSchemaTables`, `adSchemaColumns`, `adSchemaPrimaryKeys` and `adSchemaIndexes` |
+| | `ISessionProperties` | Session properties |
+| | `IGetDataSource` | Getting from the session back to the data source |
+| Command | `ICommandText` (and `ICommand`) | `CommandText` and `Execute`: multi-statement SQL and records-affected counts |
+| | `ICommandProperties` | Turns `CursorType` and `LockType` into the rowset properties the command asks for: scrolling, bookmarks, updates and so on |
+| | `ICommandWithParameters` | `cmd.Parameters.Refresh` and named parameters (`@x`, `:x`, `$x`) |
+| | `ICommandPrepare` | `cmd.Prepared = True` |
+| | `IAccessor` | Parameter bindings |
+| | `IColumnsInfo` | Result columns before the command runs |
+| | `IConvertType` | Checks which conversions of parameter types the provider supports |
+| Rowset | `IRowset` | Reading rows: the forward-only recordset of `cn.Execute` and the rows that the Cursor Engine loads into a client-side recordset |
+| | `IRowsetLocate`, `IRowsetScroll`, `IRowsetExactScroll` | Bookmarks, `rs.Bookmark`, `rs.Clone`, `AbsolutePosition`, `AbsolutePage`, `MovePrevious`/`MoveLast`, and `RecordCount` without walking every row |
+| | `IAccessor` | Column bindings for reading and writing `Field.Value` |
+| | `IColumnsInfo` | The `Fields` collection: names, types, sizes, precision and `Attributes` (`adFldIsNullable`, `adFldUpdatable`, `adFldLong` and so on) |
+| | `IConvertType` | Checks which column type conversions the provider supports |
+| | `IRowsetInfo` | Rowset properties: `rs.Supports` and `rs.Properties` |
+| | `IColumnsRowset` | `Field.Properties` (see Field properties). The Cursor Engine needs it to update and resync client-side recordsets |
+| | `IRowsetIdentity` | Tells whether two row handles are the same row |
+| | `IRowsetChange` | `AddNew`, `Update` and `Delete` written at once (`adLockOptimistic`) |
+| | `IRowsetUpdate` | Pending changes of `adLockBatchOptimistic`: `UpdateBatch`, `CancelBatch`, `rs.Status`, `adFilterPendingRecords` and `Field.OriginalValue` |
+| | `IRowsetResynch` | `rs.Resync` and `Field.UnderlyingValue` |
+| | `IRowsetIndex`, `IRowsetCurrentIndex` | `rs.Index` and `rs.Seek` over the table's SQLite indexes |
+| | `IRowsetFind` | `rs.Find` on server-side recordsets |
+| | `IRowsetView`, `IChapteredRowset` | `rs.Filter` and `rs.Sort` on server-side recordsets, as chapters (views) of the same rowset |
+| View | `IViewFilter`, `IViewSort` | Gives the filter criteria and sort keys, which become SQL `WHERE` and `ORDER BY` clauses |
+| | `IViewChapter` | Opens the filtered and sorted chapter over the rowset |
+| | `IAccessor`, `IColumnsInfo` | Bindings and columns for the criteria |
+| Class factory | `IClassFactory` | Creates the data sources of `OledbSqlite.Provider` for `cn.ConnectionString` and `cn.Open`. Registered in the process while connections are open |
+| Stream | `ISequentialStream` | Long text and blob values that the Cursor Engine reads as storage objects, on `rs.Resync` for example |
+
+Each kind of rowset exposes only the interfaces it can back, and ADO reads `rs.Supports` from them:
+
+| Rowset | Interfaces beyond `IRowset`, `IAccessor`, `IColumnsInfo`, `IConvertType` and `IRowsetInfo` |
+|---|---|
+| Updatable table (`adCmdTableDirect`) | `IRowsetScroll`, `IRowsetIdentity`, `IRowsetChange` (or `IRowsetUpdate` in batch mode), `IRowsetResynch`, `IRowsetIndex`, `IRowsetFind`, `IRowsetView`, `IChapteredRowset`, `IColumnsRowset` |
+| Read-only table (`adCmdTableDirect`) | The same, without `IRowsetChange`/`IRowsetUpdate` |
+| Scrollable view or SQL statement (snapshot) | The same, without `IRowsetIndex` |
+| Forward-only statement | `IColumnsRowset` |
+| Schema rowsets and the columns rowset | None |
+
 ## Limitations
 
 - x86 only for now.
 - `adCmdTableDirect` server-side cursors over tables are updatable. Views and SQL statements opened with scrolling are read-only snapshots.
 - SQLite types are dynamic. A column's ADO type comes from its declared type, so untyped expression columns are typed from their first non-NULL value.
-- `cn.Provider` and `cn.ConnectionString` are not available, because there is no registered provider CLSID for ADO to report.
+- `cn.Provider` and `cn.ConnectionString` need `OledbSqlite.Provider` registered or in the manifest, and `cn.Open` with `Provider=OledbSqlite.Provider` works only while a connection of `SqliteOpenConnection` is open.
 
 ## Credits
 

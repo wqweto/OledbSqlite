@@ -297,8 +297,9 @@ Public Function QuoteString(sText As String) As String
     QuoteString = "'" & Replace(sText, "'", "''") & "'"
 End Function
 
-'--- value of a key from an OLE DB init string, sKeys are |-separated lower case aliases, the last pair wins
-'--- values may be quoted with "" or '' and a doubled quote inside is a literal one, empty when missing
+'--- value of a key from an OLE DB init string, sKeys are |-separated lower case aliases without spaces and underscores, keys
+'--- compare the same way (Journal Mode, JournalMode and journal_mode are journalmode), the last pair wins, values may be
+'--- quoted with "" or '' and a doubled quote inside is a literal one, empty when missing
 Public Function GetConnStrOption(sConnStr As String, sKeys As String) As String
     Dim lPos            As Long
     Dim lEnd            As Long
@@ -319,7 +320,7 @@ Public Function GetConnStrOption(sConnStr As String, sKeys As String) As String
         If lSemi > 0 Then
             sKey = Mid$(sKey, lSemi + 1)
         End If
-        sKey = LCase$(Trim$(sKey))
+        sKey = Replace(Replace(LCase$(sKey), " ", vbNullString), "_", vbNullString)
         lPos = lEnd + 1
         Do While Mid$(sConnStr, lPos, 1) = " "
             lPos = lPos + 1

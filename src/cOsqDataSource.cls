@@ -17,25 +17,29 @@ Attribute VB_Exposed = False
 ' OLE DB data source object: owns the sqlite3 connection handle
 '
 ' Initialize opens DBPROP_INIT_DATASOURCE with the options of the provider
-' string (Mode=Read, CacheSizeMB, TempDirectory, RowCacheRows,
-' BusyTimeoutMs, TextColumnSize, JournalMode) through SqliteOpen, which
-' also registers the osq_sortkey, osq_guid and osq_guid_str functions.
-' The main page cache gets CacheSizeMB and the on-disk temp store (view
-' snapshots, temp FTS indexes) a fifth of it. JournalMode applies to
-' read/write connections only, else the file keeps its mode.
+' string (Mode, Cache Size, Temp Directory, Cursor Cache Rows, Busy Timeout,
+' Text Column Size, Journal Mode, Synchronous, Locking Mode, Foreign Keys,
+' DateTime Format, Binary GUID, Integer As BigInt) through SqliteOpen,
+' which also registers the osq_sortkey, osq_guid and osq_guid_str
+' functions. Mode=ReadWrite opens without SQLITE_OPEN_CREATE. The main
+' page cache gets Cache Size MB and the on-disk temp store (view
+' snapshots, temp FTS indexes) a fifth of it. Journal Mode applies to
+' read/write connections only, else the file keeps its mode; the other
+' PRAGMAs only when given. frValueFlags carries the value formats to
+' the rowsets, commands and views.
 ' hDB=<sqlite3*> shares an open connection instead (another cn's
 ' Database Handle property or a handle of the same SQLite library, any thread):
 ' file name and read-only come from the handle, the PRAGMA options apply
 ' only when given, the handle closes with the last data source on it and
 ' never when another library opened it (SqliteAddRef/SqliteClose).
-' RC6Compat=True adds the collations and SQL functions of RC6 (mdOsqRc6) to
+' RC6 Compat=True adds the collations and SQL functions of RC6 (mdOsqRc6) to
 ' a handle SqliteOpen made, never to a shared one.
 '
 ' DBINIT properties stay writable after Initialize, ADO sets the timeout
 ' and OLE DB services on a wrapped connection. IDBInfo returns SQLite's
-' keywords and the quoting literals. IPersist.GetClassID fails, because
-' ADO turns a CLSID into cn.Provider by instantiating a registered
-' provider. The full-text indexes of the connection (cOsqFts) live here.
+' keywords and the quoting literals. IPersist.GetClassID returns the
+' provider's CLSID, which ADO creates through RegisterProviderClass for
+' cn.Provider and cn.ConnectionString. The full-text indexes of the connection (cOsqFts) live here.
 '
 '=========================================================================
 Option Explicit
@@ -51,9 +55,11 @@ Private Const STR_KEYWORDS              As String = "ABORT,ANALYZE,ATTACH,AUTOIN
                                             "REINDEX,RELEASE,RENAME,REPLACE,ROW,SAVEPOINT,TEMP,VACUUM,VIRTUAL,WITHOUT"
 Private Const DEF_CACHE_SIZE_MB         As Long = 100
 Private Const LNG_TEMP_CACHE_PERCENT    As Long = 20
-Private Const DEF_ROW_CACHE_ROWS        As Long = 1000
+Private Const DEF_CURSOR_CACHE_ROWS     As Long = 1000
 Private Const DEF_BUSY_TIMEOUT_MS       As Long = 5000
 Private Const STR_JOURNAL_MODES         As String = "|DELETE|TRUNCATE|PERSIST|MEMORY|WAL|OFF|"
+Private Const STR_SYNCHRONOUS_MODES     As String = "|OFF|NORMAL|FULL|EXTRA|"
+Private Const STR_LOCKING_MODES         As String = "|NORMAL|EXCLUSIVE|"
 
 
 Private m_lHeaderPtr                As LongPtr
@@ -62,10 +68,17 @@ Private m_hDb                       As LongPtr
 Private m_lSessions                 As Long
 Private m_lCacheSizeMB              As Long
 Private m_sTempDirectory            As String
-Private m_lRowCacheRows             As Long
+Private m_lCursorCacheRows          As Long
 Private m_lBusyTimeoutMs            As Long
 Private m_lTextColumnSize           As Long
 Private m_sJournalMode              As String
+Private m_sSynchronous              As String
+Private m_sLockingMode              As String
+Private m_sForeignKeys              As String
+Private m_bNoCreate                 As Boolean
+Private m_bIntegerAsBigInt          As Boolean
+Private m_bBinaryGuid               As Boolean
+Private m_eDateFormat               As UcsOsqValueFlags
 Private m_oFts                      As cOsqFts
 Private m_bSharedDb                 As Boolean
 Private m_hSharedDb                 As LongPtr
@@ -96,8 +109,8 @@ Friend Property Get frProps() As cOsqProperties
     Set frProps = m_oProps
 End Property
 
-Friend Property Get frRowCacheRows() As Long
-    frRowCacheRows = m_lRowCacheRows
+Friend Property Get frCursorCacheRows() As Long
+    frCursorCacheRows = m_lCursorCacheRows
 End Property
 
 Friend Property Get frTextColumnSize() As Long
@@ -106,6 +119,21 @@ End Property
 
 Friend Property Get frRc6Compat() As Boolean
     frRc6Compat = m_bRc6Compat
+End Property
+
+Friend Property Get frIntegerAsBigInt() As Boolean
+    frIntegerAsBigInt = m_bIntegerAsBigInt
+End Property
+
+'--- how values are read and written: RC6's number columns, GUID text (Binary GUID=False) and the DateTime Format
+Friend Property Get frValueFlags() As UcsOsqValueFlags
+    If m_bRc6Compat Then
+        frValueFlags = ucsVflRc6Compat
+    End If
+    If Not m_bBinaryGuid Then
+        frValueFlags = frValueFlags Or ucsVflTextGuid
+    End If
+    frValueFlags = frValueFlags Or m_eDateFormat
 End Property
 
 Friend Property Get frIsReadOnly() As Boolean
@@ -177,7 +205,7 @@ Friend Function frInitialize() As Long
         End If
     Else
         sFile = m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_DATASOURCE) & vbNullString
-        m_hDb = SqliteOpen(sFile, frIsReadOnly)
+        m_hDb = SqliteOpen(sFile, frIsReadOnly, NoCreate:=m_bNoCreate)
         If m_bRc6Compat Then
             lResult = Rc6RegisterFunctions(m_hDb)
             If lResult <> SQLITE_OK Then
@@ -189,6 +217,15 @@ Friend Function frInitialize() As Long
     '--- a shared handle keeps its settings unless the connection string has them
     If m_lBusyTimeoutMs >= 0 Then
         Call stub_sqlite3_busy_timeout(m_hDb, m_lBusyTimeoutMs)
+    End If
+    If LenB(m_sSynchronous) <> 0 Then
+        SqliteExec m_hDb, "PRAGMA synchronous = " & m_sSynchronous
+    End If
+    If LenB(m_sForeignKeys) <> 0 Then
+        SqliteExec m_hDb, "PRAGMA foreign_keys = " & m_sForeignKeys
+    End If
+    If LenB(m_sLockingMode) <> 0 Then
+        SqliteExec m_hDb, "PRAGMA locking_mode = " & m_sLockingMode
     End If
     If m_lCacheSizeMB > 0 Then
         SqliteExec m_hDb, "PRAGMA cache_size = " & -m_lCacheSizeMB * 1024& & ";PRAGMA temp.cache_size = " & -m_lCacheSizeMB * 1024& * LNG_TEMP_CACHE_PERCENT \ 100 & ";PRAGMA temp_store = FILE"
@@ -403,14 +440,20 @@ End Function
 
 '--- IPersist
 
+'--- ADO creates a data source of this CLSID for cn.Provider and cn.ConnectionString through RegisterProviderClass
 Friend Function frGetClassID(ByVal lClassIdPtr As LongPtr) As Long
-    '--- ADO turns a CLSID into cn.Provider by instantiating it, which needs a registered provider
+    Dim uClsid          As VBGUID
+
     If lClassIdPtr = NULL_PTR Then
         frGetClassID = E_INVALIDARG
         Exit Function
     End If
-    Call ZeroMemory(ByVal lClassIdPtr, 16)
-    frGetClassID = E_NOTIMPL
+    If Not GetProviderClsid(uClsid) Then
+        Call ZeroMemory(ByVal lClassIdPtr, 16)
+        frGetClassID = E_NOTIMPL
+        Exit Function
+    End If
+    Call CopyMemory(ByVal lClassIdPtr, uClsid, 16)
 End Function
 
 Friend Function frQueryInterface(ByVal lIidPtr As LongPtr, ByVal lObjectPtr As LongPtr) As Long
@@ -450,28 +493,47 @@ End Sub
 Private Sub pvParseOptions(sText As String)
     Dim sHandle         As String
 
-    sHandle = Trim$(GetConnStrOption(sText, "hdb|database handle"))
+    sHandle = Trim$(GetConnStrOption(sText, "hdb|databasehandle"))
     If LCase$(Left$(sHandle, 2)) = "0x" Then
         sHandle = "&H" & Mid$(sHandle, 3) & "&"
     End If
     m_bSharedDb = (LenB(sHandle) <> 0)
     m_hSharedDb = Val(sHandle)
-    m_lCacheSizeMB = pvGetLongOption(sText, "cachesizemb", IIf(m_bSharedDb, 0, DEF_CACHE_SIZE_MB))
+    m_lCacheSizeMB = pvGetLongOption(sText, "cachesize|cachesizemb", IIf(m_bSharedDb, 0, DEF_CACHE_SIZE_MB))
     m_sTempDirectory = GetConnStrOption(sText, "tempdirectory")
-    m_lRowCacheRows = pvGetLongOption(sText, "rowcacherows", DEF_ROW_CACHE_ROWS)
-    m_lBusyTimeoutMs = pvGetLongOption(sText, "busytimeoutms", IIf(m_bSharedDb, -1, DEF_BUSY_TIMEOUT_MS))
+    m_lCursorCacheRows = pvGetLongOption(sText, "cursorcacherows", DEF_CURSOR_CACHE_ROWS)
+    m_lBusyTimeoutMs = pvGetBusyTimeout(sText, IIf(m_bSharedDb, -1, DEF_BUSY_TIMEOUT_MS))
     m_lTextColumnSize = pvGetLongOption(sText, "textcolumnsize", 0)
     m_sJournalMode = UCase$(GetConnStrOption(sText, "journalmode"))
+    m_sSynchronous = UCase$(GetConnStrOption(sText, "synchronous"))
+    m_sLockingMode = UCase$(GetConnStrOption(sText, "lockingmode"))
+    m_sForeignKeys = pvGetForeignKeys(sText)
+    m_bNoCreate = (LCase$(GetConnStrOption(sText, "mode")) = "readwrite")
+    m_bIntegerAsBigInt = pvGetBoolOption(sText, "integerasbigint")
+    m_bBinaryGuid = (LenB(GetConnStrOption(sText, "binaryguid")) = 0 Or pvGetBoolOption(sText, "binaryguid"))
+    m_eDateFormat = pvGetDateFormat(sText)
     m_bRc6Compat = pvGetBoolOption(sText, "rc6compat")
     '--- the overridden NOCASE of a shared handle could not be restored when the last data source releases it
     If m_bRc6Compat And m_bSharedDb Then
         On Error GoTo 0
-        Err.Raise E_INVALIDARG, , "RC6Compat cannot be used with hDB"
+        Err.Raise E_INVALIDARG, , "RC6 Compat cannot be used with hDB"
     End If
     If LenB(m_sJournalMode) <> 0 Then
         If InStr(STR_JOURNAL_MODES, "|" & m_sJournalMode & "|") = 0 Or InStr(m_sJournalMode, "|") > 0 Then
             On Error GoTo 0
-            Err.Raise E_INVALIDARG, , "Invalid JournalMode " & m_sJournalMode & " (expected WAL, DELETE, TRUNCATE, PERSIST, MEMORY or OFF)"
+            Err.Raise E_INVALIDARG, , "Invalid Journal Mode " & m_sJournalMode & " (expected WAL, DELETE, TRUNCATE, PERSIST, MEMORY or OFF)"
+        End If
+    End If
+    If LenB(m_sSynchronous) <> 0 Then
+        If InStr(STR_SYNCHRONOUS_MODES, "|" & m_sSynchronous & "|") = 0 Or InStr(m_sSynchronous, "|") > 0 Then
+            On Error GoTo 0
+            Err.Raise E_INVALIDARG, , "Invalid Synchronous " & m_sSynchronous & " (expected OFF, NORMAL, FULL or EXTRA)"
+        End If
+    End If
+    If LenB(m_sLockingMode) <> 0 Then
+        If InStr(STR_LOCKING_MODES, "|" & m_sLockingMode & "|") = 0 Or InStr(m_sLockingMode, "|") > 0 Then
+            On Error GoTo 0
+            Err.Raise E_INVALIDARG, , "Invalid Locking Mode " & m_sLockingMode & " (expected NORMAL or EXCLUSIVE)"
         End If
     End If
 End Sub
@@ -494,6 +556,64 @@ Private Function pvGetBoolOption(sText As String, sKey As String) As Boolean
     End Select
 End Function
 
+'--- Busy Timeout in seconds (fractions too) or the older BusyTimeoutMs in milliseconds
+Private Function pvGetBusyTimeout(sText As String, ByVal lDefault As Long) As Long
+    Dim sValue          As String
+    Dim dblValue        As Double
+
+    sValue = GetConnStrOption(sText, "busytimeout")
+    If LenB(sValue) = 0 Then
+        pvGetBusyTimeout = pvGetLongOption(sText, "busytimeoutms", lDefault)
+        Exit Function
+    End If
+    dblValue = Val(sValue)
+    If dblValue < 0 Or dblValue > 2147483 Then
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "Invalid Busy Timeout " & sValue & " (expected seconds from 0 to 2147483)"
+    End If
+    pvGetBusyTimeout = dblValue * 1000
+End Function
+
+'--- DateTime Format as in System.Data.SQLite: ISO8601 (default), UnixEpoch, JulianDay, Ticks, InvariantCulture or CurrentCulture
+Private Function pvGetDateFormat(sText As String) As UcsOsqValueFlags
+    Dim sValue          As String
+
+    sValue = GetConnStrOption(sText, "datetimeformat")
+    Select Case LCase$(sValue)
+    Case vbNullString, "iso8601", "iso"
+    Case "unixepoch", "unix"
+        pvGetDateFormat = ucsVflDateUnixEpoch
+    Case "julianday"
+        pvGetDateFormat = ucsVflDateJulianDay
+    Case "ticks"
+        pvGetDateFormat = ucsVflDateTicks
+    Case "invariantculture"
+        pvGetDateFormat = ucsVflDateInvariant
+    Case "currentculture"
+        pvGetDateFormat = ucsVflDateCurrent
+    Case Else
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "Invalid DateTime Format " & sValue & " (expected ISO8601, UnixEpoch, JulianDay, Ticks, InvariantCulture or CurrentCulture)"
+    End Select
+End Function
+
+'--- Foreign Keys is a tri-state as in Microsoft.Data.Sqlite, empty leaves PRAGMA foreign_keys as it is
+Private Function pvGetForeignKeys(sText As String) As String
+    Dim sValue          As String
+
+    sValue = GetConnStrOption(sText, "foreignkeys")
+    Select Case LCase$(sValue)
+    Case vbNullString
+    Case "true", "yes", "on", "1", "-1"
+        pvGetForeignKeys = "ON"
+    Case "false", "no", "off", "0"
+        pvGetForeignKeys = "OFF"
+    Case Else
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "Invalid Foreign Keys " & sValue & " (expected True or False)"
+    End Select
+End Function
+
 Private Function pvGetStrLen(ByVal lPtr As LongPtr) As Long
     pvGetStrLen = Len(ToString(lPtr))
 End Function
@@ -509,9 +629,11 @@ Private Sub Class_Initialize()
     InitSessionProps m_oProps
     InitRowsetProps m_oProps
     m_lHeaderPtr = ComCreateObject(ObjPtr(Me), Array(ucsIfcDBInitialize, ucsIfcDBProperties, ucsIfcDBInfo, ucsIfcDBCreateSession, ucsIfcPersist, ucsIfcSupportErrorInfo))
+    AddDataSourceRef
 End Sub
 
 Private Sub Class_Terminate()
     pvCloseDb
     ComDestroyObject m_lHeaderPtr
+    ReleaseDataSourceRef
 End Sub

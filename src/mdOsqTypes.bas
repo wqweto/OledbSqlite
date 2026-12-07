@@ -11,9 +11,12 @@ Attribute VB_Name = "mdOsqTypes"
 ' type take the type of a sample value. SetBindingValue writes a value
 ' into the consumer's buffer, a fast path for I4, R8, DATE, CY, BOOL, I2,
 ' I8 and WSTR, else IDataConvert. GetBindingValue reads a bound value for
-' writes and parameters. Dates are ISO text in the file, numbers read as
-' VB date serials. GUIDs are 16-byte blobs in SQL Server's binary(16)
-' order, GUID text of older databases is read too.
+' writes and parameters. Dates are stored in the DateTime Format of the
+' connection: ISO 8601 text (default, numbers read as VB date serials),
+' Unix seconds, Julian days, .NET ticks, invariant or current culture
+' text, ISO text is read in all of them. GUIDs are 16-byte blobs in SQL
+' Server's binary(16) order, or text with Binary GUID=False, and either
+' form is read.
 '
 '=========================================================================
 Option Explicit
@@ -23,6 +26,17 @@ DefObj A-Z
 '=========================================================================
 ' Public enums
 '=========================================================================
+
+Public Enum UcsOsqValueFlags
+    ucsVflRc6Compat = 1
+    ucsVflTextGuid = 2
+    ucsVflDateUnixEpoch = &H10
+    ucsVflDateJulianDay = &H20
+    ucsVflDateTicks = &H30
+    ucsVflDateInvariant = &H40
+    ucsVflDateCurrent = &H50
+    ucsVflDateMask = &H70
+End Enum
 
 Public Type UcsOsqColumn
     Name                        As String
@@ -37,6 +51,8 @@ Public Type UcsOsqColumn
     BaseColumn                  As String
     IsKey                       As Boolean
     IsAutoIncrement             As Boolean
+    DefaultValue                As Variant
+    IsUnique                    As Boolean
     IdPropid                    As Long
 End Type
 
@@ -46,6 +62,9 @@ End Type
 
 Private Const DBCONVERTFLAGS_ALL        As Long = DBCONVERTFLAGS_PARAMETER Or DBCONVERTFLAGS_ISLONG Or DBCONVERTFLAGS_ISFIXEDLENGTH Or DBCONVERTFLAGS_FROMVARIANT
 Private Const VT_I8                     As Long = 20
+Private Const DBL_UNIX_EPOCH            As Double = 25569
+Private Const DBL_JULIAN_EPOCH          As Double = 2415018.5
+Private Const DBL_TICKS_EPOCH           As Double = 693593
 Private Const LNG_LONG_TEXT_SIZE        As Long = &H3FFFFFFF
 Private Const LNG_LONG_BLOB_SIZE        As Long = &H7FFFFFFF
 Private Const LNG_UNTYPED_TEXT_SIZE     As Long = 4000
@@ -223,7 +242,8 @@ End Function
 
 '--- sets DbType/Size/Flags/Precision/Scale from the declared type, untyped columns use the type of a sample value,
 '--- with Rc6Compat numbers are Double (SQLite's integers are numbers too), text is short, DBTYPE_VARIANT without a sample
-Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal lTextSize As Long, Optional ByVal Rc6Compat As Boolean)
+Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal lTextSize As Long, Optional ByVal Rc6Compat As Boolean, _
+            Optional ByVal IntegerAsBigInt As Boolean)
     Dim sDecl           As String
     Dim lSize           As Long
 
@@ -264,7 +284,11 @@ Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal 
     ElseIf pvHasAny(sDecl, "SMALLINT|INT2") Then
         pvSetColumn uCol, DBTYPE_I2, 2, 5
     ElseIf pvHasAny(sDecl, "INT") Then
-        pvSetColumn uCol, DBTYPE_I4, 4, 10
+        If IntegerAsBigInt Then
+            pvSetColumn uCol, DBTYPE_I8, 8, 19
+        Else
+            pvSetColumn uCol, DBTYPE_I4, 4, 10
+        End If
     ElseIf pvHasAny(sDecl, "MONEY|CURRENCY") Then
         pvSetColumn uCol, DBTYPE_CY, 8, 19, DecimalScale:=4
     ElseIf pvHasAny(sDecl, "REAL|FLOA|DOUB|DECIMAL|NUMERIC") Then
@@ -303,6 +327,8 @@ Public Sub InitMetaColumn(uCol As UcsOsqColumn, sName As String, ByVal lType As 
             .Size = 4
         Case DBTYPE_IUNKNOWN
             .Size = PTR_SIZE
+        Case DBTYPE_VARIANT
+            .Size = 16
         Case Else
             .Size = 2
         End Select
@@ -505,9 +531,9 @@ Public Function ParseNumberText(sText As String) As Variant
     End If
     ParseNumberText = Val(sText)
 End Function
-'--- value bound for a column of lDbType: GUID text becomes its 16-byte blob, DBDATE/DBTIME dates their yyyy-mm-dd/hh:nn:ss
-'--- text, text streams (byte arrays) their string, other values stay as they are
-Public Function GetColumnBindValue(vValue As Variant, ByVal lDbType As Long) As Variant
+'--- value bound for a column of lDbType: GUID text becomes its 16-byte blob (or text), dates their DateTime Format (DBTIME
+'--- dates hh:nn:ss text), text streams (byte arrays) their string, other values stay as they are
+Public Function GetColumnBindValue(vValue As Variant, ByVal lDbType As Long, ByVal eFlags As UcsOsqValueFlags) As Variant
     Dim uGuid           As VBGUID
     Dim baData()        As Byte
 
@@ -526,31 +552,116 @@ Public Function GetColumnBindValue(vValue As Variant, ByVal lDbType As Long) As 
     Case DBTYPE_GUID
         If VarType(vValue) = vbString Then
             If TryParseGuid(CStr(vValue), uGuid) Then
-                GetColumnBindValue = GuidToArray(uGuid)
+                If (eFlags And ucsVflTextGuid) <> 0 Then
+                    GetColumnBindValue = GuidToString(uGuid)
+                Else
+                    GetColumnBindValue = GuidToArray(uGuid)
+                End If
                 Exit Function
             End If
         End If
     Case DBTYPE_DBDATE
         If VarType(vValue) = vbDate Then
-            GetColumnBindValue = Format$(vValue, "yyyy-mm-dd")
+            GetColumnBindValue = GetDateStorageValue(vValue, eFlags, DateOnly:=True)
+            Exit Function
+        End If
+    Case DBTYPE_DATE, DBTYPE_DBTIMESTAMP, DBTYPE_VARIANT
+        If VarType(vValue) = vbDate Then
+            GetColumnBindValue = GetDateStorageValue(vValue, eFlags)
             Exit Function
         End If
     Case DBTYPE_DBTIME
         If VarType(vValue) = vbDate Then
-            GetColumnBindValue = Format$(vValue, "hh:nn:ss")
+            GetColumnBindValue = Format$(vValue, "hh\:nn\:ss")
             Exit Function
         End If
     End Select
     GetColumnBindValue = vValue
 End Function
 
+'--- a Date as stored in the DateTime Format of eFlags (no time zone, whole seconds): ISO 8601 text, Unix seconds, Julian
+'--- days, .NET ticks (integers as Decimal), invariant (mm/dd/yyyy) or current culture text, DateOnly drops the time of day
+Public Function GetDateStorageValue(ByVal dValue As Date, ByVal eFlags As UcsOsqValueFlags, Optional ByVal DateOnly As Boolean) As Variant
+    Dim dblDays         As Double
+    Dim dblSeconds      As Double
+
+    If DateOnly Then
+        dValue = DateSerial(Year(dValue), Month(dValue), Day(dValue))
+    End If
+    '--- days since 1899-12-30 on a real number line, before it the time of day is a positive fraction of a negative day number
+    dblDays = CDbl(dValue)
+    dblSeconds = Round((Fix(dblDays) + Abs(dblDays - Fix(dblDays))) * 86400#)
+    Select Case eFlags And ucsVflDateMask
+    Case ucsVflDateUnixEpoch
+        GetDateStorageValue = CDec(dblSeconds - DBL_UNIX_EPOCH * 86400#)
+    Case ucsVflDateJulianDay
+        GetDateStorageValue = dblSeconds / 86400# + DBL_JULIAN_EPOCH
+    Case ucsVflDateTicks
+        GetDateStorageValue = CDec(dblSeconds + DBL_TICKS_EPOCH * 86400#) * 10000000
+    Case ucsVflDateInvariant
+        GetDateStorageValue = Format$(dValue, IIf(DateOnly, "mm\/dd\/yyyy", "mm\/dd\/yyyy hh\:nn\:ss"))
+    Case ucsVflDateCurrent
+        GetDateStorageValue = CStr(dValue)
+    Case Else
+        GetDateStorageValue = Format$(dValue, IIf(DateOnly, "yyyy-mm-dd", "yyyy-mm-dd hh\:nn\:ss"))
+    End Select
+End Function
+
+'--- Date of a stored number in the DateTime Format of eFlags (VB date serials for the text formats), Null out of range
+Public Function GetDateFromNumber(ByVal dblValue As Double, ByVal eFlags As UcsOsqValueFlags) As Variant
+    Select Case eFlags And ucsVflDateMask
+    Case ucsVflDateUnixEpoch
+        GetDateFromNumber = pvGetDate(dblValue / 86400# + DBL_UNIX_EPOCH)
+    Case ucsVflDateJulianDay
+        GetDateFromNumber = pvGetDate(dblValue - DBL_JULIAN_EPOCH)
+    Case ucsVflDateTicks
+        GetDateFromNumber = pvGetDate(dblValue / 864000000000# - DBL_TICKS_EPOCH)
+    Case Else
+        If dblValue > -657435 And dblValue < 2958466 Then
+            GetDateFromNumber = CDate(dblValue)
+        Else
+            GetDateFromNumber = Null
+        End If
+    End Select
+End Function
+
+'--- Date of stored text: ISO 8601 in every DateTime Format, else the invariant or current culture text of eFlags, Null when none
+Public Function GetDateFromText(sText As String, ByVal eFlags As UcsOsqValueFlags) As Variant
+    GetDateFromText = ParseIsoDate(sText)
+    If Not IsNull(GetDateFromText) Then
+        Exit Function
+    End If
+    Select Case eFlags And ucsVflDateMask
+    Case ucsVflDateInvariant
+        '--- mm/dd/yyyy[ hh:nn[:ss]] rearranged as yyyy-mm-dd
+        If Mid$(sText, 3, 1) = "/" And Mid$(sText, 6, 1) = "/" Then
+            GetDateFromText = ParseIsoDate(Mid$(sText, 7, 4) & "-" & Left$(sText, 2) & "-" & Mid$(sText, 4, 2) & Mid$(sText, 11))
+        End If
+    Case ucsVflDateCurrent
+        If IsDate(sText) Then
+            GetDateFromText = CDate(sText)
+        End If
+    End Select
+End Function
+
 '--- Currency holding the raw bits of an int64 (sqlite3_column_int64 on x86) to a VT_I8 Variant
 Public Function MakeI8Variant(ByVal cyRaw As Currency) As Variant
-    Dim nVt             As Integer
-
     MakeI8Variant = cyRaw
-    nVt = VT_I8
-    Call CopyMemory(MakeI8Variant, nVt, 2)
+    Call CopyMemory(MakeI8Variant, VT_I8, 2)
+End Function
+
+'--- Date of days since 1899-12-30 on a real number line rounded to whole seconds, Null outside the range of Date
+Private Function pvGetDate(ByVal dblDays As Double) As Variant
+    Dim dblDay          As Double
+    Dim lSeconds        As Long
+
+    dblDay = Int(dblDays)
+    If dblDay < -657434 Or dblDay > 2958465 Then
+        pvGetDate = Null
+        Exit Function
+    End If
+    lSeconds = Round((dblDays - dblDay) * 86400#)
+    pvGetDate = DateAdd("s", lSeconds, CDate(dblDay))
 End Function
 
 '--- destination types written directly when the Variant already holds the matching VARTYPE

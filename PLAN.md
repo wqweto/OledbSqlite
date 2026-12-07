@@ -3,14 +3,14 @@
 ## Goal
 
 ```vb
-Set cn = SqliteOpenConnection("Data Source=x.db;CacheSizeMB=100")   ' an ordinary ADODB.Connection
+Set cn = SqliteOpenConnection("Data Source=x.db;Cache Size=100")    ' an ordinary ADODB.Connection
 
 rs.CursorLocation = adUseServer                         ' or adUseClient, the user's choice
 rs.Open "Customers", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
 Set GridEX1.ADORecordset = rs                           ' the only way GridEx binds
 ```
 
-- `SqliteOpenConnection` of the GlobalMultiUse class `cSqliteFactory` (the method cannot be called `Open`, a VB6 keyword) takes only a connection string and returns a **real `ADODB.Connection`**, created with `ADOConnectionConstruction15.WrapDSOandSession` over our own lightweight DataSource and Session objects. No registration: ADO is a system component and our objects are never created through `CoCreateInstance`.
+- `SqliteOpenConnection` of the GlobalMultiUse class `Provider` (`cSqliteFactory` until 2026-12-07) (the method cannot be called `Open`, a VB6 keyword) takes only a connection string and returns a **real `ADODB.Connection`**, created with `ADOConnectionConstruction15.WrapDSOandSession` over our own lightweight DataSource and Session objects. No registration: ADO is a system component and `SqliteOpenConnection` creates our objects without `CoCreateInstance`. Only `cn.Provider`, `cn.ConnectionString` and `cn.Open` by ProgID need `OledbSqlite.Provider` registered or in a manifest.
 - At first recordsets are opened only with **`adCmdTableDirect`** over **tables** and **views**.
 - **`adUseServer`**: a cursor with bounded memory (`RecordCount`, `Move*`, `Bookmark`, `AbsolutePosition`, grid binding).
 - **`adUseClient`**: ADO's standard CCE over our forward-only rowset. Memory is the user's choice here, because the CCE caches everything.
@@ -49,7 +49,7 @@ What follows for us:
 ### Packaging: one source, two ways to use it
 | Way | SQLite | Registration |
 |---|---|---|
-| **Separate ActiveX DLL** (the main case) | release from the IDE with the linker add-in or `prj\build-dll.ps1` → embedded 3.53.4 with FTS5 | reg-free manifest for the public classes (`cSqliteFactory`), example in `README.md` |
+| **Separate ActiveX DLL** (the main case) | release from the IDE with the linker add-in or `prj\build-dll.ps1` → embedded 3.53.4 with FTS5 | reg-free manifest for the public class (`Provider`), example in `README.md` |
 | **Embedded in the EXE** (the `.bas`/`.cls` files are added to the application's project) | `winsqlite3.dll` (Windows 10+), no add-in | none |
 
 What the code needs to work both ways:
@@ -63,16 +63,18 @@ What the code needs to work both ways:
 | Declared type (substring, case-insensitive) | ADO / DBTYPE | Note |
 |---|---|---|
 | `BIGINT`, `BIGINTEGER`, `INT64`, `INT8`, `UNSIGNED BIG INT` | `adBigInt` / `DBTYPE_I8` | The standard OLE DB type (as SQL Server's `bigint`). What VB6 gets in `Field.Value` (Decimal or VT_I8) and how GridEx shows it was checked in the spike |
-| `INTEGER`, `INT`, `MEDIUMINT` | `adInteger` / `DBTYPE_I4` | A value out of range gives `DBSTATUS_E_DATAOVERFLOW`. Risk: `INTEGER PRIMARY KEY` with rowid > 2³¹ |
+| `INTEGER`, `INT`, `MEDIUMINT` | `adInteger` / `DBTYPE_I4` | A value out of range gives `DBSTATUS_E_DATAOVERFLOW`. Risk: `INTEGER PRIMARY KEY` with rowid > 2³¹. `Integer As BigInt=True` reports them as `adBigInt` |
 | `SMALLINT`, `INT2` / `TINYINT` | `adSmallInt` / `adUnsignedTinyInt` | |
 | `BIT`, `BOOL` | `adBoolean` | As in RC6: a value >= 1 is True |
 | `REAL`, `FLOAT`, `DOUBLE` | `adDouble` | |
 | `MONEY`, `CURRENCY` | `adCurrency` | |
 | `DECIMAL`, `NUMERIC` | `adDouble` | SQLite stores them as REAL or INTEGER |
-| contains `DATE` or `TIME` | `adDate` / `DBTYPE_DATE` | **As in RC6.** Read: ISO text is parsed, a number is a **VB date serial** (not julian), invalid text becomes NULL. Write: ISO text `yyyy-mm-dd hh:nn:ss` (as `GetDateString`/`BindVariant` in TC6) |
-| `UNIQUEIDENTIFIER`, `GUID` | `adGUID` / `DBTYPE_GUID` (16) | Checked before the others. Stored as a 16-byte BLOB in SQL Server's `binary(16)` order (Data1–3 little-endian, as .NET `Guid.ToByteArray()`), the cached value is `{XXXXXXXX-…}`. GUID text of older databases is still read. Writes, `Seek` keys and `adGUID` parameters become BLOBs. Filter: `=`/`<>` → `col IN (?blob, ?'{UPPER}')`, ranges compare BLOBs, `LIKE` → `osq_guid_str(col) GLOB`. SQL functions `osq_guid(x)` and `osq_guid_str(x)` |
+| `SHORTDATE` | `adDBDate` | Stored in the `DateTime Format` (`yyyy-mm-dd` text by default), the time of day dropped on read |
+| `TIME` (not `DATETIME`/`TIMESTAMP`) | `adDBTime` | Stored as `hh:nn:ss` text, the date dropped on read |
+| contains `DATE` or `TIME` | `adDate` / `DBTYPE_DATE` | **As in RC6** by default (`DateTime Format=ISO8601`). Read: ISO text is parsed, a number is a **VB date serial** (not julian), invalid text becomes NULL. Write: ISO text `yyyy-mm-dd hh:nn:ss` (as `GetDateString`/`BindVariant` in TC6). The other formats (`UnixEpoch`, `JulianDay`, `Ticks`, `InvariantCulture`, `CurrentCulture`, as in System.Data.SQLite) store dates in their own form with whole seconds and no time zone conversion, and still read ISO text |
+| `UNIQUEIDENTIFIER`, `GUID` | `adGUID` / `DBTYPE_GUID` (16) | Checked before the others. Stored as a 16-byte BLOB in SQL Server's `binary(16)` order (Data1–3 little-endian, as .NET `Guid.ToByteArray()`), or as `{...}` text with `Binary GUID=False`, the cached value is `{XXXXXXXX-…}`. GUID text of older databases is still read. Writes, `Seek` keys and `adGUID` parameters become BLOBs. Filter: `=`/`<>` → `col IN (?blob, ?'{UPPER}')`, ranges compare BLOBs, `LIKE` → `osq_guid_str(col) GLOB`. SQL functions `osq_guid(x)` and `osq_guid_str(x)` |
 | `CHAR(n)`, `VARCHAR(n)`, `NVARCHAR(n)` | `adVarWChar(n)` | |
-| `TEXT`, `CLOB` without size | `adLongVarWChar` (memo) | With the `TextColumnSize:=N` option it becomes a fixed `adVarWChar(N)` |
+| `TEXT`, `CLOB` without size | `adLongVarWChar` (memo) | With the `Text Column Size=N` option it becomes a fixed `adVarWChar(N)` |
 | `BLOB` | `adLongVarBinary` | |
 | no declared type (common in views) | from the first non-NULL row, fallback `adVarWChar` | |
 
@@ -85,7 +87,7 @@ The test and target grid is **Janus GridEx 2000**, the build from `C:\Work\Temp\
 - It does not use `RecordCount`, `AbsolutePosition`, `Sort`, `Filter`, `Resync` or ADO events.
 - Sort, grouping, Find, `MoveLast`, printing and saving a new row go through `LoadEntireRecordset` plus a bookmark seek for every row.
 - Editing: `Field.Value = …` and `Update` per row, `AddNew`, `Delete adAffectCurrent`. After `Update` it does `rs.Bookmark = rs.Bookmark`, and on `DB_E_DELETEDROW`/`DB_E_BADBOOKMARK` it reloads everything.
-- Trap: Rebind reopens through the connection string, and our `cn.ConnectionString` does not work (see the spike results).
+- Trap: Rebind reopens through the connection string. `cn.ConnectionString` works since `OledbSqlite.Provider` (see the spike results), and `cn.Open` of it works while a connection of `SqliteOpenConnection` is open.
 
 What follows for us:
 - Bookmarks must be stable (rowid or keyset position), and `GetRowsAt`/`GetRowsByBookmark` must be cheap.
@@ -99,11 +101,11 @@ What follows for us:
 ```mermaid
 sequenceDiagram
   participant App
-  participant F as cSqliteFactory
+  participant F as Provider
   participant ADO as ADODB.Connection / Recordset
   participant S as Session (ours)
   participant R as Rowset (ours)
-  App->>F: SqliteOpenConnection("Data Source=x.db;CacheSizeMB=100")
+  App->>F: SqliteOpenConnection("Data Source=x.db;Cache Size=100")
   F->>F: sqlite3_open_v2, PRAGMA cache_size, temp_store=FILE
   F->>ADO: New Connection + WrapDSOandSession(DSO, Session)
   F-->>App: cn
@@ -140,16 +142,49 @@ ADO `CursorType` mapping with `adUseServer`:
 ### Memory
 | Key in the connection string of `SqliteOpenConnection` | Meaning |
 |---|---|
-| `CacheSizeMB` | `PRAGMA main.cache_size`, page cache of the main database. `PRAGMA temp.cache_size` (snapshots and temp tables) is always 20% of it |
-| `TempDirectory` | `sqlite3_win32_set_directory16` (default `%TEMP%`) |
-| `RowCacheRows` | the provider's LRU cache (about 1000 rows) |
-| `Data Source` (`Database`, `Filename`), `Mode=Read` | the file, and opening it read-only |
-| `BusyTimeoutMs`, `TextColumnSize` | `sqlite3_busy_timeout` and the size of TEXT columns without a length |
-| `JournalMode` | `PRAGMA journal_mode` (`WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `OFF`) on read/write connections only. Without the key the file keeps its mode. WAL is stored in the file: a commit does not wait for open readers, and they see their snapshot. Not the default, because it changes the user's file and does not work on network shares or read-only media |
+| `Cache Size` | MB, `PRAGMA main.cache_size`, page cache of the main database. `PRAGMA temp.cache_size` (snapshots and temp tables) is always 20% of it |
+| `Temp Directory` | `sqlite3_win32_set_directory16` (default `%TEMP%`) |
+| `Cursor Cache Rows` | the provider's LRU cache (about 1000 rows) |
 
-The connection string is parsed by OLE DB rules (`GetConnStrOption` in `mdOsqGlobals`): keys are case-insensitive, the last of repeated keys wins, values may be quoted with `"` or `'` (needed for `;` or trailing spaces), and a doubled quote inside is a literal one. Jet and SQLOLEDB work the same way; only ADO's own pre-parse for `Provider=` does not keep `;` inside single quotes.
+For server-side tables memory is ≈ `Cache Size` + the key array + the LRU cache, regardless of the table size. All keys are in "Connection string" below.
 
-For server-side tables memory is ≈ `CacheSizeMB` + the key array + the LRU cache, regardless of the table size.
+---
+
+## Connection string
+
+The whole string goes to the DSO as the provider string and is parsed by OLE DB rules (`GetConnStrOption` in `mdOsqGlobals`): keys are case-insensitive and lose spaces and underscores before matching (`Journal Mode`, `JournalMode` and `journal_mode` are one key), the last of repeated keys wins, values may be quoted with `"` or `'` (needed for `;` or trailing spaces), and a doubled quote inside is a literal one. Jet and SQLOLEDB work the same way; only ADO's own pre-parse for `Provider=` does not keep `;` inside single quotes. An invalid value raises `E_INVALIDARG`.
+
+| Key | Default | Implementation |
+|---|---|---|
+| `Data Source` (`Database`, `Filename`) | required without `hDB` | `sqlite3_open_v2` with `SQLITE_OPEN_URI` |
+| `hDB` (`Database Handle`) | | an open `sqlite3*` shared instead of `Data Source` (SQLite 3.44+). The PRAGMA options change it only when given |
+| `Mode` | `ReadWriteCreate` | `ReadWrite` opens without `SQLITE_OPEN_CREATE`, `ReadOnly` (or `Read`) read-only |
+| `Cache Size`, `Temp Directory`, `Cursor Cache Rows` | 100, `%TEMP%`, 1000 | see "Memory" |
+| `Busy Timeout` | 5 | seconds (a Double) → `sqlite3_busy_timeout` in ms |
+| `Text Column Size` | 0 | TEXT columns without a length as `adVarWChar(n)` |
+| `Journal Mode` | the file's own | `PRAGMA journal_mode` (`WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `OFF`) on read/write connections only. WAL is stored in the file: a commit does not wait for open readers, and they see their snapshot. Not the default, because it changes the user's file and does not work on network shares or read-only media |
+| `Synchronous` | SQLite's `FULL` | `PRAGMA synchronous` (`OFF`, `NORMAL`, `FULL`, `EXTRA`) |
+| `Locking Mode` | SQLite's `NORMAL` | `PRAGMA locking_mode` (`NORMAL`, `EXCLUSIVE`) |
+| `Foreign Keys` | unchanged | tri-state as in Microsoft.Data.Sqlite: empty leaves `PRAGMA foreign_keys` alone |
+| `DateTime Format` | `ISO8601` | see "Types". Reaches rowsets, views and commands as `UcsOsqValueFlags` (`frValueFlags` of the DSO) |
+| `Binary GUID` | True | False stores GUIDs as `{...}` text |
+| `Integer As BigInt` | False | `INT`/`INTEGER` as `adBigInt` |
+| `RC6 Compat` | False | RC6's `NOCASE`, collations, `LIKE` and untyped columns, see `README.md`. Not with `hDB` |
+
+Earlier names are still read but no longer documented: `CacheSizeMB` and `BusyTimeoutMs` (milliseconds); the rest match after normalization. `RowCacheRows` was renamed to `Cursor Cache Rows` without an alias.
+
+**Naming decisions** (research of 2026-12-07, `reports/SQLite OLE DB ODBC providers.md`):
+- There is no SQLite OLE DB provider to align with. Cherry City's `OleSQLite.SQLiteSource` (last change 2007) and O&K's `SQLITEDB` (2014) document only `Data Source`. The ODBC drivers (Werner's `sqlite3odbc.dll`, Devart) and the .NET providers spell the same options differently.
+- Names and values follow Microsoft.Data.Sqlite/System.Data.SQLite where an option exists there (spaced Title Case, e.g. `DateTime Format` values), with no `Jet OLEDB:`-style prefix. Key normalization also accepts the PascalCase of Werner/FireDAC and the snake_case of sqlite-jdbc.
+- `Connect Timeout` and `Default Timeout` are never aliases of `Busy Timeout`: they mean something else in OLE DB and .NET.
+- An option's type stays fixed once released, in case it becomes a DBINIT property (MSOLEDBSQL broke connection strings by turning `Use Encryption for Data` from a bool into an enum).
+
+**Open:**
+- `Command Timeout`: semantics still to agree.
+- `Password` is kept for a build with an encryption codec (`PRAGMA key`, as Microsoft.Data.Sqlite and System.Data.SQLite). There is no codec now.
+- `IMultipleResults` (`DBPROP_MULTIPLERESULTS` is "not supported" now), `DBSCHEMA_FOREIGN_KEYS` and `DBSCHEMA_PROVIDER_TYPES`.
+- Rename `DBPROPSET_OSQDATASOURCEINFO`/`DBPROPSET_OSQROWSET` to `DBPROPSET_OSQ_*` (as `DBPROPSET_JETOLEDB_DBINIT`), with the same GUIDs.
+- The options become real DBINIT properties (Data Link "All" tab, `IDataInitialize`) only if a registered provider is ever added; their descriptions would then be the spaced names above.
 
 ---
 
@@ -198,8 +233,8 @@ The order is: server-side tables (read, then update), views, client-side last. E
 
 ## Project layout
 - `README.md` (overview, examples, reg-free manifest), `LICENSE` (MIT), this `PLAN.md` and `MEMORY.md` (working notes).
-- `src/`: all provider code (`cSqliteFactory`, `cOsq*`, `mdOsq*`, `sqlite3win32*`).
-- `prj/OledbSqlite.vbp`: the release DLL. Built from the VB6 IDE with the custom linker add-in (`LinkBefore=replace_cobj.bat` replaces the `.obj` files with `cobj/*.cobj`; the add-in runs the batch file from the target folder, so it lives in `bin/` and takes the objects from `../cobj/`) or headless with `prj/build-dll.ps1`. The output goes to `bin/`, and `bin/OledbSqlite.cmp` is the binary compatibility target (CLSID `{29F2F761-9B59-4B08-B466-F35DA47AA1F2}`, LIBID `{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}`).
+- `src/`: all provider code (`Provider`, `cOsq*`, `mdOsq*`, `sqlite3win32*`).
+- `prj/OledbSqlite.vbp`: the release DLL. Built from the VB6 IDE with the custom linker add-in (`LinkBefore=replace_cobj.bat` replaces the `.obj` files with `cobj/*.cobj`; the add-in runs the batch file from the target folder, so it lives in `bin/` and takes the objects from `../cobj/`) or headless with `prj/build-dll.ps1`. The output goes to `bin/`, and `bin/OledbSqlite.cmp` is the binary compatibility target (CLSID of `Provider` `{313AF9B1-711F-4246-B1B9-7B7C40ADB99E}`, LIBID `{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}`).
 - `cobj/`: the prebuilt `.cobj` files of the embedded SQLite and `build.bat` + `osq_sqlite3.c` that rebuild them (see above).
 - `test/export-ucsdb.ps1`: the test data (see "Test data"). `test/cg/build-grid.ps1` and `run-grid.ps1`: the GridEX demo.
 - `test/OledbSqliteTest.vbp` + `test/run-tests.ps1`: a Standard EXE with the same code and the tests. Built headless with `VB6 /make` and a PDB (`CodeViewDebugInfo`), calls `winsqlite3.dll`, with Unattended execution, i.e. no MsgBox. `run-tests.ps1` always runs the EXE under `cdb.exe`: on an access violation it writes the registers and the stack to `bin/cdb.log` and returns code 4. It kills the process after `-TimeoutSec`, and `-PageHeap` enables full page heap for that run only. Results go to `bin/testrun.log`, and with `-Trace` every OLE DB call goes to `bin/trace.log`.
@@ -210,7 +245,7 @@ The order is: server-side tables (read, then update), views, client-side last. E
 - `WrapDSOandSession` works with our lightweight DSO/Session. ADO QIs the session for `ISessionProperties` and `IRow`/`IRowChange` (absent), reads DBINIT/DATASOURCEINFO properties and then **writes `DBPROP_INIT_TIMEOUT` and `DBPROP_INIT_OLEDBSERVICES`** (−5, i.e. pooling).
 - **ADO takes over the references** passed to `WrapDSOandSession` without `AddRef`. If we release them afterwards, the Session is freed under ADO and `cn.Close` reads freed memory (`CConnection::_Close`, caught with full page heap + cdb). The visible symptom was a random hang in `RtlpFreeHeap` on process exit. So `SqliteOpenConnection` does not release the pointers after a successful `WrapDSOandSession`.
 - DBINIT properties stay writable after `Initialize` (the values apply to the next `Initialize`), so `WrapDSOandSession` returns `S_OK`.
-- `cn.Provider` and `cn.ConnectionString` fail with every variant of `IPersist::GetClassID`. With a CLSID ADO tries to create the provider (`CoCreateInstance`), which cannot work without registration. Accepted as a limitation; a possible HKCU registration belongs to stage 6.
+- `cn.Provider` and `cn.ConnectionString` fail with every variant of `IPersist::GetClassID`. With a CLSID ADO tries to create the provider (`CoCreateInstance`), which cannot work without registration. Solved later (2026-12-07): the empty public class `Provider` gives the ProgID `OledbSqlite.Provider`, and `cOsqClassFactory` is registered under its CLSID with `CoRegisterClassObject` while data sources live, so ADO's `CoCreateInstance` gets one of our data sources.
 - `cn.Properties` shows all our DSO properties with their descriptions. `BeginTrans`/`RollbackTrans` go through `ITransactionLocal`.
 - `rs.Open "t", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect` (server-side) calls `IOpenRowset::OpenRowset(IID_IUnknown)` requesting `IRowset`, `IColumnsRowset`, `IRowsetIndex`, `IRowsetCurrentIndex`, `OTHERUPDATEDELETE`, `OWNINSERT`, `OWNUPDATEDELETE`, `CANHOLDROWS`, `CANSCROLLBACKWARDS`, `IRowsetLocate`, `IRowsetChange`, `IRowsetUpdate`, `UPDATABILITY`, `IRowsetResynch`, `REMOVEDELETED`, `CANFETCHBACKWARDS` and `ISequentialStream`. Then ADO QIs `IRowset` and `IRowsetInfo` (`GetProperties` for the same), `IRowsetChange`, `IRowsetUpdate`, `IRowsetLocate`, `IColumnsInfo` (`GetColumnInfo`) and `IAccessor`.
 - `cn.Execute` calls `IDBCreateCommand::CreateCommand(IID_ICommand)`, QIs `ICommandProperties`, `ICommandText`, `IConvertType`, `ICommandWithParameters` and `ICommandPrepare`, then `SetProperties(COMMANDTIMEOUT)`, `SetCommandText` and `Execute(IID_IUnknown)`.
@@ -235,7 +270,7 @@ The order is: server-side tables (read, then update), views, client-side last. E
 - `adOpenForwardOnly` and a SELECT through a Command give a streaming rowset over `sqlite3_step` (the first row is already stepped to get the types of undeclared columns).
 - VB6 sees `adBigInt` (`DBTYPE_I8`) as Decimal (`VarType` 14). Columns without a declared type (expressions) are typed from the first non-NULL value in the table or the first row of the SELECT, and integers become I8.
 - `SetBindingValue` has a fast path for I4, R8, DATE, CY, BOOL, I2, I8 and WSTR. Other types go through `IDataConvert`.
-- Performance under cdb for 100 columns × 100k rows (`test_perf.db`, `run-tests.ps1 -Perf`): open 0.10 s, walking all bookmarks 0.05 s, 5000 random rows × 100 fields 0.78 s, a full read of all fields 10.4 s (≈ 1 µs/field). Private bytes ≈ 114 MB with `CacheSizeMB:=100`.
+- Performance under cdb for 100 columns × 100k rows (`test_perf.db`, `run-tests.ps1 -Perf`): open 0.10 s, walking all bookmarks 0.05 s, 5000 random rows × 100 fields 0.78 s, a full read of all fields 10.4 s (≈ 1 µs/field). Private bytes ≈ 114 MB with `Cache Size=100`.
 - Janus GridEx is not automated. The performance test replays its access pattern (bookmarks in blocks, reads by bookmark).
 
 ## Stage 3 results (server-side tables with updates)
@@ -250,7 +285,7 @@ The order is: server-side tables (read, then update), views, client-side last. E
 
 ## Stage 4 results (views, server-side)
 - A view asked for with scrolling or bookmarks (anything but `adOpenForwardOnly`) is copied into `temp."osq_snapshot_<address>"` with the same column names and declared types (`CREATE TABLE` + `INSERT … SELECT * FROM v`). It is then read with the stage 2 keyset code: types come from the declarations, untyped columns from the first non-NULL value in the snapshot. The view's row order is kept (rowid 1..N).
-- Instead of a separate scratch database (`ATTACH ''`) the `temp` schema is used. It is on disk (`temp_store = FILE`), has its own `cache_size` (20% of `CacheSizeMB`) and stays writable on a read-only connection. The key array stays (8 B/row) so the snapshot needs no separate code.
+- Instead of a separate scratch database (`ATTACH ''`) the `temp` schema is used. It is on disk (`temp_store = FILE`), has its own `cache_size` (20% of `Cache Size`) and stays writable on a read-only connection. The key array stays (8 B/row) so the snapshot needs no separate code.
 - The snapshot is dropped in the rowset's `Class_Terminate` (`rs.Close`). `rs.Requery` releases the rowset and calls `OpenRowset` again, i.e. takes a new snapshot. Changes to the tables after opening are not seen.
 - Views are read-only. With `adLockOptimistic` ADO gets `adLockReadOnly`. `adOpenForwardOnly` streams the view without a snapshot.
 - A snapshot of a view over 100 columns × 100k rows opens in 0.49 s under cdb, and memory stays ≈ 115 MB.
@@ -290,7 +325,8 @@ The order is: server-side tables (read, then update), views, client-side last. E
   `SetRange` returns `E_NOTIMPL`. `IOpenRowset` with an index ID still returns `DB_E_NOINDEX`.
 
 ## Naming
-- The project and the DLL are `OledbSqlite`, and the public class is `cSqliteFactory` (GlobalMultiUse, i.e. `SqliteOpenConnection` is called directly).
+- The project and the DLL are `OledbSqlite`, and the public class is `Provider` (GlobalMultiUse, ProgID `OledbSqlite.Provider`, i.e. `SqliteOpenConnection` is called directly).
+- Connection string keys follow Microsoft.Data.Sqlite/System.Data.SQLite, see "Connection string".
 - Internal modules and classes have the prefix `mdOsq*`/`cOsq*` (e.g. `mdOsqRowset.bas`, `mdOsqSession.bas`) so they do not clash with the EXE's code when embedded. The exception are the `sqlite3win32*` modules from TC6.
 
 ## Test data
@@ -339,6 +375,6 @@ The order is: server-side tables (read, then update), views, client-side last. E
 | SQL Server procedure, `adUseClient` (SQLOLEDB) | 18.4 s | 598 MB |
 | SQLite, `adUseClient` | 6.7 s | 432 MB |
 | SQLite, `adUseServer` | 0.08 s | 89 MB |
-| SQLite, `adUseServer`, `CacheSizeMB=10` | 0.07 s | 15 MB |
+| SQLite, `adUseServer`, `Cache Size=10` | 0.07 s | 15 MB |
 
-On the server cursor the first FTS filter (with the build) reaches 99 MB, and a full read of all fields 138 MB (63 MB with `CacheSizeMB=10`).
+On the server cursor the first FTS filter (with the build) reaches 99 MB, and a full read of all fields 138 MB (63 MB with `Cache Size=10`).

@@ -163,7 +163,6 @@ Private Const STR_FIELD_GROUP           As String = "DimValueName"
 Private Const STR_FIELD_TYPE            As String = "CgTypeName"
 Private Const LNG_MARGIN                As Long = 84
 
-Private m_oFactory                  As cSqliteFactory
 Private m_sDbFile                   As String
 Private m_sLogFile                  As String
 Private m_lCacheSizeMB              As Long
@@ -189,7 +188,6 @@ Friend Sub frInit(sDbFile As String, sLogFile As String, Optional ByVal CacheSiz
             Kill m_sLogFile
         End If
     End If
-    Set m_oFactory = New cSqliteFactory
     cboDb.AddItem STR_DB_FIRST
     cboDb.AddItem STR_DB_SECOND
     For lIdx = 0 To cboDb.ListCount - 1
@@ -269,7 +267,7 @@ Private Sub pvLoad()
     Set m_oList = Nothing
     If m_oConn Is Nothing Then
         dblStart = GetTimer()
-        Set m_oConn = m_oFactory.SqliteOpenConnection("Data Source=""" & m_sDbFile & """" & IIf(m_lCacheSizeMB > 0, ";CacheSizeMB=" & m_lCacheSizeMB, vbNullString))
+        Set m_oConn = SqliteOpenConnection("Data Source=""" & m_sDbFile & """" & IIf(m_lCacheSizeMB > 0, ";Cache Size=" & m_lCacheSizeMB, vbNullString))
         pvLog "connect " & FormatSeconds(GetTimer() - dblStart)
     End If
     '--- open
@@ -787,5 +785,4 @@ Private Sub Form_Unload(Cancel As Integer)
     Set m_oBound = Nothing
     Set m_oList = Nothing
     Set m_oConn = Nothing
-    Set m_oFactory = Nothing
 End Sub

@@ -157,7 +157,7 @@ Private Sub pvBuildColumns(oSession As cOsqSession, aRestrictions() As Variant, 
                 sName = SqliteColumnText(hStmt, 1)
                 If pvMatches(aRestrictions(3), sName) Then
                     uCol.DeclType = SqliteColumnText(hStmt, 2)
-                    InitColumnType uCol, 0, lTextSize
+                    InitColumnType uCol, 0, lTextSize, IntegerAsBigInt:=oSession.frDataSource.frIntegerAsBigInt
                     vDefault = SqliteColumnValue(hStmt, 4)
                     bNullable = (SqliteColumnValue(hStmt, 3) = 0)
                     lFlags = uCol.Flags

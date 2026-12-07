@@ -2591,6 +2591,10 @@ library OledbSqliteHelper
         long _stdcall CLSIDFromString(
                     [in] LONG_PTR Str,
                     [in] void *Clsid);
+        [entry("CLSIDFromProgID")]
+        long _stdcall CLSIDFromProgID(
+                    [in] LONG_PTR ProgId,
+                    [in] void *Clsid);
         [entry("IIDFromString")]
         long _stdcall IIDFromString(
                     [in] LONG_PTR Str,
@@ -2600,6 +2604,16 @@ library OledbSqliteHelper
                     [in] void *Guid,
                     [in] LONG_PTR Str,
                     [in] long Max);
+        [entry("CoRegisterClassObject")]
+        long _stdcall CoRegisterClassObject(
+                    [in] void *Clsid,
+                    [in] LONG_PTR Unk,
+                    [in] long ClsContext,
+                    [in] long Flags,
+                    [in] void *Register);
+        [entry("CoRevokeClassObject")]
+        long _stdcall CoRevokeClassObject(
+                    [in] long Register);
         [entry("CoCreateInstance")]
         long _stdcall CoCreateInstance(
                     [in] void *Clsid,
@@ -2761,6 +2775,7 @@ library OledbSqliteHelper
         const LPSTR STR_IID_IErrorRecords               = "{0C733A67-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IErrorLookup                = "{0C733A66-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_ISQLErrorInfo               = "{0C733A74-2A1C-11CE-ADE5-00AA0044773D}";
+        const LPSTR STR_IID_IClassFactory               = "{00000001-0000-0000-C000-000000000046}";
         const LPSTR STR_IID_IPersist                    = "{0000010C-0000-0000-C000-000000000046}";
         const LPSTR STR_IID_ISequentialStream           = "{0C733A30-2A1C-11CE-ADE5-00AA0044773D}";
         const LPSTR STR_IID_IConnectionPointContainer   = "{B196B284-BAB4-101A-B69C-00AA00341D07}";

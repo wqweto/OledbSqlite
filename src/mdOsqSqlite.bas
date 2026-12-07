@@ -42,6 +42,8 @@ Private m_baSortKey()               As Byte
 Private m_lSortKeySize              As Long
 Private m_lVersionNumber            As Long
 Private m_lFreeMemPtr               As LongPtr
+Private m_cyDeadline                As Currency
+Private m_bTimedOut                 As Boolean
 
 '=========================================================================
 ' Error management
@@ -55,7 +57,7 @@ End Sub
 ' Functions
 '=========================================================================
 
-Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongPtr
+Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean, Optional ByVal NoCreate As Boolean) As LongPtr
     Const FUNC_NAME     As String = "SqliteOpen"
     Dim baFile()        As Byte
     Dim lFlags          As Long
@@ -67,6 +69,8 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongP
     baFile = ToUtf8Array(sFile)
     If bReadOnly Then
         lFlags = SQLITE_OPEN_READONLY
+    ElseIf NoCreate Then
+        lFlags = SQLITE_OPEN_READWRITE
     Else
         lFlags = SQLITE_OPEN_READWRITE Or SQLITE_OPEN_CREATE
     End If
@@ -266,6 +270,7 @@ Public Sub SqliteFinalize(hStmt As LongPtr)
 End Sub
 
 Public Function SqliteStep(ByVal hDb As LongPtr, ByVal hStmt As LongPtr) As Boolean
+    Const SQLITE_INTERRUPT                      As Long = 9
     Dim lResult         As Long
 
     lResult = stub_sqlite3_step(hStmt)
@@ -277,9 +282,28 @@ Public Function SqliteStep(ByVal hDb As LongPtr, ByVal hStmt As LongPtr) As Bool
     Case Else
         lResult = stub_sqlite3_reset(hStmt)
         On Error GoTo 0
+        If m_bTimedOut And (lResult And &HFF&) = SQLITE_INTERRUPT Then
+            Err.Raise DB_E_ABORTLIMITREACHED, , "Query timeout expired"
+        End If
         Err.Raise SqliteGetHResult(lResult), , SqliteGetError(hDb, lResult)
     End Select
 End Function
+
+'--- statements of hDb stepped from now on fail after lSeconds with DB_E_ABORTLIMITREACHED, 0 for no limit
+Public Sub SqliteSetTimeout(ByVal hDb As LongPtr, ByVal lSeconds As Long)
+    Const LNG_PROGRESS_OPS                      As Long = 1000
+    Dim cyFrequency     As Currency
+
+    m_bTimedOut = False
+    If lSeconds > 0 Then
+        Call QueryPerformanceFrequency(cyFrequency)
+        Call QueryPerformanceCounter(m_cyDeadline)
+        m_cyDeadline = m_cyDeadline + cyFrequency * lSeconds
+        Call stub_sqlite3_progress_handler(hDb, LNG_PROGRESS_OPS, pvAddr(AddressOf pvProgressHandler), 0)
+    Else
+        Call stub_sqlite3_progress_handler(hDb, 0, 0, 0)
+    End If
+End Sub
 
 Public Function SqliteGetHResult(ByVal lResult As Long) As Long
     Select Case lResult And &HFF&
@@ -408,9 +432,9 @@ Public Function SqliteColumnValue(ByVal hStmt As LongPtr, ByVal lCol As Long) As
     SqliteColumnValue = pvColumnTypeValue(hStmt, lCol, stub_sqlite3_column_type(hStmt, lCol))
 End Function
 
-'--- reads a column value already shaped for the column DBTYPE (dates parsed, booleans, int64), with Rc6Compat integer and
-'--- real columns read what they cannot hold as NULL (text that is not a number, blobs, numbers past a Long)
-Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByVal lDbType As Long, Optional ByVal Rc6Compat As Boolean) As Variant
+'--- reads a column value already shaped for the column DBTYPE (dates parsed, booleans, int64), with ucsVflRc6Compat integer
+'--- and real columns read what they cannot hold as NULL, date columns read the DateTime Format of the ucsVflDate bits
+Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByVal lDbType As Long, ByVal eFlags As UcsOsqValueFlags) As Variant
     Dim lType           As Long
     Dim vDate           As Variant
     Dim dblValue        As Double
@@ -426,14 +450,9 @@ Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByV
     Select Case lDbType
     Case DBTYPE_DATE, DBTYPE_DBDATE, DBTYPE_DBTIME
         If lType = SQLITE_TEXT Then
-            vDate = ParseIsoDate(SqliteColumnText(hStmt, lCol))
+            vDate = GetDateFromText(SqliteColumnText(hStmt, lCol), eFlags)
         ElseIf lType = SQLITE_INTEGER Or lType = SQLITE_FLOAT Then
-            dblValue = stub_sqlite3_column_double(hStmt, lCol)
-            If dblValue > -657435 And dblValue < 2958466 Then
-                vDate = CDate(dblValue)
-            Else
-                vDate = Null
-            End If
+            vDate = GetDateFromNumber(stub_sqlite3_column_double(hStmt, lCol), eFlags)
         Else
             vDate = Null
         End If
@@ -484,7 +503,7 @@ Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByV
             SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
         End If
     Case DBTYPE_I4, DBTYPE_R8
-        If Rc6Compat Then
+        If (eFlags And ucsVflRc6Compat) <> 0 Then
             SqliteReadColumn = pvReadNumber(hStmt, lCol, lType, lDbType)
         Else
             SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
@@ -581,7 +600,7 @@ Public Function SqliteBindVariant(ByVal hStmt As LongPtr, ByVal lIndex As Long, 
         Call CopyMemory(cyValue, ByVal VarPtr(vValue) + 8, 8)
         SqliteBindVariant = stub_sqlite3_bind_int64(hStmt, lIndex, cyValue)
     Case vbDate
-        sText = Format$(vValue, "yyyy-mm-dd hh:nn:ss")
+        sText = Format$(vValue, "yyyy-mm-dd hh\:nn\:ss")
         SqliteBindVariant = stub_sqlite3_bind_text16(hStmt, lIndex, StrPtr(sText), LenB(sText), SQLITE_TRANSIENT)
     Case vbSingle, vbDouble
         SqliteBindVariant = stub_sqlite3_bind_double(hStmt, lIndex, CDbl(vValue))
@@ -649,6 +668,17 @@ Private Function pvBindInt64(ByVal hStmt As LongPtr, ByVal lIndex As Long, vValu
     '--- the x86 declare types the int64 as Currency (raw bits = value * 10000)
     pvBindInt64 = stub_sqlite3_bind_int64(hStmt, lIndex, CCur(vValue / 10000))
 #End If
+End Function
+
+'--- progress handler of SqliteSetTimeout, non-zero interrupts the statement
+Private Function pvProgressHandler(ByVal lArg As LongPtr) As Long
+    Dim cyNow           As Currency
+
+    Call QueryPerformanceCounter(cyNow)
+    If cyNow >= m_cyDeadline Then
+        m_bTimedOut = True
+        pvProgressHandler = 1
+    End If
 End Function
 
 Private Function pvAddr(ByVal lFuncPtr As LongPtr) As LongPtr
