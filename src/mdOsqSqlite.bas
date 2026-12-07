@@ -408,8 +408,9 @@ Public Function SqliteColumnValue(ByVal hStmt As LongPtr, ByVal lCol As Long) As
     SqliteColumnValue = pvColumnTypeValue(hStmt, lCol, stub_sqlite3_column_type(hStmt, lCol))
 End Function
 
-'--- reads a column value already shaped for the column DBTYPE (dates parsed, booleans, int64)
-Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByVal lDbType As Long) As Variant
+'--- reads a column value already shaped for the column DBTYPE (dates parsed, booleans, int64), with Rc6Compat integer and
+'--- real columns read what they cannot hold as NULL (text that is not a number, blobs, numbers past a Long)
+Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByVal lDbType As Long, Optional ByVal Rc6Compat As Boolean) As Variant
     Dim lType           As Long
     Dim vDate           As Variant
     Dim dblValue        As Double
@@ -479,6 +480,12 @@ Public Function SqliteReadColumn(ByVal hStmt As LongPtr, ByVal lCol As Long, ByV
             Else
                 SqliteReadColumn = sText
             End If
+        Else
+            SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
+        End If
+    Case DBTYPE_I4, DBTYPE_R8
+        If Rc6Compat Then
+            SqliteReadColumn = pvReadNumber(hStmt, lCol, lType, lDbType)
         Else
             SqliteReadColumn = pvColumnTypeValue(hStmt, lCol, lType)
         End If
@@ -620,6 +627,21 @@ Private Function pvColumnTypeValue(ByVal hStmt As LongPtr, ByVal lCol As Long, B
     End Select
 End Function
 
+'--- the number of an integer or real column, NULL for what it cannot hold: text that is not a number, blobs, numbers past a Long
+Private Function pvReadNumber(ByVal hStmt As LongPtr, ByVal lCol As Long, ByVal lType As Long, ByVal lDbType As Long) As Variant
+    If lType = SQLITE_TEXT Then
+        pvReadNumber = ParseNumberText(SqliteColumnText(hStmt, lCol))
+    ElseIf lType = SQLITE_BLOB Then
+        pvReadNumber = Null
+    Else
+        pvReadNumber = pvColumnTypeValue(hStmt, lCol, lType)
+    End If
+    If lDbType = DBTYPE_I4 And Not IsNull(pvReadNumber) Then
+        If pvReadNumber < -2147483648.5 Or pvReadNumber >= 2147483647.5 Then
+            pvReadNumber = Null
+        End If
+    End If
+End Function
 Private Function pvBindInt64(ByVal hStmt As LongPtr, ByVal lIndex As Long, vValue As Variant) As Long
 #If Win64 Then
     pvBindInt64 = stub_sqlite3_bind_int64(hStmt, lIndex, CLngLng(vValue))

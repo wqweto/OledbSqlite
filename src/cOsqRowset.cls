@@ -180,6 +180,7 @@ Private m_bKeysAscending            As Boolean
 Private m_aKeyIndex()               As Long
 Private m_aChapters()               As UcsOsqChapter
 Private m_lChapterSlots             As Long
+Private m_bRc6Compat                As Boolean
 
 '=========================================================================
 ' Error management
@@ -2327,6 +2328,7 @@ Private Sub pvLoadColumns(ByVal hStmt As LongPtr, ByVal lFirstCol As Long, ByVal
     Dim lTextSize       As Long
 
     lTextSize = m_oSession.frDataSource.frTextColumnSize
+    m_bRc6Compat = m_oSession.frDataSource.frRc6Compat
     m_lColumnCount = stub_sqlite3_column_count(hStmt) - lFirstCol
     ReDim m_aColumns(0 To m_lColumnCount) As UcsOsqColumn
     ReDim m_aColumnTypes(0 To m_lColumnCount) As Long
@@ -2344,7 +2346,7 @@ Private Sub pvLoadColumns(ByVal hStmt As LongPtr, ByVal lFirstCol As Long, ByVal
                 End If
             End If
         End With
-        InitColumnType m_aColumns(lIdx), lValueType, lTextSize
+        InitColumnType m_aColumns(lIdx), lValueType, lTextSize, Rc6Compat:=m_bRc6Compat
         m_aColumnTypes(lIdx + 1) = m_aColumns(lIdx).DbType
         If LenB(m_sSnapshotSql) = 0 Then
             pvLoadOrigin hStmt, lFirstCol + lIdx, m_aColumns(lIdx)
@@ -2508,11 +2510,14 @@ Private Function pvGetMetaValue(ByVal lPropid As Long, ByVal lIdx As Long) As Va
     End With
 End Function
 
-'--- columns of a base table are writable through the rowset or, for the cursor engine, through commands
+'--- columns of a base table are writable through the rowset or, for the cursor engine, through commands,
+'--- with RC6Compat every column is, so client-side recordsets can change expressions as RC6's do
 Private Function pvGetColumnFlags(uCol As UcsOsqColumn) As Long
     pvGetColumnFlags = uCol.Flags
     If m_bUpdatable Then
         pvGetColumnFlags = pvGetColumnFlags Or DBCOLUMNFLAGS_WRITE
+    ElseIf m_oSession.frDataSource.frRc6Compat Then
+        pvGetColumnFlags = pvGetColumnFlags Or DBCOLUMNFLAGS_WRITEUNKNOWN
     ElseIf m_eMode = ucsRsmForward And LenB(uCol.BaseColumn) <> 0 Then
         pvGetColumnFlags = pvGetColumnFlags Or DBCOLUMNFLAGS_WRITEUNKNOWN
     End If
@@ -2680,7 +2685,7 @@ Private Sub pvLoadRows(ByVal lSlot As Long, ByVal lIdx As Long, ByVal lLastPos A
         If m_aKeys(lKey) = cyRowid Then
             For lJdx = 0 To m_lLoadColumnCount - 1
                 lCol = m_aLoadColumns(lJdx)
-                m_aBlocks(lSlot).Values(lCol, lKey - lBase) = SqliteReadColumn(m_hBlockStmt, lCol + 1, m_aColumns(lCol).DbType)
+                m_aBlocks(lSlot).Values(lCol, lKey - lBase) = SqliteReadColumn(m_hBlockStmt, lCol + 1, m_aColumns(lCol).DbType, Rc6Compat:=m_bRc6Compat)
                 If Not bAll Then
                     m_aBlocks(lSlot).Converted(lCol, lKey - lBase) = lSerial
                 End If
@@ -2832,7 +2837,7 @@ Private Sub pvCacheColumn(ByVal lCol As Long)
             Exit Do
         End If
         If m_aKeys(lKey) = cyRowid Then
-            m_aColumnCache(lCol).Values(lKey) = SqliteReadColumn(hStmt, 1, m_aColumns(lCol).DbType)
+            m_aColumnCache(lCol).Values(lKey) = SqliteReadColumn(hStmt, 1, m_aColumns(lCol).DbType, Rc6Compat:=m_bRc6Compat)
             lKey = lKey + 1
         End If
     Loop
@@ -3242,7 +3247,7 @@ Private Function pvReadTableRow(ByVal lPos As Long, aValues() As Variant) As Boo
     If SqliteStep(m_oSession.frDbHandle, m_hBlockStmt) Then
         ReDim aValues(0 To m_lColumnCount - 1) As Variant
         For lCol = 0 To m_lColumnCount - 1
-            aValues(lCol) = SqliteReadColumn(m_hBlockStmt, lCol + 1, m_aColumns(lCol).DbType)
+            aValues(lCol) = SqliteReadColumn(m_hBlockStmt, lCol + 1, m_aColumns(lCol).DbType, Rc6Compat:=m_bRc6Compat)
         Next
         pvReadTableRow = True
     End If
@@ -4146,7 +4151,7 @@ Private Function pvFetchForward(ByVal lOffset As Long, ByVal lCount As Long, ByV
             If m_bStatic Then
                 aValues(lCol) = m_aStaticValues(lCol, m_lFetchPos - 1)
             Else
-                aValues(lCol) = SqliteReadColumn(m_hStmt, lCol, m_aColumns(lCol).DbType)
+                aValues(lCol) = SqliteReadColumn(m_hStmt, lCol, m_aColumns(lCol).DbType, Rc6Compat:=m_bRc6Compat)
             End If
         Next
         hRow = pvAllocRow(m_lFetchPos, DBROWSTATUS_S_OK)

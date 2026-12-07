@@ -105,6 +105,7 @@ Public Sub Main()
     TestDropOnRelease
     TestRc6Compat
     TestDateTimeTypes
+    TestRc6CompatColumns
     TestAsAny
     If pvHasArg(aArgs, "perf") Then
         TestPerformance
@@ -2078,6 +2079,136 @@ EH:
     TestError FUNC_NAME
 End Sub
 
+'--- RC6Compat: every column is writable in client-side recordsets, untyped columns take the type of their first value
+'--- (Double numbers, short text so Find/Filter/Sort work), adVariant when there is none
+Private Sub TestRc6CompatColumns()
+    Const FUNC_NAME     As String = "TestRc6CompatColumns"
+    Const STR_MIXED_SQL As String = "SELECT 1 AS n, 1.5 AS r UNION ALL SELECT 'Z', 'Z' UNION ALL SELECT '12', '1e3' UNION ALL SELECT 2.75, x'00' UNION ALL SELECT 5000000000, 5000000000"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim vRows           As Variant
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("rc6columns", "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, qty REAL);INSERT INTO t VALUES (1, 'a', 1), (2, 'b', 2);" & _
+        "CREATE TABLE u (a, b)")
+    TraceLog "=== " & FUNC_NAME
+    Set cn = pvGetFactory().SqliteOpenConnection("Data Source=""" & sFile & """;RC6Compat=True")
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseClient
+    rs.Open "SELECT id, name, qty, 0.0 AS Quantity, '' AS Lot, NULL AS Discount, -1 AS IsService, (SELECT count(*) FROM t) AS Cnt FROM t", cn, adOpenStatic, adLockBatchOptimistic
+    pvAssertField rs.Fields("name"), adLongVarWChar, -1
+    pvAssertField rs.Fields("Quantity"), adDouble, 8
+    pvAssertField rs.Fields("Lot"), adVarWChar, 4000
+    pvAssertField rs.Fields("Discount"), adVariant, 16
+    pvAssertField rs.Fields("Cnt"), adDouble, 8
+    AssertEqual vbDouble & " " & vbString & " " & vbNull & " " & vbDouble & " " & vbDouble, VarType(rs!Quantity.Value) & " " & VarType(rs!Lot.Value) & " " & _
+        VarType(rs!Discount.Value) & " " & VarType(rs!IsService.Value) & " " & VarType(rs!Cnt.Value), "value types of the expressions"
+    AssertTrue (rs!Quantity.Attributes And adFldUnknownUpdatable) <> 0, "Quantity is updatable"
+    rs!Quantity.Value = 2.5
+    rs!Discount.Value = 1.5
+    rs!Lot.Value = "x"
+    rs.Update
+    AssertEqual vbDouble, VarType(rs!Discount.Value), "Discount after a Double is set"
+    '--- the cursor engine writes the base columns only, a TEXT value comes as a storage object
+    rs.MoveNext
+    rs!Name.Value = "b" & ChrW$(1078)
+    rs!Quantity.Value = 7
+    rs.Update
+    rs.UpdateBatch
+    AssertEqual "a,b" & ChrW$(1078), pvQueryValue(cn, "SELECT group_concat(name) FROM t"), "UpdateBatch of base and expression columns"
+    AssertEqual 7, rs!Quantity.Value, "Quantity after UpdateBatch"
+    '--- the cursor engine finds, filters and sorts typed expressions
+    rs.MoveFirst
+    rs.Find "Quantity = 7"
+    AssertEqual 2, rs!id.Value, "Find on an expression"
+    rs.Filter = "Cnt = 2 AND Lot = 'x'"
+    AssertEqual 1, rs.RecordCount, "Filter on expressions"
+    rs.Filter = adFilterNone
+    rs.Sort = "Quantity DESC"
+    rs.MoveFirst
+    AssertEqual 2, rs!id.Value, "Sort on an expression"
+    rs.Sort = vbNullString
+    rs.Close
+    rs.Open "SELECT NULL AS Discount, 1 AS n FROM t WHERE 0", cn, adOpenStatic, adLockBatchOptimistic
+    Set rs.ActiveConnection = Nothing
+    rs.AddNew
+    rs!Discount.Value = 1.5
+    rs.Update
+    AssertEqual vbDouble, VarType(rs!Discount.Value), "Discount of an empty result"
+    rs.Close
+    '--- server-side forward-only
+    Set rs = cn.Execute("SELECT -1 AS x, count(*) AS c, 1.5 AS r, 'a' AS s, 5000000000 AS big FROM t")
+    pvAssertField rs.Fields("x"), adDouble, 8
+    pvAssertField rs.Fields("big"), adDouble, 8
+    AssertEqual vbDouble & " " & vbDouble & " " & vbDouble & " " & vbString & " " & vbDouble & " 5000000000", VarType(rs!x.Value) & " " & VarType(rs!c.Value) & " " & _
+        VarType(rs!r.Value) & " " & VarType(rs!s.Value) & " " & VarType(rs!big.Value) & " " & rs!big.Value, "server-side value types"
+    rs.Close
+    '--- untyped table columns store the type of each value, filters compare ADO's number literals as numbers
+    Set rs = New ADODB.Recordset
+    rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    pvAssertField rs.Fields("a"), adVariant, 16
+    rs.AddNew
+    rs!a.Value = 5
+    rs!b.Value = "x"
+    rs.Update
+    rs.AddNew
+    rs!a.Value = "5"
+    rs!b.Value = "5"
+    rs.Update
+    AssertEqual "integer text,text text", pvQueryValue(cn, "SELECT group_concat(typeof(a) || ' ' || typeof(b)) FROM u"), "stored types of untyped columns"
+    rs.Filter = "a = 5"
+    AssertEqual 2, rs.RecordCount, "Filter on a variant column matches the number and the text"
+    rs.Filter = "a <> 5"
+    AssertEqual 0, rs.RecordCount, "Filter <> on a variant column"
+    rs.Filter = "a < 6"
+    AssertEqual 1, rs.RecordCount, "Filter < on a variant column compares numbers"
+    rs.Close
+    rs.Open "u", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
+    pvAssertField rs.Fields("a"), adDouble, 8
+    pvAssertField rs.Fields("b"), adVarWChar, 4000
+    rs.Close
+    '--- values the type of the first one cannot hold read as NULL
+    Set rs = cn.Execute(STR_MIXED_SQL)
+    pvAssertField rs.Fields("n"), adDouble, 8
+    pvAssertField rs.Fields("r"), adDouble, 8
+    vRows = rs.GetRows()
+    rs.Close
+    AssertEqual "1|N|12|2.75|5000000000", pvJoinColumn(vRows, 0), "numbers of mixed values"
+    AssertEqual "1.5|N|1000|N|5000000000", pvJoinColumn(vRows, 1), "reals of mixed values"
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseClient
+    rs.Open STR_MIXED_SQL, cn, adOpenStatic, adLockReadOnly
+    AssertEqual "1|N|12|2.75|5000000000", pvJoinColumn(rs.GetRows(), 0), "client-side numbers of mixed values"
+    rs.Close
+    '--- PRAGMA columns have no declared type either
+    Set rs = cn.Execute("PRAGMA table_info(t)")
+    pvAssertField rs.Fields("cid"), adDouble, 8
+    pvAssertField rs.Fields("name"), adVarWChar, 4000
+    pvAssertField rs.Fields("pk"), adDouble, 8
+    rs.Close
+    cn.Close
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- the values of column lCol of GetRows joined by |, N for NULL, numbers in invariant format
+Private Function pvJoinColumn(vRows As Variant, ByVal lCol As Long) As String
+    Dim lRow            As Long
+
+    For lRow = 0 To UBound(vRows, 2)
+        If lRow > 0 Then
+            pvJoinColumn = pvJoinColumn & "|"
+        End If
+        If IsNull(vRows(lCol, lRow)) Then
+            pvJoinColumn = pvJoinColumn & "N"
+        Else
+            pvJoinColumn = pvJoinColumn & Trim$(Str$(vRows(lCol, lRow)))
+        End If
+    Next
+End Function
 '--- RC6Compat=True answers as RC6's cConnection (values recorded from RC6 with locale-neutral results), off by default
 Private Sub TestRc6Compat()
     Const FUNC_NAME     As String = "TestRc6Compat"

@@ -144,6 +144,11 @@ It needs SQLite 3.44 or later. A handle the provider opened closes when the last
 - `lower`, `upper` and `LIKE` for all of Unicode. `LIKE` is VB's `Like` without case: `%` and `_` work as `*` and `?`, and `#` and `[a-z]` work too. `LIKE ... ESCAPE` keeps SQLite's own version;
 - banker's `round`, `iif`, and RC6's VB functions: `cdate`, `cshortdate`, `ctime`, `cdbl`, `clng`, `ccur`, `datediff`, `datepart`, `format$`, `instr`, `left$`, `right$`, `mid$`, `lcase$`, `ucase$`, `fix`, `sgn`, `sqr`, `exp`, `log` (natural), `log10`, `pow`, the trigonometric functions, and the `first`/`last(value, sortkey)` aggregates.
 
+Recordsets follow RC6's `cRecordset` too:
+
+- a result column without a declared type, such as an expression, a `PRAGMA` column or a column of an untyped table, takes the type of its first value: a number, integer or real, is `adDouble` (SQLite stores both as numbers, and an integer would otherwise be the `Decimal` of `adBigInt`), and text is `adVarWChar(4000)` (or `TextColumnSize`), so `Find`, `Filter` and `Sort` of client-side recordsets work on them. A later value that the column type cannot hold reads as `NULL`. Examples are text that is not a number in a number column, or a blob. Without a first value (`NULL` or no rows, as in `NULL AS Discount`) the column is `adVariant` and each value keeps its own type, so a `Double` set into it stays a `Double`. The cursor engine cannot find, filter or sort on `adVariant` columns;
+- every column can be written, expressions included, so a client-side recordset can change calculated columns. The cursor engine writes back only the columns of a base table.
+
 Results match RC6's, quirks included. One example is `cdate` of text in the form `yyyy-mm-dd`. `ratcliff` is not provided. RC6's own SQL rewriting in `OpenRecordset` is not done either, because the provider runs the SQL as it is given. The option cannot be combined with `hDB`, because the replaced `NOCASE` could not be put back on a handle that someone else owns.
 
 ## Using it

@@ -48,6 +48,7 @@ Private Const DBCONVERTFLAGS_ALL        As Long = DBCONVERTFLAGS_PARAMETER Or DB
 Private Const VT_I8                     As Long = 20
 Private Const LNG_LONG_TEXT_SIZE        As Long = &H3FFFFFFF
 Private Const LNG_LONG_BLOB_SIZE        As Long = &H7FFFFFFF
+Private Const LNG_UNTYPED_TEXT_SIZE     As Long = 4000
 
 Private m_pDataConvert              As IDataConvert
 
@@ -95,6 +96,8 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     Dim lLen            As LongPtr
     Dim lDstLen         As LongPtr
     Dim lCvtStatus      As Long
+    Dim lUnkPtr         As LongPtr
+    Dim baData()        As Byte
 
     vValue = Empty
     If (uBinding.dwPart And DBPART_STATUS) <> 0 Then
@@ -145,6 +148,17 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
         vValue = GuidToString(GuidFromPtr(lSrcPtr))
     Case DBTYPE_VARIANT
         Call VariantCopy(vValue, ByVal lSrcPtr)
+    Case DBTYPE_IUNKNOWN
+        '--- storage object (the cursor engine's long values): the bytes of its stream, released as the consumer hands it over
+        lUnkPtr = PeekPtr(lSrcPtr)
+        If lUnkPtr = NULL_PTR Then
+            vValue = Null
+        ElseIf pvReadStream(lUnkPtr, baData) Then
+            vValue = baData
+        Else
+            GetBindingValue = DBSTATUS_E_CANTCONVERTVALUE
+        End If
+        UnkRelease lUnkPtr
     Case Else
         If GetDataConvert().DataConvert(lType, DBTYPE_VARIANT, lLen, VarPtr(lDstLen), lSrcPtr, VarPtr(vValue), 16, DBSTATUS_S_OK, VarPtr(lCvtStatus), uBinding.bPrecision, uBinding.bScale, DBDATACONVERT_DEFAULT) < 0 Then
             vValue = Empty
@@ -207,8 +221,9 @@ Public Function GetTypeFromName(sName As String) As Long
     End Select
 End Function
 
-'--- sets DbType/Size/Flags/Precision/Scale from the declared type, untyped columns use the type of a sample value
-Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal lTextSize As Long)
+'--- sets DbType/Size/Flags/Precision/Scale from the declared type, untyped columns use the type of a sample value,
+'--- with Rc6Compat numbers are Double (SQLite's integers are numbers too), text is short, DBTYPE_VARIANT without a sample
+Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal lTextSize As Long, Optional ByVal Rc6Compat As Boolean)
     Dim sDecl           As String
     Dim lSize           As Long
 
@@ -216,12 +231,18 @@ Public Sub InitColumnType(uCol As UcsOsqColumn, ByVal lValueType As Long, ByVal 
     If LenB(sDecl) = 0 Then
         Select Case lValueType
         Case SQLITE_INTEGER
-            sDecl = "BIGINT"
+            sDecl = IIf(Rc6Compat, "REAL", "BIGINT")
         Case SQLITE_FLOAT
             sDecl = "REAL"
         Case SQLITE_BLOB
             sDecl = "BLOB"
+        Case SQLITE_TEXT
+            sDecl = IIf(Rc6Compat, "VARCHAR(" & IIf(lTextSize > 0, lTextSize, LNG_UNTYPED_TEXT_SIZE) & ")", "TEXT")
         Case Else
+            If Rc6Compat Then
+                pvSetColumn uCol, DBTYPE_VARIANT, 16, 0
+                Exit Sub
+            End If
             sDecl = "TEXT"
         End Select
     End If
@@ -442,12 +463,66 @@ Public Function ParseIsoDate(sText As String) As Variant
     End If
 End Function
 
-'--- value bound for a column of lDbType: GUID text becomes its 16-byte blob, dates of DBDATE and DBTIME columns
-'--- their yyyy-mm-dd and hh:nn:ss text, other values stay as they are
+'--- number text (sign, digits, one decimal point, exponent) to Double, Null when it is not a number or past the Double range
+Public Function ParseNumberText(sText As String) As Variant
+    Dim lPos            As Long
+    Dim sChar           As String
+    Dim bDigits         As Boolean
+    Dim bDot            As Boolean
+    Dim lExpPos         As Long
+    Dim lIntDigits      As Long
+    Dim lExponent       As Long
+
+    ParseNumberText = Null
+    For lPos = 1 To Len(sText)
+        sChar = Mid$(sText, lPos, 1)
+        If sChar Like "#" Then
+            bDigits = True
+            If Not bDot And lExpPos = 0 Then
+                lIntDigits = lIntDigits + 1
+            End If
+        ElseIf sChar = "." And Not bDot And lExpPos = 0 Then
+            bDot = True
+        ElseIf (sChar = "e" Or sChar = "E") And bDigits And lExpPos = 0 Then
+            lExpPos = lPos
+            bDigits = False
+        ElseIf Not ((sChar = "-" Or sChar = "+") And lPos = lExpPos + 1) Then
+            Exit Function
+        End If
+    Next
+    If Not bDigits Then
+        Exit Function
+    End If
+    '--- Val raises Overflow past the Double range
+    If lExpPos > 0 Then
+        If Len(sText) - lExpPos > 4 Then
+            Exit Function
+        End If
+        lExponent = Val(Mid$(sText, lExpPos + 1))
+    End If
+    If lIntDigits + lExponent > 300 Or lExponent < -300 Then
+        Exit Function
+    End If
+    ParseNumberText = Val(sText)
+End Function
+'--- value bound for a column of lDbType: GUID text becomes its 16-byte blob, DBDATE/DBTIME dates their yyyy-mm-dd/hh:nn:ss
+'--- text, text streams (byte arrays) their string, other values stay as they are
 Public Function GetColumnBindValue(vValue As Variant, ByVal lDbType As Long) As Variant
     Dim uGuid           As VBGUID
+    Dim baData()        As Byte
 
     Select Case lDbType
+    Case DBTYPE_WSTR, DBTYPE_BSTR
+        If VarType(vValue) = vbByte + vbArray Then
+            baData = vValue
+            GetColumnBindValue = CStr(baData)
+            Exit Function
+        End If
+    Case DBTYPE_STR
+        If VarType(vValue) = vbByte + vbArray Then
+            GetColumnBindValue = StrConv(vValue, vbUnicode)
+            Exit Function
+        End If
     Case DBTYPE_GUID
         If VarType(vValue) = vbString Then
             If TryParseGuid(CStr(vValue), uGuid) Then
@@ -537,6 +612,34 @@ Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr,
         Call CopyMemory(ByVal lValuePtr, ByVal lVariantPtr + 8, 8)
         lLen = 8
     End Select
+End Function
+
+'--- the bytes of an ISequentialStream storage object, False when it cannot be read
+Private Function pvReadStream(ByVal lUnkPtr As LongPtr, baData() As Byte) As Boolean
+    Const LNG_CHUNK     As Long = 65536
+    Dim uIid            As VBGUID
+    Dim pStream         As ISequentialStream
+    Dim lSize           As Long
+    Dim lRead           As Long
+
+    uIid = GuidFromString(STR_IID_ISequentialStream)
+    If UnkQueryInterface(lUnkPtr, VarPtr(uIid), VarPtr(pStream)) < 0 Then
+        Exit Function
+    End If
+    Do
+        ReDim Preserve baData(0 To lSize + LNG_CHUNK - 1) As Byte
+        lRead = 0
+        If pStream.Read(VarPtr(baData(lSize)), LNG_CHUNK, VarPtr(lRead)) < 0 Then
+            Exit Function
+        End If
+        lSize = lSize + lRead
+    Loop While lRead > 0
+    If lSize > 0 Then
+        ReDim Preserve baData(0 To lSize - 1) As Byte
+    Else
+        baData = vbNullString
+    End If
+    pvReadStream = True
 End Function
 
 Private Sub pvSetColumn(uCol As UcsOsqColumn, ByVal lDbType As Long, ByVal lSize As Long, ByVal lPrecision As Long, Optional ByVal DecimalScale As Long)

@@ -104,6 +104,10 @@ Friend Property Get frTextColumnSize() As Long
     frTextColumnSize = m_lTextColumnSize
 End Property
 
+Friend Property Get frRc6Compat() As Boolean
+    frRc6Compat = m_bRc6Compat
+End Property
+
 Friend Property Get frIsReadOnly() As Boolean
     frIsReadOnly = (m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_MODE) And DB_MODE_WRITE) = 0
 End Property

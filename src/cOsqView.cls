@@ -525,6 +525,13 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
         ElseIf bText And Not bCaseSensitive Then
             sExpr = STR_SORTKEY_FUNCTION & "(" & sColumn & ")" & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & _
                 STR_SORTKEY_FUNCTION & "(" & pvAddParam(vValue, aParams, lParamCount) & ")"
+        ElseIf pvIsVariantNumber(vValue, lOrdinal) Then
+            '--- number text equals both the number and the text itself
+            If lBaseOp = DBCOMPAREOPS_EQ Or lBaseOp = DBCOMPAREOPS_NE Then
+                sExpr = sColumn & " IN (" & pvAddParam(ParseNumberText(CStr(vValue)), aParams, lParamCount) & ", " & pvAddParam(vValue, aParams, lParamCount) & ")"
+            Else
+                sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", vbNullString, " >= ", " > ") & pvAddParam(ParseNumberText(CStr(vValue)), aParams, lParamCount)
+            End If
         Else
             sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & pvAddParam(GetColumnBindValue(vValue, m_aColumnTypes(lOrdinal)), aParams, lParamCount)
         End If
@@ -657,6 +664,13 @@ Private Function pvGetGlobExpr(sColumn As String, ByVal bGuid As Boolean) As Str
         pvGetGlobExpr = STR_GUID_STR_FUNCTION & "(" & sColumn & ")"
     Else
         pvGetGlobExpr = sColumn
+    End If
+End Function
+
+'--- number text compared with a variant column, ADO passes the literals of variant columns as text
+Private Function pvIsVariantNumber(vValue As Variant, ByVal lOrdinal As Long) As Boolean
+    If m_aColumnTypes(lOrdinal) = DBTYPE_VARIANT And VarType(vValue) = vbString Then
+        pvIsVariantNumber = Not IsNull(ParseNumberText(CStr(vValue)))
     End If
 End Function
 
