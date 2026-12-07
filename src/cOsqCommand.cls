@@ -118,7 +118,7 @@ Friend Function frExecute(ByVal lUnkOuterPtr As LongPtr, ByVal lIidPtr As LongPt
         Exit Function
     End If
     If lParamsPtr <> NULL_PTR Then
-        Call ApiCopyMemory(VarPtr(uParams), lParamsPtr, LenB(uParams))
+        Call CopyMemory(uParams, ByVal lParamsPtr, LenB(uParams))
         If uParams.cParamSets > 0 Then
             If uParams.pData = 0 Or Not m_oAccessors.frIsValid(uParams.hAccessor) Then
                 frExecute = IIf(uParams.pData = 0, E_INVALIDARG, DB_E_BADACCESSORHANDLE)
@@ -173,7 +173,7 @@ Friend Function frGetCommandText(ByVal lDialectPtr As LongPtr, ByVal lTextPtr As
         Exit Function
     End If
     If lDialectPtr <> NULL_PTR Then
-        Call ApiCopyMemory(lDialectPtr, VarPtr(m_uDialect), 16)
+        Call CopyMemory(ByVal lDialectPtr, m_uDialect, 16)
     End If
     Call PokePtr(lTextPtr, AllocWStr(m_sText))
     Exit Function
@@ -182,7 +182,7 @@ EH:
 End Function
 
 Friend Function frSetCommandText(ByVal lDialectPtr As LongPtr, ByVal lTextPtr As LongPtr) As Long
-    m_sText = StrFromPtrW(lTextPtr)
+    m_sText = ToString(lTextPtr)
     '--- the cursor engine asks for the rowid of a new row the SQL Server way
     If StrComp(Trim$(m_sText), "SELECT @@IDENTITY", vbTextCompare) = 0 Then
         m_sText = "SELECT last_insert_rowid() AS ""@@IDENTITY"""
@@ -280,7 +280,7 @@ Friend Function frGetParameterInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As
             uInfo.bPrecision = 0
             uInfo.bScale = 0
         End If
-        Call ApiCopyMemory(lOutPtr + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize)
+        Call CopyMemory(ByVal lOutPtr + lIdx * lInfoSize, uInfo, lInfoSize)
     Next
     Call PokePtr(lCountPtr, lCount)
     Call PokePtr(lInfoPtr, lOutPtr)
@@ -325,7 +325,7 @@ Friend Function frMapParameterNames(ByVal lCount As LongPtr, ByVal lNamesPtr As 
         lParams = pvGetStatementParams(aNames)
     End If
     For lIdx = 0 To lCount - 1
-        sName = StrFromPtrW(PeekPtr(lNamesPtr + lIdx * PTR_SIZE))
+        sName = ToString(PeekPtr(lNamesPtr + lIdx * PTR_SIZE))
         lOrdinal = 0
         For lJdx = 0 To lParams - 1
             If LenB(aNames(lJdx)) <> 0 Then
@@ -392,10 +392,10 @@ Friend Function frSetParameterInfo(ByVal lCount As LongPtr, ByVal lOrdinalsPtr A
             ReDim Preserve m_aParams(0 To lOrdinal - 1) As UcsOsqParamInfo
             m_lParamCount = lOrdinal
         End If
-        Call ApiCopyMemory(VarPtr(uBindInfo), lBindInfoPtr + lIdx * lBindInfoSize, lBindInfoSize)
+        Call CopyMemory(uBindInfo, ByVal lBindInfoPtr + lIdx * lBindInfoSize, lBindInfoSize)
         With m_aParams(lOrdinal - 1)
-            .TypeName = StrFromPtrW(uBindInfo.pwszDataSourceType)
-            .Name = StrFromPtrW(uBindInfo.pwszName)
+            .TypeName = ToString(uBindInfo.pwszDataSourceType)
+            .Name = ToString(uBindInfo.pwszName)
             .Size = uBindInfo.ulParamSize
             .Flags = uBindInfo.dwFlags
             .Precision = uBindInfo.bPrecision
@@ -619,7 +619,7 @@ Private Function pvGetStatementParams(aNames() As String) As Long
             If lCount > 0 Then
                 ReDim Preserve aNames(0 To pvGetStatementParams + lCount - 1) As String
                 For lIdx = 1 To lCount
-                    aNames(pvGetStatementParams + lIdx - 1) = StrFromPtrUtf8(stub_sqlite3_bind_parameter_name(hStmt, lIdx))
+                    aNames(pvGetStatementParams + lIdx - 1) = Utf8ToString(stub_sqlite3_bind_parameter_name(hStmt, lIdx))
                 Next
                 pvGetStatementParams = pvGetStatementParams + lCount
             End If

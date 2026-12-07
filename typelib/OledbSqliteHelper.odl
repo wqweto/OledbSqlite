@@ -2482,67 +2482,215 @@ library OledbSqliteHelper
                     [in] LONG_PTR rgOrders);
     };
 
-    //--- Win32 API: typelib declares skip the Err.LastDllError bookkeeping of VB Declare
+    //--- Win32 API: typelib declares skip the Err.LastDllError bookkeeping of VB Declare.
+    //--- void * is As Any: pass a variable (UDT, array element, number) by reference or
+    //--- ByVal an address, as with the classic CopyMemory declare
 
     [
         dllname("kernel32"),
         helpstring("kernel32 API")
     ]
-    module ApiKernel32
+    module Kernel32
     {
         [entry("RtlMoveMemory")]
-        void _stdcall ApiCopyMemory(
-                    [in] LONG_PTR Destination,
-                    [in] LONG_PTR Source,
+        void _stdcall CopyMemory(
+                    [in] void *Destination,
+                    [in] void *Source,
                     [in] LONG_PTR Length);
         [entry("RtlZeroMemory")]
-        void _stdcall ApiZeroMemory(
-                    [in] LONG_PTR Destination,
+        void _stdcall ZeroMemory(
+                    [in] void *Destination,
                     [in] LONG_PTR Length);
         [entry("MultiByteToWideChar")]
-        long _stdcall ApiMultiByteToWideChar(
+        long _stdcall MultiByteToWideChar(
                     [in] long CodePage,
                     [in] long Flags,
-                    [in] LONG_PTR MultiByteStr,
+                    [in] void *MultiByteStr,
                     [in] long MultiByte,
-                    [in] LONG_PTR WideCharStr,
+                    [in] void *WideCharStr,
                     [in] long WideChar);
+        [entry("WideCharToMultiByte")]
+        long _stdcall WideCharToMultiByte(
+                    [in] long CodePage,
+                    [in] long Flags,
+                    [in] LONG_PTR WideCharStr,
+                    [in] long WideChar,
+                    [in] void *MultiByteStr,
+                    [in] long MultiByte,
+                    [in] LONG_PTR DefaultChar,
+                    [in] LONG_PTR UsedDefaultChar);
+        [entry("lstrlenA")]
+        long _stdcall lstrlenA(
+                    [in] LONG_PTR String);
+        [entry("lstrlenW")]
+        long _stdcall lstrlenW(
+                    [in] LONG_PTR String);
+        [entry("LCMapStringW")]
+        long _stdcall LCMapString(
+                    [in] long Locale,
+                    [in] long MapFlags,
+                    [in] LONG_PTR SrcStr,
+                    [in] long Src,
+                    [in] LONG_PTR DestStr,
+                    [in] long Dest);
+        [entry("FormatMessageW")]
+        long _stdcall FormatMessage(
+                    [in] long Flags,
+                    [in] LONG_PTR Source,
+                    [in] long MessageId,
+                    [in] long LanguageId,
+                    [in] LONG_PTR Buffer,
+                    [in] long Size,
+                    [in] LONG_PTR Arguments);
+        [entry("GetModuleHandleW")]
+        LONG_PTR _stdcall GetModuleHandle(
+                    [in] LONG_PTR ModuleName);
+        [entry("GetProcAddress")]
+        LONG_PTR _stdcall GetProcAddress(
+                    [in] LONG_PTR Module,
+                    [in] LPSTR ProcName);
+        [entry("GetCurrentProcess")]
+        LONG_PTR _stdcall GetCurrentProcess();
+        [entry("K32GetProcessMemoryInfo")]
+        long _stdcall GetProcessMemoryInfo(
+                    [in] LONG_PTR Process,
+                    [in] void *Counters,
+                    [in] long Size);
+        [entry("LocalFree")]
+        LONG_PTR _stdcall LocalFree(
+                    [in] LONG_PTR Mem);
+        [entry("QueryPerformanceCounter")]
+        long _stdcall QueryPerformanceCounter(
+                    [in, out] CURRENCY *PerformanceCount);
+        [entry("QueryPerformanceFrequency")]
+        long _stdcall QueryPerformanceFrequency(
+                    [in, out] CURRENCY *Frequency);
+    };
+
+    [
+        dllname("ole32"),
+        helpstring("ole32 API")
+    ]
+    module Ole32
+    {
+        [entry("CoTaskMemAlloc")]
+        LONG_PTR _stdcall CoTaskMemAlloc(
+                    [in] LONG_PTR Size);
+        [entry("CoTaskMemFree")]
+        void _stdcall CoTaskMemFree(
+                    [in] LONG_PTR Ptr);
+        [entry("CLSIDFromString")]
+        long _stdcall CLSIDFromString(
+                    [in] LONG_PTR Str,
+                    [in] void *Clsid);
+        [entry("IIDFromString")]
+        long _stdcall IIDFromString(
+                    [in] LONG_PTR Str,
+                    [in] void *Iid);
+        [entry("StringFromGUID2")]
+        long _stdcall StringFromGUID2(
+                    [in] void *Guid,
+                    [in] LONG_PTR Str,
+                    [in] long Max);
+        [entry("CoCreateInstance")]
+        long _stdcall CoCreateInstance(
+                    [in] void *Clsid,
+                    [in] LONG_PTR UnkOuter,
+                    [in] long ClsContext,
+                    [in] void *Iid,
+                    [in] void *Object);
     };
 
     [
         dllname("oleaut32"),
         helpstring("oleaut32 API")
     ]
-    module ApiOleAut32
+    module OleAut32
     {
         [entry("SysAllocStringLen")]
-        LONG_PTR _stdcall ApiSysAllocStringLen(
-                    [in] LONG_PTR Str,
+        LONG_PTR _stdcall SysAllocStringLen(
+                    [in] void *Str,
                     [in] long Length);
         [entry("SysReAllocString")]
-        long _stdcall ApiSysReAllocString(
-                    [in] LONG_PTR pBstr,
-                    [in] LONG_PTR Str);
+        long _stdcall SysReAllocString(
+                    [in] void *Bstr,
+                    [in] void *Str);
         [entry("SysReAllocStringLen")]
-        long _stdcall ApiSysReAllocStringLen(
-                    [in] LONG_PTR pBstr,
-                    [in] LONG_PTR Str,
+        long _stdcall SysReAllocStringLen(
+                    [in] void *Bstr,
+                    [in] void *Str,
                     [in] long Length);
         [entry("VariantCopy")]
-        long _stdcall ApiVariantCopy(
-                    [in] LONG_PTR Dest,
-                    [in] LONG_PTR Src);
+        long _stdcall VariantCopy(
+                    [in] void *Dest,
+                    [in] void *Src);
+        [entry("VariantChangeType")]
+        long _stdcall VariantChangeType(
+                    [in, out] VARIANT *Dest,
+                    [in, out] VARIANT *Src,
+                    [in] short Flags,
+                    [in] short Vt);
+        [entry("CreateErrorInfo")]
+        long _stdcall CreateErrorInfo(
+                    [out] ICreateErrorInfo **ErrorInfo);
+        [entry("SetErrorInfo")]
+        long _stdcall SetErrorInfo(
+                    [in] long Reserved,
+                    [in] IErrorInfo *ErrorInfo);
+        [entry("GetErrorInfo")]
+        long _stdcall GetErrorInfo(
+                    [in] long Reserved,
+                    [out] IErrorInfo **ErrorInfo);
+    };
+
+    [
+        dllname("user32"),
+        helpstring("user32 API")
+    ]
+    module User32
+    {
+        [entry("IsWindowVisible")]
+        long _stdcall IsWindowVisible(
+                    [in] LONG_PTR Wnd);
+        [entry("SystemParametersInfoW")]
+        long _stdcall SystemParametersInfo(
+                    [in] long Action,
+                    [in] long Param,
+                    [in] void *PvParam,
+                    [in] long WinIni);
+    };
+
+    [
+        dllname("shell32"),
+        helpstring("shell32 API")
+    ]
+    module Shell32
+    {
+        [entry("CommandLineToArgvW")]
+        LONG_PTR _stdcall CommandLineToArgv(
+                    [in] LONG_PTR CmdLine,
+                    [in, out] long *NumArgs);
+    };
+
+    [
+        dllname("comctl32"),
+        helpstring("comctl32 API")
+    ]
+    module ComCtl32
+    {
+        [entry("InitCommonControls")]
+        void _stdcall InitCommonControls();
     };
 
     [
         dllname("msvbvm60"),
         helpstring("VB6 runtime")
     ]
-    module ApiMsvbvm60
+    module Msvbvm60
     {
         [entry("__vbaObjSetAddref")]
-        long _stdcall ApiVbaObjSetAddref(
-                    [in] LONG_PTR Dest,
+        long _stdcall VbaObjSetAddref(
+                    [in] void *Dest,
                     [in] LONG_PTR Src);
         //--- GetMemX/PutMemX return S_OK, the retval form reads memory as a function
         [entry("GetMem1")]

@@ -19,6 +19,8 @@ Attribute VB_Exposed = False
 ' else a single index in temp over all text columns (FTS5 when compiled
 ' in, else FTS4), kept in sync with the writes of this connection by temp
 ' triggers and refilled after other connections commit (data_version).
+' Temp names carry the object address, so data sources sharing a handle
+' (DbHandle) do not collide, and frDropAll removes them on close.
 ' A query on several columns matches its words in any of them: an FTS5
 ' column filter {c1 c2} : (query), FTS4 terms as in (c1:aaa OR c2:aaa).
 '
@@ -113,6 +115,24 @@ EH:
     RaiseError FUNC_NAME
 End Function
 
+'--- drops every temp index with its triggers, the handle may stay open for others, called from Class_Terminate so no error handler
+Friend Sub frDropAll()
+    Dim lIdx            As Long
+
+    For lIdx = 0 To m_lIndexCount - 1
+        With m_aIndexes(lIdx)
+            If .TempUsed Then
+                If .Track Then
+                    SqliteExecQuiet m_hDb, "DROP TRIGGER IF EXISTS temp." & QuoteIdentifier(.TempName & "_i") & ";DROP TRIGGER IF EXISTS temp." & _
+                        QuoteIdentifier(.TempName & "_d") & ";DROP TRIGGER IF EXISTS temp." & QuoteIdentifier(.TempName & "_u")
+                End If
+                SqliteExecQuiet m_hDb, "DROP TABLE IF EXISTS " & .FtsSql(0)
+                .TempUsed = False
+            End If
+        End With
+    Next
+End Sub
+
 '--- recreates the temp index of sTableSql gone away or refills it when stale (a chapter of a filter set before)
 Friend Sub frRefreshIndex(sTableSql As String)
     Const FUNC_NAME     As String = "frRefreshIndex"
@@ -186,7 +206,7 @@ Private Function pvAddIndex(sSchema As String, sTable As String, sTableSql As St
         End If
     Next
     If uIndex.SourceColumns(0) > 0 Then
-        uIndex.TempName = STR_TEMP_PREFIX & m_lNextTemp
+        uIndex.TempName = STR_TEMP_PREFIX & Hex$(ObjPtr(Me)) & "_" & m_lNextTemp
         m_lNextTemp = m_lNextTemp + 1
         uIndex.FtsSql(0) = "temp." & QuoteIdentifier(uIndex.TempName)
         uIndex.KeySql(0) = sRowid

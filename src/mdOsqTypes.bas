@@ -41,14 +41,6 @@ Public Type UcsOsqColumn
 End Type
 
 '=========================================================================
-' API
-'=========================================================================
-
-Private Declare Function CoCreateInstance Lib "ole32" (rclsid As Any, ByVal pUnkOuter As LongPtr, ByVal dwClsContext As Long, riid As Any, ppv As Any) As Long
-Private Declare Function lstrlenW Lib "kernel32" (ByVal lpString As LongPtr) As Long
-Private Declare Function lstrlenA Lib "kernel32" (ByVal lpString As LongPtr) As Long
-
-'=========================================================================
 ' Constants and member variables
 '=========================================================================
 
@@ -148,11 +140,11 @@ Public Function GetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     End If
     Select Case lType
     Case DBTYPE_WSTR
-        vValue = StrFromPtrWLen(lSrcPtr, lLen)
+        vValue = ToString(lSrcPtr, Bytes:=lLen)
     Case DBTYPE_GUID
         vValue = GuidToString(GuidFromPtr(lSrcPtr))
     Case DBTYPE_VARIANT
-        Call ApiVariantCopy(VarPtr(vValue), lSrcPtr)
+        Call VariantCopy(vValue, ByVal lSrcPtr)
     Case Else
         If GetDataConvert().DataConvert(lType, DBTYPE_VARIANT, lLen, VarPtr(lDstLen), lSrcPtr, VarPtr(vValue), 16, DBSTATUS_S_OK, VarPtr(lCvtStatus), uBinding.bPrecision, uBinding.bScale, DBDATACONVERT_DEFAULT) < 0 Then
             vValue = Empty
@@ -312,13 +304,13 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
     If IsNull(vValue) Or IsEmpty(vValue) Then
         lStatus = DBSTATUS_S_ISNULL
         If (uBinding.dwPart And DBPART_VALUE) <> 0 And lType = DBTYPE_VARIANT Then
-            Call ApiZeroMemory(lValuePtr, 16)
+            Call ZeroMemory(ByVal lValuePtr, 16)
             Call PokeInt(lValuePtr, vbNull)
         End If
     ElseIf lType = DBTYPE_VARIANT Then
         If (uBinding.dwPart And DBPART_VALUE) <> 0 Then
-            Call ApiZeroMemory(lValuePtr, 16)
-            Call ApiVariantCopy(lValuePtr, VarPtr(vValue))
+            Call ZeroMemory(ByVal lValuePtr, 16)
+            Call VariantCopy(ByVal lValuePtr, vValue)
         End If
         lLen = 16
     ElseIf lType = DBTYPE_IUNKNOWN Then
@@ -336,7 +328,7 @@ Public Function SetBindingValue(uBinding As DBBINDING, ByVal lDataPtr As LongPtr
         If Not TryParseGuid(CStr(vValue), uGuid) Then
             lStatus = DBSTATUS_E_CANTCONVERTVALUE
         ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 Then
-            Call ApiCopyMemory(lValuePtr, VarPtr(uGuid), 16)
+            Call CopyMemory(ByVal lValuePtr, uGuid, 16)
         End If
     ElseIf (uBinding.dwPart And DBPART_VALUE) <> 0 And pvIsFastType(lType, PeekInt(VarPtr(vValue))) Then
         lStatus = pvSetFastValue(lType, lValuePtr, uBinding.cbMaxLen, VarPtr(vValue), lLen)
@@ -452,7 +444,7 @@ Public Function GetGuidBindValue(vValue As Variant) As Variant
 
     If VarType(vValue) = vbString Then
         If TryParseGuid(CStr(vValue), uGuid) Then
-            GetGuidBindValue = GetGuidBytes(uGuid)
+            GetGuidBindValue = GuidToArray(uGuid)
             Exit Function
         End If
     End If
@@ -465,7 +457,7 @@ Public Function MakeI8Variant(ByVal cyRaw As Currency) As Variant
 
     MakeI8Variant = cyRaw
     nVt = VT_I8
-    Call ApiCopyMemory(VarPtr(MakeI8Variant), VarPtr(nVt), 2)
+    Call CopyMemory(MakeI8Variant, nVt, 2)
 End Function
 
 '--- destination types written directly when the Variant already holds the matching VARTYPE
@@ -496,10 +488,10 @@ Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr,
 
     Select Case lType
     Case DBTYPE_I4
-        Call ApiCopyMemory(lValuePtr, lVariantPtr + 8, 4)
+        Call CopyMemory(ByVal lValuePtr, ByVal lVariantPtr + 8, 4)
         lLen = 4
     Case DBTYPE_BOOL, DBTYPE_I2
-        Call ApiCopyMemory(lValuePtr, lVariantPtr + 8, 2)
+        Call CopyMemory(ByVal lValuePtr, ByVal lVariantPtr + 8, 2)
         lLen = 2
     Case DBTYPE_WSTR
         lStrPtr = PeekPtr(lVariantPtr + 8)
@@ -512,7 +504,7 @@ Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr,
             pvSetFastValue = DBSTATUS_S_TRUNCATED
         End If
         If lCopy >= 0 Then
-            Call ApiCopyMemory(lValuePtr, lStrPtr, lCopy)
+            Call CopyMemory(ByVal lValuePtr, ByVal lStrPtr, lCopy)
             Call PokeInt(lValuePtr + lCopy, 0)
         End If
     Case DBTYPE_BSTR
@@ -521,10 +513,10 @@ Private Function pvSetFastValue(ByVal lType As Long, ByVal lValuePtr As LongPtr,
         If lStrPtr <> NULL_PTR Then
             lLen = PeekLong(lStrPtr - 4)
         End If
-        Call PokePtr(lValuePtr, ApiSysAllocStringLen(lStrPtr, lLen \ 2))
+        Call PokePtr(lValuePtr, SysAllocStringLen(ByVal lStrPtr, lLen \ 2))
         lLen = PTR_SIZE
     Case Else
-        Call ApiCopyMemory(lValuePtr, lVariantPtr + 8, 8)
+        Call CopyMemory(ByVal lValuePtr, ByVal lVariantPtr + 8, 8)
         lLen = 8
     End Select
 End Function

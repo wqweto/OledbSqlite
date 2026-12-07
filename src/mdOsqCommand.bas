@@ -56,7 +56,7 @@ Private Function pvAddr(ByVal lFuncPtr As LongPtr) As LongPtr
 End Function
 
 Private Function pvGetOwner(ByVal This As LongPtr) As cOsqCommand
-    Call ApiVbaObjSetAddref(VarPtr(pvGetOwner), ComGetOwner(This))
+    Call VbaObjSetAddref(pvGetOwner, ComGetOwner(This))
 End Function
 
 '=========================================================================
@@ -111,7 +111,7 @@ Private Function pvSetCommandText(ByVal This As LongPtr, ByVal rguidDialect As L
     On Error GoTo EH
     pvSetCommandText = pvGetOwner(This).frSetCommandText(rguidDialect, pwszCommand)
     If TraceEnabled() Then
-        ComTrace "ICommandText.SetCommandText(" & StrFromPtrW(pwszCommand) & ")", pvSetCommandText
+        ComTrace "ICommandText.SetCommandText(" & ToString(pwszCommand) & ")", pvSetCommandText
     End If
     Exit Function
 EH:

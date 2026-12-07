@@ -1245,7 +1245,7 @@ Friend Function frGetColumnInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As Lo
     End If
     lInfoSize = LenB(uInfo)
     lOutPtr = AllocMem(lCount * lInfoSize)
-    Call ApiZeroMemory(lOutPtr, lCount * lInfoSize)
+    Call ZeroMemory(ByVal lOutPtr, lCount * lInfoSize)
     For lIdx = lFirst To m_lColumnCount
         uInfo.iOrdinal = lIdx
         uInfo.pTypeInfo = 0
@@ -1283,7 +1283,7 @@ Friend Function frGetColumnInfo(ByVal lCountPtr As LongPtr, ByVal lInfoPtr As Lo
                 End If
             End With
         End If
-        Call ApiCopyMemory(lOutPtr + (lIdx - lFirst) * lInfoSize, VarPtr(uInfo), lInfoSize)
+        Call CopyMemory(ByVal lOutPtr + (lIdx - lFirst) * lInfoSize, uInfo, lInfoSize)
     Next
     Call PokePtr(lCountPtr, lCount)
     Call PokePtr(lInfoPtr, lOutPtr)
@@ -1314,11 +1314,11 @@ Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As L
     End If
     lIdSize = LenB(uColumnId)
     For lIdx = 0 To lCount - 1
-        Call ApiCopyMemory(VarPtr(uColumnId), lColumnIdsPtr + lIdx * lIdSize, lIdSize)
+        Call CopyMemory(uColumnId, ByVal lColumnIdsPtr + lIdx * lIdSize, lIdSize)
         lOrdinal = DB_INVALIDCOLUMN
         Select Case uColumnId.eKind
         Case DBKIND_NAME, DBKIND_GUID_NAME, DBKIND_PGUID_NAME
-            sName = StrFromPtrW(uColumnId.uName)
+            sName = ToString(uColumnId.uName)
             For lJdx = 0 To m_lColumnCount - 1
                 If StrComp(m_aColumns(lJdx).Name, sName, vbTextCompare) = 0 Then
                     lOrdinal = lJdx + 1
@@ -1374,7 +1374,7 @@ Friend Function frGetAvailableColumns(ByVal lCountPtr As LongPtr, ByVal lColumns
     uId.eKind = DBKIND_GUID_PROPID
     For lIdx = 0 To UBound(aIds)
         uId.uName = aIds(lIdx)
-        Call ApiCopyMemory(lOutPtr + lIdx * lIdSize, VarPtr(uId), lIdSize)
+        Call CopyMemory(ByVal lOutPtr + lIdx * lIdSize, uId, lIdSize)
     Next
     Call PokePtr(lCountPtr, UBound(aIds) + 1)
     Call PokePtr(lColumnsPtr, lOutPtr)
@@ -1422,7 +1422,7 @@ Friend Function frGetColumnsRowset(ByVal lUnkOuterPtr As LongPtr, ByVal lCount A
         Next
     Else
         For lIdx = 0 To lCount - 1
-            Call ApiCopyMemory(VarPtr(uId), lColumnsPtr + lIdx * LenB(uId), LenB(uId))
+            Call CopyMemory(uId, ByVal lColumnsPtr + lIdx * LenB(uId), LenB(uId))
             If uId.eKind <> DBKIND_GUID_PROPID Or Not IsEqualGuid(uId.uGuid, GuidFromString(STR_DBCIDGUID)) Or Not pvIsInArray(aOptional, uId.uName) Then
                 frGetColumnsRowset = DB_E_BADCOLUMNID
                 Exit Function
@@ -1893,7 +1893,7 @@ Friend Function frGetIndexInfo(ByVal lKeyColumnsPtr As LongPtr, ByVal lColumnDes
     For lIdx = 0 To m_lIndexColumnCount - 1
         uDesc.pColumnID = pvAllocNameId(m_aIndexColumns(lIdx).Name)
         uDesc.eIndexColOrder = IIf(m_aIndexColumns(lIdx).Descending, DBINDEX_COL_ORDER_DESC, DBINDEX_COL_ORDER_ASC)
-        Call ApiCopyMemory(lDescPtr + lIdx * LenB(uDesc), VarPtr(uDesc), LenB(uDesc))
+        Call CopyMemory(ByVal lDescPtr + lIdx * LenB(uDesc), uDesc, LenB(uDesc))
     Next
     Call PokePtr(lKeyColumnsPtr, m_lIndexColumnCount)
     Call PokePtr(lColumnDescPtr, lDescPtr)
@@ -2000,13 +2000,13 @@ Friend Function frSetIndex(ByVal lIndexIdPtr As LongPtr) As Long
 
     On Error GoTo EH
     If lIndexIdPtr <> NULL_PTR Then
-        Call ApiCopyMemory(VarPtr(uIndexId), lIndexIdPtr, LenB(uIndexId))
+        Call CopyMemory(uIndexId, ByVal lIndexIdPtr, LenB(uIndexId))
         '--- ADO clears rs.Index with a NULL name
         If uIndexId.eKind <> DBKIND_NAME Then
             frSetIndex = DB_E_NOINDEX
             Exit Function
         End If
-        sIndex = StrFromPtrW(uIndexId.uName)
+        sIndex = ToString(uIndexId.uName)
     End If
     TraceLog "    index " & sIndex
     If m_lPendingCount > 0 Then
@@ -2342,12 +2342,12 @@ Private Sub pvLoadOrigin(ByVal hStmt As LongPtr, ByVal lCol As Long, uCol As Ucs
     Dim lAutoInc        As Long
     Dim sSql            As String
 
-    uCol.BaseColumn = StrFromPtrW(stub_sqlite3_column_origin_name16(hStmt, lCol))
+    uCol.BaseColumn = ToString(stub_sqlite3_column_origin_name16(hStmt, lCol))
     If LenB(uCol.BaseColumn) = 0 Then
         Exit Sub
     End If
-    uCol.BaseSchema = StrFromPtrW(stub_sqlite3_column_database_name16(hStmt, lCol))
-    uCol.BaseTable = StrFromPtrW(stub_sqlite3_column_table_name16(hStmt, lCol))
+    uCol.BaseSchema = ToString(stub_sqlite3_column_database_name16(hStmt, lCol))
+    uCol.BaseTable = ToString(stub_sqlite3_column_table_name16(hStmt, lCol))
     baSchema = ToUtf8Array(uCol.BaseSchema)
     baTable = ToUtf8Array(uCol.BaseTable)
     baColumn = ToUtf8Array(uCol.BaseColumn)
@@ -2358,7 +2358,7 @@ Private Sub pvLoadOrigin(ByVal hStmt As LongPtr, ByVal lCol As Long, uCol As Ucs
     uCol.IsKey = (lPrimaryKey <> 0)
     uCol.IsAutoIncrement = (lAutoInc <> 0)
     '--- a single INTEGER PRIMARY KEY column is the rowid, filled in on INSERT like an identity
-    If uCol.IsKey And Not uCol.IsAutoIncrement And UCase$(StrFromPtrUtf8(lDeclTypePtr)) = "INTEGER" Then
+    If uCol.IsKey And Not uCol.IsAutoIncrement And UCase$(Utf8ToString(lDeclTypePtr)) = "INTEGER" Then
         sSql = "SELECT count(*) FROM pragma_table_info(" & QuoteString(uCol.BaseTable) & ", " & QuoteString(uCol.BaseSchema) & ") WHERE pk > 0"
         uCol.IsAutoIncrement = (SqliteQueryValue(m_oSession.frDbHandle, sSql) = 1)
     End If
@@ -3686,7 +3686,7 @@ Private Function pvAllocNameId(sName As String) As LongPtr
     uId.eKind = DBKIND_NAME
     uId.uName = AllocWStr(sName)
     pvAllocNameId = AllocMem(LenB(uId))
-    Call ApiCopyMemory(pvAllocNameId, VarPtr(uId), LenB(uId))
+    Call CopyMemory(ByVal pvAllocNameId, uId, LenB(uId))
 End Function
 
 Private Function pvCheckAccessor(ByVal hAccessor As LongPtr, ByVal lDataPtr As LongPtr) As Long

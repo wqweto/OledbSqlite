@@ -42,8 +42,14 @@ Private Const STR_MODULE_NAME As String = "cSqliteFactory"
 ' with "" or '' (needed for ; or leading/trailing spaces) and a doubled quote
 ' inside a quoted value is a literal one i.e. Data Source='C:\It''s\x.db'
 '
-'   Data Source     -- database file name, required (aliases Database, DataSource,
-'                      Filename)
+'   Data Source     -- database file name, required unless DbHandle (aliases
+'                      Database, DataSource, Filename)
+'   DbHandle        -- sqlite3* of an open connection to share instead of a file,
+'                      e.g. cn.Properties("DbHandle") of another connection or a
+'                      handle of the same SQLite library from any thread; file
+'                      name and read-only come from it, the PRAGMA options below
+'                      apply only when given, it closes with the last connection
+'                      on it and never when other code opened it
 '   Mode            -- Read (or ReadOnly) opens the file read-only, anything else
 '                      opens it read/write (default)
 '   CacheSizeMB     -- page cache of the main database in MB (default 100), the
@@ -59,6 +65,7 @@ Private Const STR_MODULE_NAME As String = "cSqliteFactory"
 '                      the file keeps its mode, WAL stays set in the file)
 '
 ' Example: Data Source="C:\Data\test.db";Mode=Read;CacheSizeMB=200
+'          DbHandle=12345678 (shares cn.Properties("DbHandle").Value of a cn)
 '
 '=========================================================================
 Public Function SqliteOpenConnection(sConnStr As String) As ADODB.Connection
@@ -76,9 +83,9 @@ Public Function SqliteOpenConnection(sConnStr As String) As ADODB.Connection
 
     TraceLog "SqliteOpenConnection " & sConnStr
     sFileName = GetConnStrOption(sConnStr, "data source|datasource|database|filename")
-    If LenB(sFileName) = 0 Then
+    If LenB(sFileName) = 0 And LenB(GetConnStrOption(sConnStr, "dbhandle")) = 0 Then
         On Error GoTo 0
-        Err.Raise E_INVALIDARG, , "Data Source missing in the connection string"
+        Err.Raise E_INVALIDARG, , "Data Source or DbHandle missing in the connection string"
     End If
     sMode = LCase$(GetConnStrOption(sConnStr, "mode"))
     On Error GoTo EH

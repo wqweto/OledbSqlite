@@ -18,13 +18,6 @@ DefObj A-Z
 ' API
 '=========================================================================
 
-Private Declare Sub InitCommonControls Lib "comctl32" ()
-Private Declare Function CommandLineToArgv Lib "shell32" Alias "CommandLineToArgvW" (ByVal lpCmdLine As LongPtr, pNumArgs As Long) As LongPtr
-Private Declare Function LocalFree Lib "kernel32" (ByVal hMem As LongPtr) As LongPtr
-Private Declare Function QueryPerformanceCounter Lib "kernel32" (lpPerformanceCount As Currency) As Long
-Private Declare Function QueryPerformanceFrequency Lib "kernel32" (lpFrequency As Currency) As Long
-Private Declare Function SystemParametersInfo Lib "user32" Alias "SystemParametersInfoW" (ByVal uiAction As Long, ByVal uiParam As Long, pvParam As Any, ByVal fWinIni As Long) As Long
-
 Private Type LOGFONT
     lfHeight            As Long
     lfWidth             As Long
@@ -264,7 +257,7 @@ Private Function SplitArgs(sText As String) As String()
         If lCount > 1 Then
             ReDim aArgs(0 To lCount - 2) As String
             For lIdx = 1 To lCount - 1
-                aArgs(lIdx - 1) = StrFromPtrW(PeekPtr(lArgvPtr + lIdx * PTR_SIZE))
+                aArgs(lIdx - 1) = ToString(PeekPtr(lArgvPtr + lIdx * PTR_SIZE))
             Next
         End If
         Call LocalFree(lArgvPtr)

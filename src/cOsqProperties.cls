@@ -21,7 +21,8 @@ Attribute VB_Exposed = False
 ' types, defaults and flags. The values live in one array, sets are found
 ' by GUID and properties by ID. Requests for the special ALL sets return
 ' every set the object exposes at the moment (by a mask, e.g. DATASOURCE
-' sets only after Initialize). frFix pins a property to the value the
+' sets only after Initialize), a provider-specific set after the standard
+' one of its group. frFix pins a property to the value the
 ' object really has and makes it read-only, so a request for another
 ' value fails.
 ' Results go into CoTaskMem arrays the consumer frees, the descriptions of
@@ -31,12 +32,6 @@ Attribute VB_Exposed = False
 Option Explicit
 DefObj A-Z
 Private Const STR_MODULE_NAME As String = "cOsqProperties"
-
-'=========================================================================
-' API
-'=========================================================================
-
-Private Declare Function VariantChangeType Lib "oleaut32" (pvargDest As Variant, pvarSrc As Variant, ByVal wFlags As Integer, ByVal vt As Integer) As Long
 
 '=========================================================================
 ' Constants and member variables
@@ -179,7 +174,7 @@ Friend Function frGetProperties( _
         lOutCount = lIdSetCount
         lOutPtr = AllocMem(lOutCount * m_lPropSetSize)
         For lIdx = 0 To lIdSetCount - 1
-            Call ApiCopyMemory(VarPtr(uIdSet), lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
+            Call CopyMemory(uIdSet, ByVal lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
             eSet = FindPropSet(uIdSet.guidPropertySet)
             If eSet >= 0 Then
                 If Not pvIsInMask(SetMask, eSet) Then
@@ -225,14 +220,14 @@ Friend Function frSetProperties( _
         Exit Function
     End If
     For lIdx = 0 To lSetCount - 1
-        Call ApiCopyMemory(VarPtr(uSet), lSetsPtr + lIdx * m_lPropSetSize, m_lPropSetSize)
+        Call CopyMemory(uSet, ByVal lSetsPtr + lIdx * m_lPropSetSize, m_lPropSetSize)
         If uSet.cProperties <> 0 And uSet.rgProperties = 0 Then
             frSetProperties = E_INVALIDARG
             Exit Function
         End If
     Next
     For lIdx = 0 To lSetCount - 1
-        Call ApiCopyMemory(VarPtr(uSet), lSetsPtr + lIdx * m_lPropSetSize, m_lPropSetSize)
+        Call CopyMemory(uSet, ByVal lSetsPtr + lIdx * m_lPropSetSize, m_lPropSetSize)
         eSet = FindPropSet(uSet.guidPropertySet)
         If eSet >= 0 Then
             If Not pvIsInMask(SetMask, eSet) Then
@@ -241,11 +236,11 @@ Friend Function frSetProperties( _
         End If
         For lJdx = 0 To uSet.cProperties - 1
             lPropPtr = uSet.rgProperties + lJdx * m_lPropSize
-            Call ApiCopyMemory(VarPtr(uProp), lPropPtr, m_lPropSize)
+            Call CopyMemory(uProp, ByVal lPropPtr, m_lPropSize)
             lStatus = pvSetProp(eSet, uProp, lPropPtr + m_lPropValueOffset, ReadOnlyMask)
             Call PokeLong(lPropPtr + m_lPropStatusOffset, lStatus)
             If TraceEnabled() Then
-                Call ApiVariantCopy(VarPtr(vTrace), lPropPtr + m_lPropValueOffset)
+                Call VariantCopy(vTrace, ByVal lPropPtr + m_lPropValueOffset)
                 TraceLog "    SetProperty " & GetPropSetName(uSet.guidPropertySet) & "." & uProp.dwPropertyID & "=" & vTrace & IIf(uProp.dwOptions = DBPROPOPTIONS_OPTIONAL, " (opt)", vbNullString) & " -> status " & lStatus
             End If
             If lStatus = DBPROPSTATUS_OK Then
@@ -282,6 +277,7 @@ Friend Function frGetPropertyInfo( _
     Dim eSet            As UcsOsqPropSet
     Dim lGood           As Long
     Dim lBad            As Long
+    Dim eGroupSet       As UcsOsqPropSet
 
     On Error GoTo EH
     If lInfoSetCountPtr = NULL_PTR Or lInfoSetsPtr = NULL_PTR Then
@@ -306,7 +302,7 @@ Friend Function frGetPropertyInfo( _
         Next
         lDescPtr = AllocMem(lSize)
         For lIdx = 0 To m_lCount - 1
-            Call ApiCopyMemory(lDescPtr + aOffset(lIdx), StrPtr(m_aProps(lIdx).Description), Len(m_aProps(lIdx).Description) * 2)
+            Call CopyMemory(ByVal lDescPtr + aOffset(lIdx), ByVal StrPtr(m_aProps(lIdx).Description), Len(m_aProps(lIdx).Description) * 2)
         Next
     End If
     '--- every supported set or the requested ones (incl. the special ALL sets)
@@ -327,13 +323,24 @@ Friend Function frGetPropertyInfo( _
             Next
         End If
     Else
-        lOutCount = lIdSetCount
-        lOutPtr = AllocMem(lOutCount * m_lInfoSetSize)
         For lIdx = 0 To lIdSetCount - 1
-            Call ApiCopyMemory(VarPtr(uIdSet), lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
+            Call CopyMemory(uIdSet, ByVal lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
+            lOutCount = lOutCount + 1 + pvCountGroupExtra(uIdSet.guidPropertySet, SetMask)
+        Next
+        lOutPtr = AllocMem(lOutCount * m_lInfoSetSize)
+        lOutCount = 0
+        For lIdx = 0 To lIdSetCount - 1
+            Call CopyMemory(uIdSet, ByVal lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
             eSet = FindPropSet(uIdSet.guidPropertySet, AllSets:=True)
             If eSet >= 0 Then
-                pvFillInfoSet lOutPtr + lIdx * m_lInfoSetSize, eSet, GetPropSetGuid(eSet), 0, 0, lDescPtr, aOffset, lGood, lBad
+                pvFillInfoSet lOutPtr + lOutCount * m_lInfoSetSize, eSet, GetPropSetGuid(eSet), 0, 0, lDescPtr, aOffset, lGood, lBad
+                '--- provider-specific sets of the group follow the standard one
+                For eGroupSet = eSet + 1 To [_ucsPsMax]
+                    If pvIsGroupExtra(uIdSet.guidPropertySet, eGroupSet, SetMask) Then
+                        lOutCount = lOutCount + 1
+                        pvFillInfoSet lOutPtr + lOutCount * m_lInfoSetSize, eGroupSet, GetPropSetGuid(eGroupSet), 0, 0, lDescPtr, aOffset, lGood, lBad
+                    End If
+                Next
             Else
                 eSet = FindPropSet(uIdSet.guidPropertySet)
                 If eSet >= 0 Then
@@ -341,8 +348,9 @@ Friend Function frGetPropertyInfo( _
                         eSet = -1
                     End If
                 End If
-                pvFillInfoSet lOutPtr + lIdx * m_lInfoSetSize, eSet, uIdSet.guidPropertySet, uIdSet.cPropertyIDs, uIdSet.rgPropertyIDs, lDescPtr, aOffset, lGood, lBad
+                pvFillInfoSet lOutPtr + lOutCount * m_lInfoSetSize, eSet, uIdSet.guidPropertySet, uIdSet.cPropertyIDs, uIdSet.rgPropertyIDs, lDescPtr, aOffset, lGood, lBad
             End If
+            lOutCount = lOutCount + 1
         Next
     End If
     Call PokeLong(lInfoSetCountPtr, lOutCount)
@@ -380,6 +388,27 @@ Private Function pvCountSet(ByVal eSet As UcsOsqPropSet) As Long
     Next
 End Function
 
+'--- number of provider-specific sets uGuid (an ALL set) adds after its standard set
+Private Function pvCountGroupExtra(uGuid As VBGUID, ByVal SetMask As Long) As Long
+    Dim eSet            As UcsOsqPropSet
+
+    For eSet = 0 To [_ucsPsMax]
+        If pvIsGroupExtra(uGuid, eSet, SetMask) Then
+            pvCountGroupExtra = pvCountGroupExtra + 1
+        End If
+    Next
+End Function
+
+Private Function pvIsGroupExtra(uGuid As VBGUID, ByVal eSet As UcsOsqPropSet, ByVal SetMask As Long) As Boolean
+    If eSet = FindPropSet(uGuid, AllSets:=True) Then
+        Exit Function
+    End If
+    If Not IsPropSetInGroup(uGuid, eSet) Then
+        Exit Function
+    End If
+    pvIsGroupExtra = pvIsInMask(SetMask, eSet) And pvCountSet(eSet) > 0
+End Function
+
 Private Function pvIsInMask(ByVal SetMask As Long, ByVal eSet As UcsOsqPropSet) As Boolean
     pvIsInMask = (SetMask And CLng(2 ^ eSet)) <> 0
 End Function
@@ -403,7 +432,7 @@ Private Function pvValidateIdSets(ByVal lIdSetCount As Long, ByVal lIdSetsPtr As
         Exit Function
     End If
     For lIdx = 0 To lIdSetCount - 1
-        Call ApiCopyMemory(VarPtr(uIdSet), lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
+        Call CopyMemory(uIdSet, ByVal lIdSetsPtr + lIdx * m_lIdSetSize, m_lIdSetSize)
         If uIdSet.cPropertyIDs <> 0 And uIdSet.rgPropertyIDs = 0 Then
             pvValidateIdSets = E_INVALIDARG
             Exit Function
@@ -455,7 +484,7 @@ Private Sub pvFillPropSet( _
             lBad = lBad + 1
         End If
     Next
-    Call ApiCopyMemory(lPtr, VarPtr(uSet), m_lPropSetSize)
+    Call CopyMemory(ByVal lPtr, uSet, m_lPropSetSize)
 End Sub
 
 Private Sub pvWriteProp(ByVal lPtr As LongPtr, ByVal lID As Long, ByVal lEntry As Long)
@@ -466,9 +495,9 @@ Private Sub pvWriteProp(ByVal lPtr As LongPtr, ByVal lID As Long, ByVal lEntry A
     If lEntry < 0 Then
         uProp.dwStatus = DBPROPSTATUS_NOTSUPPORTED
     End If
-    Call ApiCopyMemory(lPtr, VarPtr(uProp), m_lPropSize)
+    Call CopyMemory(ByVal lPtr, uProp, m_lPropSize)
     If lEntry >= 0 Then
-        Call ApiVariantCopy(lPtr + m_lPropValueOffset, VarPtr(m_aProps(lEntry).Value))
+        Call VariantCopy(ByVal lPtr + m_lPropValueOffset, m_aProps(lEntry).Value)
     End If
 End Sub
 
@@ -489,7 +518,7 @@ Private Function pvSetProp(ByVal eSet As UcsOsqPropSet, uProp As DBPROP, ByVal l
         pvSetProp = DBPROPSTATUS_BADOPTION
         Exit Function
     End If
-    Call ApiVariantCopy(VarPtr(vValue), lValuePtr)
+    Call VariantCopy(vValue, ByVal lValuePtr)
     With m_aProps(lEntry)
         If IsEmpty(vValue) Then
             vValue = .Default
@@ -568,9 +597,9 @@ Private Sub pvFillInfoSet( _
             uInfo.vtType = vbEmpty
             lBad = lBad + 1
         End If
-        Call ApiCopyMemory(uSet.rgPropertyInfos + lIdx * m_lInfoSize, VarPtr(uInfo), m_lInfoSize)
+        Call CopyMemory(ByVal uSet.rgPropertyInfos + lIdx * m_lInfoSize, uInfo, m_lInfoSize)
     Next
-    Call ApiCopyMemory(lPtr, VarPtr(uSet), m_lInfoSetSize)
+    Call CopyMemory(ByVal lPtr, uSet, m_lInfoSetSize)
 End Sub
 
 Private Function pvGetNthOfSet(ByVal eSet As UcsOsqPropSet, ByVal lNth As Long) As Long

@@ -86,7 +86,7 @@ Friend Function frRead(ByVal lBufferPtr As LongPtr, ByVal lCount As Long, ByVal 
         lCopy = lCount
     End If
     If lCopy > 0 Then
-        Call ApiCopyMemory(lBufferPtr, VarPtr(m_baData(m_lPos)), lCopy)
+        Call CopyMemory(ByVal lBufferPtr, m_baData(m_lPos), lCopy)
         m_lPos = m_lPos + lCopy
     End If
     If lReadPtr <> NULL_PTR Then

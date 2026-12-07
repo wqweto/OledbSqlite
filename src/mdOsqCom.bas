@@ -257,7 +257,7 @@ Public Function ComTraceIdSets(ByVal lCount As Long, ByVal lIdSetsPtr As LongPtr
         Exit Function
     End If
     For lIdx = 0 To lCount - 1
-        Call ApiCopyMemory(VarPtr(uIdSet), lIdSetsPtr + lIdx * LenB(uIdSet), LenB(uIdSet))
+        Call CopyMemory(uIdSet, ByVal lIdSetsPtr + lIdx * LenB(uIdSet), LenB(uIdSet))
         sText = sText & IIf(lIdx > 0, ", ", vbNullString) & GetPropSetName(uIdSet.guidPropertySet) & "["
         For lJdx = 0 To uIdSet.cPropertyIDs - 1
             sText = sText & IIf(lJdx > 0, ",", vbNullString) & "&H" & Hex$(PeekLong(uIdSet.rgPropertyIDs + lJdx * 4))
@@ -288,7 +288,7 @@ Public Function ComTraceBindings(ByVal lCount As LongPtr, ByVal lBindingsPtr As 
         Exit Function
     End If
     For lIdx = 0 To lCount - 1
-        Call ApiCopyMemory(VarPtr(uBinding), lBindingsPtr + lIdx * LenB(uBinding), LenB(uBinding))
+        Call CopyMemory(uBinding, ByVal lBindingsPtr + lIdx * LenB(uBinding), LenB(uBinding))
         sText = sText & IIf(lIdx > 0, " ", vbNullString) & uBinding.iOrdinal & ":" & (uBinding.wType And &HFFFF&) & ":" & uBinding.dwPart & ":" & uBinding.cbMaxLen & "@" & uBinding.obValue & "/" & uBinding.obLength & "/" & uBinding.obStatus & IIf(uBinding.dwMemOwner <> 0, ":prov", vbNullString)
     Next
     ComTraceBindings = ", " & lCount & " [" & sText & "]"
@@ -379,7 +379,7 @@ Private Function pvFindSlot(ByVal lHeaderPtr As LongPtr, ByVal lIidPtr As LongPt
     Dim lSlotPtr        As LongPtr
     Dim eKind           As UcsOsqInterface
 
-    Call ApiCopyMemory(VarPtr(aGuid(0)), lIidPtr, 16)
+    Call CopyMemory(aGuid(0), ByVal lIidPtr, 16)
     If aGuid(0) = m_aIidUnknown(0) And aGuid(1) = m_aIidUnknown(1) And aGuid(2) = m_aIidUnknown(2) And aGuid(3) = m_aIidUnknown(3) Then
         pvFindSlot = lHeaderPtr + HDR_SLOTS
         Exit Function
@@ -428,7 +428,7 @@ Private Sub pvParseIid(sGuid As String, aGuid() As Long)
     Dim uGuid           As VBGUID
 
     uGuid = GuidFromString(sGuid)
-    Call ApiCopyMemory(VarPtr(aGuid(0)), VarPtr(uGuid), 16)
+    Call CopyMemory(aGuid(0), uGuid, 16)
 End Sub
 
 Private Function pvAddr(ByVal lFuncPtr As LongPtr) As LongPtr

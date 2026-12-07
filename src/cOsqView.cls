@@ -220,7 +220,7 @@ Friend Function frSetFilter(ByVal hAccessor As LongPtr, ByVal lRows As LongPtr, 
 
     For lIdx = 0 To lBindCount - 1
         m_oAccessors.frGetBinding hAccessor, lIdx, uBinding
-        Call ApiCopyMemory(VarPtr(baBindings(lIdx * lBindingSize)), VarPtr(uBinding), lBindingSize)
+        Call CopyMemory(baBindings(lIdx * lBindingSize), uBinding, lBindingSize)
     Next
     For lRow = 0 To lRows - 1
         sRow = vbNullString
@@ -276,7 +276,7 @@ Friend Function frGetFilterBindings(ByVal lCountPtr As LongPtr, ByVal lBindingsP
     If m_lFilterBindCount > 0 Then
         lSize = UBound(m_baFilterBindings)
         lOutPtr = AllocMem(lSize)
-        Call ApiCopyMemory(lOutPtr, VarPtr(m_baFilterBindings(0)), lSize)
+        Call CopyMemory(ByVal lOutPtr, m_baFilterBindings(0), lSize)
     End If
     Call PokePtr(lCountPtr, m_lFilterBindCount)
     Call PokePtr(lBindingsPtr, lOutPtr)
@@ -517,10 +517,10 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
             End If
             '--- equality also finds the GUID text of older databases
             If lBaseOp = DBCOMPAREOPS_EQ Or lBaseOp = DBCOMPAREOPS_NE Then
-                sExpr = sColumn & " IN (" & pvAddParam(GetGuidBytes(uGuid), aParams, lParamCount) & ", " & _
+                sExpr = sColumn & " IN (" & pvAddParam(GuidToArray(uGuid), aParams, lParamCount) & ", " & _
                     pvAddParam(GuidToString(uGuid), aParams, lParamCount) & ")"
             Else
-                sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", vbNullString, " >= ", " > ") & pvAddParam(GetGuidBytes(uGuid), aParams, lParamCount)
+                sExpr = sColumn & Choose(lBaseOp + 1, " < ", " <= ", vbNullString, " >= ", " > ") & pvAddParam(GuidToArray(uGuid), aParams, lParamCount)
             End If
         ElseIf bText And Not bCaseSensitive Then
             sExpr = STR_SORTKEY_FUNCTION & "(" & sColumn & ")" & Choose(lBaseOp + 1, " < ", " <= ", " = ", " >= ", " > ", vbNullString, vbNullString, " = ") & _
@@ -677,7 +677,7 @@ Private Function pvFindFilterItem(ByVal lRow As Long, ByVal lOrdinal As Long) As
 
     lBindingSize = LenB(uBinding)
     For lIdx = 0 To m_lFilterBindCount - 1
-        Call ApiCopyMemory(VarPtr(uBinding), VarPtr(m_baFilterBindings(lIdx * lBindingSize)), lBindingSize)
+        Call CopyMemory(uBinding, m_baFilterBindings(lIdx * lBindingSize), lBindingSize)
         If uBinding.iOrdinal = lOrdinal Then
             pvFindFilterItem = lRow * m_lFilterBindCount + lIdx
             Exit Function

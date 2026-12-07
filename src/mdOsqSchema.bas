@@ -63,7 +63,7 @@ Public Function GetSchemaList(ByVal lCountPtr As LongPtr, ByVal lSchemasPtr As L
     lMasksPtr = AllocMem(lCount * 4)
     For lIdx = 0 To lCount - 1
         uGuid = GuidFromString(CStr(vSchemas(lIdx)))
-        Call ApiCopyMemory(lGuidsPtr + lIdx * LNG_GUID_SIZE, VarPtr(uGuid), LNG_GUID_SIZE)
+        Call CopyMemory(ByVal lGuidsPtr + lIdx * LNG_GUID_SIZE, uGuid, LNG_GUID_SIZE)
         Call PokeLong(lMasksPtr + lIdx * 4, 2 ^ pvGetRestrictionCount(uGuid) - 1)
     Next
     Call PokeLong(lCountPtr, lCount)
@@ -85,7 +85,7 @@ Public Function OpenSchemaRowset(oSession As cOsqSession, uSchema As VBGUID, ByV
     End If
     ReDim aRestrictions(0 To lMaxCount - 1) As Variant
     For lIdx = 0 To lRestrictionCount - 1
-        Call ApiVariantCopy(VarPtr(aRestrictions(lIdx)), lRestrictionsPtr + lIdx * LNG_VARIANT_SIZE)
+        Call VariantCopy(aRestrictions(lIdx), ByVal lRestrictionsPtr + lIdx * LNG_VARIANT_SIZE)
     Next
     If IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_TABLES)) Then
         pvBuildTables oSession.frDbHandle, aRestrictions, uRows

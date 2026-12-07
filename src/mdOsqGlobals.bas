@@ -31,18 +31,6 @@ Private Const CP_UTF8                       As Long = 65001
 Private Const FORMAT_MESSAGE_FROM_SYSTEM    As Long = &H1000
 Private Const FORMAT_MESSAGE_IGNORE_INSERTS As Long = &H200
 
-Private Declare Function lstrlenA Lib "kernel32" (ByVal lpString As LongPtr) As Long
-Private Declare Function WideCharToMultiByte Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long, lpMultiByteStr As Any, ByVal cchMultiByte As Long, ByVal lpDefaultChar As LongPtr, ByVal lpUsedDefaultChar As LongPtr) As Long
-Private Declare Function FormatMessage Lib "kernel32" Alias "FormatMessageW" (ByVal dwFlags As Long, ByVal lpSource As LongPtr, ByVal dwMessageId As Long, ByVal dwLanguageId As Long, ByVal lpBuffer As LongPtr, ByVal nSize As Long, ByVal Args As LongPtr) As Long
-Private Declare Function CoTaskMemAlloc Lib "ole32" (ByVal cb As LongPtr) As LongPtr
-Private Declare Sub CoTaskMemFree Lib "ole32" (ByVal pv As LongPtr)
-Private Declare Function CLSIDFromString Lib "ole32" (ByVal lpsz As LongPtr, pclsid As Any) As Long
-Private Declare Function StringFromGUID2 Lib "ole32" (rguid As Any, ByVal lpsz As LongPtr, ByVal cchMax As Long) As Long
-Private Declare Function IIDFromString Lib "ole32" (ByVal lpsz As LongPtr, lpiid As Any) As Long
-Private Declare Function CreateErrorInfo Lib "oleaut32" (pperrinfo As ICreateErrorInfo) As Long
-Private Declare Function SetErrorInfo Lib "oleaut32" (ByVal dwReserved As Long, ByVal perrinfo As IErrorInfo) As Long
-Private Declare Function GetErrorInfo Lib "oleaut32" (ByVal dwReserved As Long, pperrinfo As IErrorInfo) As Long
-
 '=========================================================================
 ' Constants and member variables
 '=========================================================================
@@ -178,7 +166,7 @@ Public Function AllocMem(ByVal lSize As Long) As LongPtr
         On Error GoTo 0
         Err.Raise E_OUTOFMEMORY, , "Out of memory"
     End If
-    Call ApiZeroMemory(AllocMem, lSize)
+    Call ZeroMemory(ByVal AllocMem, lSize)
 End Function
 
 Public Sub FreeMem(ByVal lPtr As LongPtr)
@@ -190,54 +178,51 @@ End Sub
 '--- strings
 
 Public Function AllocWStr(sText As String) As LongPtr
-    AllocWStr = AllocMem(LenB(sText) + 2)
-    Call ApiCopyMemory(AllocWStr, StrPtr(sText), LenB(sText))
-End Function
-
-'--- one allocation straight from the zero-terminated source, an empty one stays vbNullString
-Public Function StrFromPtrW(ByVal lPtr As LongPtr) As String
-    If lPtr = NULL_PTR Then
-        Exit Function
-    End If
-    If PeekInt(lPtr) <> 0 Then
-        Call ApiSysReAllocString(VarPtr(StrFromPtrW), lPtr)
-    End If
-End Function
-
-'--- one allocation straight from the source
-Public Function StrFromPtrWLen(ByVal lPtr As LongPtr, ByVal lBytes As Long) As String
-    If lPtr = NULL_PTR Or lBytes <= 0 Then
-        Exit Function
-    End If
-    Call ApiSysReAllocStringLen(VarPtr(StrFromPtrWLen), lPtr, lBytes \ 2)
-End Function
-
-Public Function StrFromPtrUtf8(ByVal lPtr As LongPtr) As String
-    Dim lLen            As Long
     Dim lSize           As Long
 
-    If lPtr = NULL_PTR Then
-        Exit Function
+    lSize = LenB(sText)
+    AllocWStr = CoTaskMemAlloc(lSize + 2)
+    If AllocWStr = NULL_PTR Then
+        On Error GoTo 0
+        Err.Raise E_OUTOFMEMORY, , "Out of memory"
     End If
-    lLen = lstrlenA(lPtr)
-    If lLen = 0 Then
-        Exit Function
-    End If
-    lSize = ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lLen, 0, 0)
-    Call ApiSysReAllocStringLen(VarPtr(StrFromPtrUtf8), 0, lSize)
-    Call ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lLen, StrPtr(StrFromPtrUtf8), lSize)
+    Call CopyMemory(ByVal AllocWStr, ByVal StrPtr(sText), lSize)
+    Call PokeInt(AllocWStr + lSize, 0)
 End Function
 
-'--- lBytes of UTF-8 (NULs included) converted straight into the BSTR of the result
-Public Function StrFromPtrUtf8Len(ByVal lPtr As LongPtr, ByVal lBytes As Long) As String
-    Dim lChars          As Long
-
-    If lPtr = NULL_PTR Or lBytes <= 0 Then
+'--- UTF-16 zero-terminated (Bytes -1) or of Bytes length (NULs included) in one allocation, an empty one stays vbNullString
+Public Function ToString(ByVal lPtr As LongPtr, Optional ByVal Bytes As Long = -1) As String
+    If lPtr = NULL_PTR Or Bytes = 0 Then
         Exit Function
     End If
-    lChars = ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lBytes, 0, 0)
-    Call ApiSysReAllocStringLen(VarPtr(StrFromPtrUtf8Len), 0, lChars)
-    Call ApiMultiByteToWideChar(CP_UTF8, 0, lPtr, lBytes, StrPtr(StrFromPtrUtf8Len), lChars)
+    If Bytes < 0 Then
+        If PeekInt(lPtr) <> 0 Then
+            Call SysReAllocString(ToString, ByVal lPtr)
+        End If
+    ElseIf Bytes >= 2 Then
+        Call SysReAllocStringLen(ToString, ByVal lPtr, Bytes \ 2)
+    End If
+End Function
+
+'--- UTF-8 zero-terminated (Bytes -1) or of Bytes length (NULs included) converted straight into the BSTR of the result
+Public Function Utf8ToString(ByVal lPtr As LongPtr, Optional ByVal Bytes As Long = -1) As String
+    Dim lChars          As Long
+
+    If lPtr = NULL_PTR Or Bytes = 0 Then
+        Exit Function
+    End If
+    If Bytes < 0 Then
+        Bytes = lstrlenA(lPtr)
+        If Bytes = 0 Then
+            Exit Function
+        End If
+    End If
+    lChars = MultiByteToWideChar(CP_UTF8, 0, ByVal lPtr, Bytes, ByVal 0&, 0)
+    If lChars = 0 Then
+        Exit Function
+    End If
+    Call SysReAllocStringLen(Utf8ToString, ByVal 0&, lChars)
+    Call MultiByteToWideChar(CP_UTF8, 0, ByVal lPtr, Bytes, ByVal StrPtr(Utf8ToString), lChars)
 End Function
 
 Public Function ToUtf8Array(sText As String) As Byte()
@@ -260,7 +245,7 @@ End Function
 
 Public Function GuidFromPtr(ByVal lPtr As LongPtr) As VBGUID
     If lPtr <> NULL_PTR Then
-        Call ApiCopyMemory(VarPtr(GuidFromPtr), lPtr, 16)
+        Call CopyMemory(GuidFromPtr, ByVal lPtr, 16)
     End If
 End Function
 
@@ -285,20 +270,20 @@ Public Function TryParseGuid(sText As String, uGuid As VBGUID) As Boolean
 End Function
 
 '--- the 16 bytes of the GUID struct, the order of SQL Server's uniqueidentifier as binary(16)
-Public Function GetGuidBytes(uGuid As VBGUID) As Byte()
+Public Function GuidToArray(uGuid As VBGUID) As Byte()
     Dim baGuid()        As Byte
 
     ReDim baGuid(0 To 15) As Byte
-    Call ApiCopyMemory(VarPtr(baGuid(0)), VarPtr(uGuid), 16)
-    GetGuidBytes = baGuid
+    Call CopyMemory(baGuid(0), uGuid, 16)
+    GuidToArray = baGuid
 End Function
 
 Public Function IsEqualGuid(uFirst As VBGUID, uSecond As VBGUID) As Boolean
     Dim aFirst(0 To 3)  As Long
     Dim aSecond(0 To 3) As Long
 
-    Call ApiCopyMemory(VarPtr(aFirst(0)), VarPtr(uFirst), 16)
-    Call ApiCopyMemory(VarPtr(aSecond(0)), VarPtr(uSecond), 16)
+    Call CopyMemory(aFirst(0), uFirst, 16)
+    Call CopyMemory(aSecond(0), uSecond, 16)
     IsEqualGuid = aFirst(0) = aSecond(0) And aFirst(1) = aSecond(1) And aFirst(2) = aSecond(2) And aFirst(3) = aSecond(3)
 End Function
 

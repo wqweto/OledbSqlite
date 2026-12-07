@@ -123,12 +123,12 @@ Friend Function frOpenRowset( _
         frOpenRowset = DB_E_NOINDEX
         Exit Function
     End If
-    Call ApiCopyMemory(VarPtr(uTableId), lTableIdPtr, LenB(uTableId))
+    Call CopyMemory(uTableId, ByVal lTableIdPtr, LenB(uTableId))
     If uTableId.eKind <> DBKIND_NAME Or uTableId.uName = 0 Then
         frOpenRowset = DB_E_NOTABLE
         Exit Function
     End If
-    sTable = StrFromPtrW(uTableId.uName)
+    sTable = ToString(uTableId.uName)
     TraceLog "    table " & sTable
     Set oRowset = New cOsqRowset
     hResult = oRowset.frInitTable(Me, sTable, lSetCount, lSetsPtr)
@@ -260,7 +260,7 @@ Friend Function frGetTransactionInfo(ByVal lInfoPtr As LongPtr) As Long
         frGetTransactionInfo = XACT_E_NOTRANSACTION
         Exit Function
     End If
-    Call ApiZeroMemory(lInfoPtr, XACTTRANSINFO_SIZE)
+    Call ZeroMemory(ByVal lInfoPtr, XACTTRANSINFO_SIZE)
     Call PokeLong(lInfoPtr + 16, m_lTxnIsoLevel)
 End Function
 

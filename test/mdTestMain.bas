@@ -10,17 +10,6 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdTestMain"
 
 '=========================================================================
-' API
-'=========================================================================
-
-Private Declare Function GetProcessMemoryInfo Lib "kernel32" Alias "K32GetProcessMemoryInfo" (ByVal hProcess As LongPtr, ppsmemCounters As Any, ByVal cb As Long) As Long
-Private Declare Function GetCurrentProcess Lib "kernel32" () As LongPtr
-Private Declare Function CommandLineToArgv Lib "shell32" Alias "CommandLineToArgvW" (ByVal lpCmdLine As LongPtr, pNumArgs As Long) As LongPtr
-Private Declare Function LocalFree Lib "kernel32" (ByVal hMem As LongPtr) As LongPtr
-Private Declare Function QueryPerformanceCounter Lib "kernel32" (lpPerformanceCount As Currency) As Long
-Private Declare Function QueryPerformanceFrequency Lib "kernel32" (lpFrequency As Currency) As Long
-
-'=========================================================================
 ' Constants and member variables
 '=========================================================================
 
@@ -37,6 +26,11 @@ Private Enum UcsTestTransOp
     ucsTrnCommit
     ucsTrnRollback
 End Enum
+
+Private Type UcsProbeRow
+    Value                       As Variant
+    Text                        As String
+End Type
 
 Private m_oFactory                  As cSqliteFactory
 
@@ -81,6 +75,7 @@ Public Sub Main()
         TestFinish
         Exit Sub
     End If
+
     If pvHasArg(aArgs, "namescan") Then
         TestNameScan
         TestFinish
@@ -106,6 +101,8 @@ Public Sub Main()
     TestChapterValues
     TestGuidColumns
     TestJournalMode
+    TestDbHandle
+    TestAsAny
     If pvHasArg(aArgs, "perf") Then
         TestPerformance
         TestRealData
@@ -1828,6 +1825,150 @@ EH:
     TestError FUNC_NAME
 End Sub
 
+'--- DbHandle shares the sqlite3* of another connection or of other code, the last of our owners closes only ours
+Private Sub TestDbHandle()
+    Const FUNC_NAME     As String = "TestDbHandle"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim vHandle         As Variant
+    Dim cnShared        As ADODB.Connection
+    Dim rs              As ADODB.Recordset
+    Dim rsShared        As ADODB.Recordset
+    Dim sError          As String
+    Dim baFile()        As Byte
+    Dim hDb             As LongPtr
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("dbhandle", "CREATE TABLE h (id INTEGER PRIMARY KEY, Name TEXT);" & _
+        "INSERT INTO h (Name) VALUES ('beta one'), ('Alpha two'), ('gamma beta'), ('delta')")
+    TraceLog "=== " & FUNC_NAME
+    Set cn = pvOpenConnection(sFile)
+    vHandle = cn.Properties("DbHandle").Value
+    AssertTrue vHandle <> 0, "DbHandle " & vHandle
+    Set cnShared = pvGetFactory().SqliteOpenConnection("DbHandle=" & vHandle)
+    AssertEqual vHandle, cnShared.Properties("DbHandle").Value, "shared DbHandle"
+    AssertEqual sFile, cnShared.Properties("Data Source Name").Value, "shared Data Source Name"
+    AssertEqual False, cnShared.Properties("Read-Only Data Source").Value, "shared Read-Only Data Source"
+    '--- one SQLite connection: the transaction of one is the other's
+    cnShared.BeginTrans
+    cnShared.Execute "INSERT INTO h (Name) VALUES ('epsilon beta')", , adExecuteNoRecords
+    AssertEqual 5, pvQueryValue(cn, "SELECT count(*) FROM h"), "owner sees the uncommitted row"
+    cnShared.CommitTrans
+    '--- the temp FTS indexes of both live on the same handle without colliding
+    Set rs = pvOpenSharedFts(cn, "Name LIKE 'MATCH(beta)'", vbNullString)
+    Set rsShared = pvOpenSharedFts(cnShared, "Name LIKE 'MATCH(beta)'", "Name")
+    AssertEqual 3, rs.RecordCount, "owner FTS rows"
+    AssertEqual 3, rsShared.RecordCount, "shared FTS rows"
+    AssertEqual "beta one", rsShared!Name.Value, "shared sorted first row"
+    '--- the owner closes first, the handle stays open for the other one
+    rs.Close
+    cn.Close
+    AssertEqual 5, pvQueryValue(cnShared, "SELECT count(*) FROM h"), "shared after the owner closed"
+    rsShared.Requery
+    AssertEqual 3, rsShared.RecordCount, "shared FTS rows after the owner closed"
+    rsShared.Close
+    cnShared.Close
+    '--- a read-only handle makes a read-only connection
+    Set cn = pvOpenConnection(sFile, ReadOnly:=True)
+    Set cnShared = pvGetFactory().SqliteOpenConnection("DbHandle=" & cn.Properties("DbHandle").Value)
+    AssertEqual True, cnShared.Properties("Read-Only Data Source").Value, "shared read-only handle"
+    cnShared.Close
+    cn.Close
+    '--- a handle of other code gets the SQL functions while shared and is never closed by us
+    baFile = ToUtf8Array(sFile)
+    AssertEqual SQLITE_OK, stub_sqlite3_open_v2(VarPtr(baFile(0)), VarPtr(hDb), SQLITE_OPEN_READWRITE, 0), "foreign open"
+    Set cnShared = pvGetFactory().SqliteOpenConnection("DbHandle=&H" & Hex$(hDb))
+    Set rsShared = pvOpenSharedFts(cnShared, "Name LIKE 'MATCH(beta)'", "Name DESC")
+    AssertEqual "gamma beta", rsShared!Name.Value, "foreign sorted first row"
+    rsShared.Close
+    cnShared.Close
+    AssertEqual 0, SqliteQueryValue(hDb, "SELECT count(*) FROM temp.sqlite_master"), "foreign temp objects left"
+    AssertEqual 0, SqliteQueryValue(hDb, "SELECT count(*) FROM pragma_function_list WHERE name LIKE 'osq%'"), "foreign functions left"
+    AssertEqual 5, SqliteQueryValue(hDb, "SELECT count(*) FROM h"), "foreign handle still open"
+    AssertEqual SQLITE_OK, stub_sqlite3_close(hDb), "foreign close without our statements"
+    sError = pvOpenError("DbHandle=0")
+    AssertTrue InStr(sError, "DbHandle") > 0, "DbHandle=0: " & sError
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- a typelib void * (As Any) gets the address of the variable for Strings (no ANSI copy as with Declare) and Variants
+Private Sub TestAsAny()
+    Const FUNC_NAME     As String = "TestAsAny"
+    Dim sText           As String
+    Dim lValue          As Long
+    Dim uRow            As UcsProbeRow
+    Dim vValue          As Variant
+    Dim aValues(0 To 1) As Variant
+    Dim lByRef          As Long
+    Dim nVt             As Integer
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sText = "ABCD"
+    Call CopyMemory(lValue, sText, 4)
+    AssertEqual StrPtr(sText), lValue, "String var"
+    uRow.Text = "ABCD"
+    Call CopyMemory(lValue, uRow.Text, 4)
+    AssertEqual StrPtr(uRow.Text), lValue, "String UDT member"
+    vValue = 12345&
+    Call CopyMemory(lValue, vValue, 4)
+    AssertEqual vbLong, lValue And &HFFFF&, "Variant Long"
+    vValue = "ABCD"
+    Call CopyMemory(lValue, vValue, 4)
+    AssertEqual vbString, lValue And &HFFFF&, "Variant String"
+    aValues(1) = 1.5
+    Call CopyMemory(lValue, aValues(1), 4)
+    AssertEqual vbDouble, lValue And &HFFFF&, "Variant array element"
+    uRow.Value = CCur(2)
+    Call CopyMemory(lValue, uRow.Value, 4)
+    AssertEqual vbCurrency, lValue And &HFFFF&, "Variant UDT member"
+    lByRef = 7
+    AssertEqual &H4003&, pvGetByRefVt(lByRef), "Variant ByRef param (VT_BYREF|VT_I4)"
+    AssertEqual vbString, pvGetReturnVt(), "Variant return value"
+    '--- writes go to the variable itself
+    vValue = 12345&
+    nVt = vbInteger
+    Call CopyMemory(vValue, nVt, 2)
+    AssertEqual vbInteger, VarType(vValue), "vt written into a Variant"
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+Private Function pvGetByRefVt(vParam As Variant) As Long
+    Call CopyMemory(pvGetByRefVt, vParam, 2)
+End Function
+
+Private Function pvGetReturnVt() As Long
+    Dim vValue          As Variant
+
+    vValue = pvGetStringVariant()
+    Call CopyMemory(pvGetReturnVt, vValue, 2)
+End Function
+
+Private Function pvGetStringVariant() As Variant
+    Dim nVt             As Integer
+
+    pvGetStringVariant = "x"
+    Call CopyMemory(nVt, pvGetStringVariant, 2)
+    If nVt <> vbString Then
+        pvGetStringVariant = Empty
+    End If
+End Function
+
+Private Function pvOpenSharedFts(cn As ADODB.Connection, sFilter As String, sSort As String) As ADODB.Recordset
+    Set pvOpenSharedFts = New ADODB.Recordset
+    With pvOpenSharedFts
+        .CursorLocation = adUseServer
+        .Open "h", cn, adOpenKeyset, adLockReadOnly, adCmdTableDirect
+        .Filter = sFilter
+        .Sort = sSort
+    End With
+End Function
+
 Private Function pvGetIds(rs As ADODB.Recordset) As String
     If Not (rs.BOF And rs.EOF) Then
         rs.MoveFirst
@@ -2525,7 +2666,7 @@ Private Function SplitArgs(sText As String) As String()
         If lCount > 1 Then
             ReDim aArgs(0 To lCount - 2) As String
             For lIdx = 1 To lCount - 1
-                aArgs(lIdx - 1) = StrFromPtrW(PeekPtr(lArgvPtr + lIdx * PTR_SIZE))
+                aArgs(lIdx - 1) = ToString(PeekPtr(lArgvPtr + lIdx * PTR_SIZE))
             Next
         End If
         Call LocalFree(lArgvPtr)

@@ -146,13 +146,13 @@ Friend Function frCreateAccessor( _
         ReDim uAccessor.Bindings(0 To lBindCount - 1) As DBBINDING
         ReDim uAccessor.Objects(0 To lBindCount - 1) As DBOBJECT
         For lIdx = 0 To lBindCount - 1
-            Call ApiCopyMemory(VarPtr(uAccessor.Bindings(lIdx)), lBindingsPtr + lIdx * m_lBindingSize, m_lBindingSize)
+            Call CopyMemory(uAccessor.Bindings(lIdx), ByVal lBindingsPtr + lIdx * m_lBindingSize, m_lBindingSize)
             With uAccessor.Bindings(lIdx)
                 '--- pObject is garbage for anything but DBTYPE_IUNKNOWN (ADO leaves it uninitialized)
                 If (.wType And Not DBTYPE_BYREF) <> DBTYPE_IUNKNOWN Then
                     .pObject = 0
                 ElseIf .pObject <> 0 Then
-                    Call ApiCopyMemory(VarPtr(uAccessor.Objects(lIdx)), .pObject, LenB(uAccessor.Objects(lIdx)))
+                    Call CopyMemory(uAccessor.Objects(lIdx), ByVal .pObject, LenB(uAccessor.Objects(lIdx)))
                 End If
                 .pTypeInfo = 0
             End With
@@ -237,9 +237,9 @@ Friend Function frGetBindings(ByVal hAccessor As LongPtr, ByVal lFlagsPtr As Lon
                 uBinding = .Bindings(lIdx)
                 If uBinding.pObject <> 0 Then
                     uBinding.pObject = AllocMem(lObjectSize)
-                    Call ApiCopyMemory(uBinding.pObject, VarPtr(.Objects(lIdx)), lObjectSize)
+                    Call CopyMemory(ByVal uBinding.pObject, .Objects(lIdx), lObjectSize)
                 End If
-                Call ApiCopyMemory(lOutPtr + lIdx * m_lBindingSize, VarPtr(uBinding), m_lBindingSize)
+                Call CopyMemory(ByVal lOutPtr + lIdx * m_lBindingSize, uBinding, m_lBindingSize)
             Next
         End If
         Call PokeLong(lFlagsPtr, .Flags)

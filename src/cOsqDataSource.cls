@@ -23,6 +23,11 @@ Attribute VB_Exposed = False
 ' The main page cache gets CacheSizeMB and the on-disk temp store (view
 ' snapshots, temp FTS indexes) a fifth of it. JournalMode applies to
 ' read/write connections only, else the file keeps its mode.
+' DbHandle=<sqlite3*> shares an open connection instead (another cn's
+' DbHandle property or a handle of the same SQLite library, any thread):
+' file name and read-only come from the handle, the PRAGMA options apply
+' only when given, the handle closes with the last data source on it and
+' never when another library opened it (SqliteAddRef/SqliteClose).
 '
 ' DBINIT properties stay writable after Initialize, ADO sets the timeout
 ' and OLE DB services on a wrapped connection. IDBInfo returns SQLite's
@@ -59,6 +64,8 @@ Private m_lBusyTimeoutMs            As Long
 Private m_lTextColumnSize           As Long
 Private m_sJournalMode              As String
 Private m_oFts                      As cOsqFts
+Private m_bSharedDb                 As Boolean
+Private m_hSharedDb                 As LongPtr
 
 '=========================================================================
 ' Error management
@@ -135,13 +142,28 @@ Friend Function frInitialize() As Long
         Exit Function
     End If
     pvParseOptions m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_PROVIDERSTRING) & vbNullString
-    sFile = m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_DATASOURCE) & vbNullString
     If LenB(m_sTempDirectory) <> 0 Then
         SqliteSetTempDirectory m_sTempDirectory
     End If
-    m_hDb = SqliteOpen(sFile, frIsReadOnly)
-    Call stub_sqlite3_busy_timeout(m_hDb, m_lBusyTimeoutMs)
-    SqliteExec m_hDb, "PRAGMA cache_size = " & -m_lCacheSizeMB * 1024& & ";PRAGMA temp.cache_size = " & -m_lCacheSizeMB * 1024& * LNG_TEMP_CACHE_PERCENT \ 100 & ";PRAGMA temp_store = FILE"
+    If m_bSharedDb Then
+        SqliteAddRef m_hSharedDb
+        m_hDb = m_hSharedDb
+        sFile = SqliteGetFileName(m_hDb)
+        m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_DATASOURCE) = sFile
+        If SqliteIsReadOnly(m_hDb) Then
+            m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_MODE) = CLng(DB_MODE_READ)
+        End If
+    Else
+        sFile = m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_DATASOURCE) & vbNullString
+        m_hDb = SqliteOpen(sFile, frIsReadOnly)
+    End If
+    '--- a shared handle keeps its settings unless the connection string has them
+    If m_lBusyTimeoutMs >= 0 Then
+        Call stub_sqlite3_busy_timeout(m_hDb, m_lBusyTimeoutMs)
+    End If
+    If m_lCacheSizeMB > 0 Then
+        SqliteExec m_hDb, "PRAGMA cache_size = " & -m_lCacheSizeMB * 1024& & ";PRAGMA temp.cache_size = " & -m_lCacheSizeMB * 1024& * LNG_TEMP_CACHE_PERCENT \ 100 & ";PRAGMA temp_store = FILE"
+    End If
     '--- persistent in the file for WAL, a read-only connection keeps the mode of the file
     If LenB(m_sJournalMode) <> 0 And Not frIsReadOnly Then
         TraceLog "    journal_mode " & SqliteQueryValue(m_hDb, "PRAGMA journal_mode = " & m_sJournalMode)
@@ -150,8 +172,9 @@ Friend Function frInitialize() As Long
         .frValue(ucsPsDataSourceInfo, DBPROP_DBMSVER) = SqliteGetVersion()
         .frValue(ucsPsDataSourceInfo, DBPROP_DATASOURCENAME) = sFile
         .frValue(ucsPsDataSourceInfo, DBPROP_DATASOURCEREADONLY) = frIsReadOnly
+        .frValue(ucsPsOsqDataSourceInfo, DBPROP_OSQ_DBHANDLE) = m_hDb
     End With
-    TraceLog "    opened " & sFile & " (SQLite " & SqliteGetVersion() & ")"
+    TraceLog "    " & IIf(m_bSharedDb, "shared &H" & Hex$(m_hDb) & " of ", "opened ") & sFile & " (SQLite " & SqliteGetVersion() & ")"
     Exit Function
 EH:
     If m_hDb <> 0 Then
@@ -166,9 +189,7 @@ Friend Function frUninitialize() As Long
         frUninitialize = DB_E_OBJECTOPEN
         Exit Function
     End If
-    Set m_oFts = Nothing
-    SqliteClose m_hDb
-    m_hDb = 0
+    pvCloseDb
 End Function
 
 '--- IDBProperties
@@ -298,7 +319,7 @@ Friend Function frGetLiteralInfo(ByVal lCount As Long, ByVal lLiteralsPtr As Lon
             uInfo.cchMaxLen = 0
             lBad = lBad + 1
         End If
-        Call ApiCopyMemory(lInfosOutPtr + lIdx * lInfoSize, VarPtr(uInfo), lInfoSize)
+        Call CopyMemory(ByVal lInfosOutPtr + lIdx * lInfoSize, uInfo, lInfoSize)
     Next
     Call PokeLong(lInfoCountPtr, lCount)
     Call PokePtr(lInfosPtr, lInfosOutPtr)
@@ -352,7 +373,7 @@ Friend Function frGetClassID(ByVal lClassIdPtr As LongPtr) As Long
         frGetClassID = E_INVALIDARG
         Exit Function
     End If
-    Call ApiZeroMemory(lClassIdPtr, 16)
+    Call ZeroMemory(ByVal lClassIdPtr, 16)
     frGetClassID = E_NOTIMPL
 End Function
 
@@ -364,15 +385,31 @@ Private Function pvGetSetMask() As UcsOsqPropSetMask
     If m_hDb = 0 Then
         pvGetSetMask = ucsPsmDbInit
     Else
-        pvGetSetMask = ucsPsmDbInit Or ucsPsmDataSource Or ucsPsmDataSourceInfo
+        pvGetSetMask = ucsPsmDbInit Or ucsPsmDataSource Or ucsPsmDataSourceInfo Or ucsPsmOsqDataSourceInfo
     End If
 End Function
 
+'--- the temp objects go first, a shared handle stays open for the other data sources on it, no error handler (Class_Terminate)
+Private Sub pvCloseDb()
+    If Not m_oFts Is Nothing Then
+        m_oFts.frDropAll
+        Set m_oFts = Nothing
+    End If
+    SqliteClose m_hDb
+    m_hDb = 0
+    m_oProps.frValue(ucsPsOsqDataSourceInfo, DBPROP_OSQ_DBHANDLE) = NULL_PTR
+End Sub
+
 Private Sub pvParseOptions(sText As String)
-    m_lCacheSizeMB = pvGetLongOption(sText, "cachesizemb", DEF_CACHE_SIZE_MB)
+    Dim sHandle         As String
+
+    sHandle = GetConnStrOption(sText, "dbhandle")
+    m_bSharedDb = (LenB(sHandle) <> 0)
+    m_hSharedDb = Val(sHandle)
+    m_lCacheSizeMB = pvGetLongOption(sText, "cachesizemb", IIf(m_bSharedDb, 0, DEF_CACHE_SIZE_MB))
     m_sTempDirectory = GetConnStrOption(sText, "tempdirectory")
     m_lRowCacheRows = pvGetLongOption(sText, "rowcacherows", DEF_ROW_CACHE_ROWS)
-    m_lBusyTimeoutMs = pvGetLongOption(sText, "busytimeoutms", DEF_BUSY_TIMEOUT_MS)
+    m_lBusyTimeoutMs = pvGetLongOption(sText, "busytimeoutms", IIf(m_bSharedDb, -1, DEF_BUSY_TIMEOUT_MS))
     m_lTextColumnSize = pvGetLongOption(sText, "textcolumnsize", 0)
     m_sJournalMode = UCase$(GetConnStrOption(sText, "journalmode"))
     If LenB(m_sJournalMode) <> 0 Then
@@ -395,7 +432,7 @@ Private Function pvGetLongOption(sText As String, sKey As String, ByVal lDefault
 End Function
 
 Private Function pvGetStrLen(ByVal lPtr As LongPtr) As Long
-    pvGetStrLen = Len(StrFromPtrW(lPtr))
+    pvGetStrLen = Len(ToString(lPtr))
 End Function
 
 '=========================================================================
@@ -409,7 +446,6 @@ Private Sub Class_Initialize()
 End Sub
 
 Private Sub Class_Terminate()
-    Set m_oFts = Nothing
-    SqliteClose m_hDb
+    pvCloseDb
     ComDestroyObject m_lHeaderPtr
 End Sub

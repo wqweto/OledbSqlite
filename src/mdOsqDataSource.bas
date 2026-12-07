@@ -43,7 +43,7 @@ Private Function pvAddr(ByVal lFuncPtr As LongPtr) As LongPtr
 End Function
 
 Private Function pvGetOwner(ByVal This As LongPtr) As cOsqDataSource
-    Call ApiVbaObjSetAddref(VarPtr(pvGetOwner), ComGetOwner(This))
+    Call VbaObjSetAddref(pvGetOwner, ComGetOwner(This))
 End Function
 
 '=========================================================================

@@ -8,7 +8,9 @@ Attribute VB_Name = "mdOsqProps"
 ' cOsqProperties with the sets each object supports (DBINIT, DATASOURCE,
 ' DATASOURCEINFO, SESSION, ROWSET), the property types, defaults and
 ' read/write flags. Rowset properties are fixed per mode of the rowset
-' later (cOsqProperties.frFix).
+' later (cOsqProperties.frFix). The provider-specific OSQDATASOURCEINFO
+' set (DbHandle) belongs to the DATASOURCEINFOALL group, so ADO lists it
+' in cn.Properties.
 '
 ' Descriptions follow the names other providers use, because ADO exposes
 ' them as the keys of the Properties collections (e.g. "DBMS Name").
@@ -28,7 +30,8 @@ Public Enum UcsOsqPropSet
     ucsPsDataSourceInfo = 2
     ucsPsSession = 3
     ucsPsRowset = 4
-    [_ucsPsMax] = 4
+    ucsPsOsqDataSourceInfo = 5
+    [_ucsPsMax] = 5
 End Enum
 
 Public Enum UcsOsqPropSetMask
@@ -37,6 +40,7 @@ Public Enum UcsOsqPropSetMask
     ucsPsmDataSourceInfo = 4
     ucsPsmSession = 8
     ucsPsmRowset = 16
+    ucsPsmOsqDataSourceInfo = 32
 End Enum
 
 '=========================================================================
@@ -47,11 +51,13 @@ Public Const STR_PROVIDER_NAME              As String = "OledbSqlite.dll"
 Public Const STR_PROVIDER_FRIENDLY_NAME     As String = "OLE DB Provider for SQLite (OledbSqlite)"
 Public Const STR_PROVIDER_VERSION           As String = "01.00.0000"
 Public Const STR_PROVIDER_CLSID             As String = "{E3C8A0C0-3BED-499E-9CDF-96D2DBC3F149}"
+Public Const STR_DBPROPSET_OSQDATASOURCEINFO As String = "{ADDF6ACA-E945-40E0-93F7-5B122CDC36A4}"
+Public Const DBPROP_OSQ_DBHANDLE            As Long = 2
 
 Private m_bInit                     As Boolean
-Private m_aSetGuid(0 To 4)          As VBGUID
-Private m_aSetAllGuid(0 To 4)       As VBGUID
-Private m_aSetFlags(0 To 4)         As Long
+Private m_aSetGuid(0 To 5)          As VBGUID
+Private m_aSetAllGuid(0 To 5)       As VBGUID
+Private m_aSetFlags(0 To 5)         As Long
 Private m_uPropertiesInError        As VBGUID
 
 '=========================================================================
@@ -86,6 +92,12 @@ Public Function FindPropSet(uGuid As VBGUID, Optional ByVal AllSets As Boolean) 
     FindPropSet = -1
 End Function
 
+'--- uGuid is the ALL set of the group of eSet e.g. DATASOURCEINFOALL for OSQDATASOURCEINFO
+Public Function IsPropSetInGroup(uGuid As VBGUID, ByVal eSet As UcsOsqPropSet) As Boolean
+    pvInit
+    IsPropSetInGroup = IsEqualGuid(uGuid, m_aSetAllGuid(eSet))
+End Function
+
 Public Function IsPropertiesInErrorSet(uGuid As VBGUID) As Boolean
     pvInit
     IsPropertiesInErrorSet = IsEqualGuid(uGuid, m_uPropertiesInError)
@@ -96,7 +108,7 @@ Public Function GetPropSetName(uGuid As VBGUID) As String
 
     lIdx = FindPropSet(uGuid)
     If lIdx >= 0 Then
-        GetPropSetName = Choose(lIdx + 1, "DBINIT", "DATASOURCE", "DATASOURCEINFO", "SESSION", "ROWSET")
+        GetPropSetName = Choose(lIdx + 1, "DBINIT", "DATASOURCE", "DATASOURCEINFO", "SESSION", "ROWSET", "OSQDATASOURCEINFO")
         Exit Function
     End If
     lIdx = FindPropSet(uGuid, AllSets:=True)
@@ -187,6 +199,7 @@ Public Sub InitDataSourceProps(oProps As cOsqProperties)
         .frAdd ucsPsDataSourceInfo, DBPROP_TABLETERM, vbString, RO, "Table", "Table Term"
         .frAdd ucsPsDataSourceInfo, DBPROP_USERNAME, vbString, RO, vbNullString, "User Name"
         .frAdd ucsPsDataSourceInfo, DBPROP_ALTERCOLUMN, vbLong, RO, 0&, "Alter Column Support"
+        .frAdd ucsPsOsqDataSourceInfo, DBPROP_OSQ_DBHANDLE, VarType(NULL_PTR), RO, NULL_PTR, "DbHandle"
     End With
 End Sub
 
@@ -301,15 +314,18 @@ Private Sub pvInit()
     m_aSetGuid(ucsPsDataSourceInfo) = GuidFromString(STR_DBPROPSET_DATASOURCEINFO)
     m_aSetGuid(ucsPsSession) = GuidFromString(STR_DBPROPSET_SESSION)
     m_aSetGuid(ucsPsRowset) = GuidFromString(STR_DBPROPSET_ROWSET)
+    m_aSetGuid(ucsPsOsqDataSourceInfo) = GuidFromString(STR_DBPROPSET_OSQDATASOURCEINFO)
     m_aSetAllGuid(ucsPsDbInit) = GuidFromString(STR_DBPROPSET_DBINITALL)
     m_aSetAllGuid(ucsPsDataSource) = GuidFromString(STR_DBPROPSET_DATASOURCEALL)
     m_aSetAllGuid(ucsPsDataSourceInfo) = GuidFromString(STR_DBPROPSET_DATASOURCEINFOALL)
     m_aSetAllGuid(ucsPsSession) = GuidFromString(STR_DBPROPSET_SESSIONALL)
     m_aSetAllGuid(ucsPsRowset) = GuidFromString(STR_DBPROPSET_ROWSETALL)
+    m_aSetAllGuid(ucsPsOsqDataSourceInfo) = GuidFromString(STR_DBPROPSET_DATASOURCEINFOALL)
     m_aSetFlags(ucsPsDbInit) = DBPROPFLAGS_DBINIT
     m_aSetFlags(ucsPsDataSource) = DBPROPFLAGS_DATASOURCE
     m_aSetFlags(ucsPsDataSourceInfo) = DBPROPFLAGS_DATASOURCEINFO
     m_aSetFlags(ucsPsSession) = DBPROPFLAGS_SESSION
     m_aSetFlags(ucsPsRowset) = DBPROPFLAGS_ROWSET
+    m_aSetFlags(ucsPsOsqDataSourceInfo) = DBPROPFLAGS_DATASOURCEINFO
     m_uPropertiesInError = GuidFromString(STR_DBPROPSET_PROPERTIESINERROR)
 End Sub

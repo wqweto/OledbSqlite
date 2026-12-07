@@ -7,7 +7,13 @@ Attribute VB_Name = "mdOsqSqlite"
 ' SqliteOpen initializes SQLite (the release build omits autoinit), opens
 ' the file as UTF-8 (URI names allowed) and registers the SQL functions
 ' osq_sortkey(text) (a CompareString sort key, so ORDER BY and comparisons
-' match ADO's client cursor), osq_guid(x) and osq_guid_str(x). Prepare,
+' match ADO's client cursor), osq_guid(x) and osq_guid_str(x). A handle
+' shared through DbHandle keeps its reference count in the client data of
+' the connection (SQLite 3.44+), not in VB globals which are per thread:
+' SqliteAddRef counts one more data source, SqliteClose closes a handle
+' SqliteOpen made on the last release and never closes another library's
+' handle, which has the SQL functions only while data sources share it.
+' Prepare,
 ' step and exec raise VB errors with SQLite's message and an HRESULT from
 ' SqliteGetHResult (CONSTRAINT, BUSY/LOCKED, NOMEM, PERM/READONLY, else
 ' DB_E_ERRORSINCOMMAND). Column readers return Variants, integers past the
@@ -19,21 +25,22 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdOsqSqlite"
 
 '=========================================================================
-' API
-'=========================================================================
-
-Private Declare Function LCMapString Lib "kernel32" Alias "LCMapStringW" (ByVal Locale As Long, ByVal dwMapFlags As Long, ByVal lpSrcStr As LongPtr, ByVal cchSrc As Long, ByVal lpDestStr As LongPtr, ByVal cchDest As Long) As Long
-
-'=========================================================================
 ' Constants and member variables
 '=========================================================================
 
 Public Const STR_SORTKEY_FUNCTION       As String = "osq_sortkey"
 Public Const STR_GUID_FUNCTION          As String = "osq_guid"
 Public Const STR_GUID_STR_FUNCTION      As String = "osq_guid_str"
+Private Const STR_REFS_CLIENTDATA       As String = "osq_refs"
+Private Const LNG_CLIENTDATA_VERSION    As Long = 3044000
+Private Const OFS_REFS_COUNT            As Long = 0
+Private Const OFS_REFS_OWNED            As Long = 4
+Private Const LNG_REFS_SIZE             As Long = 8
 
 Private m_baSortKey()               As Byte
 Private m_lSortKeySize              As Long
+Private m_lVersionNumber            As Long
+Private m_lFreeMemPtr               As LongPtr
 
 '=========================================================================
 ' Error management
@@ -54,9 +61,6 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongP
     Dim hDb             As LongPtr
     Dim lResult         As Long
     Dim sError          As String
-    Dim vFunctions      As Variant
-    Dim lIdx            As Long
-    Dim baName()        As Byte
 
     On Error GoTo EH
     baFile = ToUtf8Array(sFile)
@@ -80,34 +84,143 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean) As LongP
         On Error GoTo 0
         Err.Raise E_FAIL, , "Cannot open " & sFile & ": " & sError
     End If
-    '--- views compare and sort text by the sort key of ADO's client cursor, GUID columns hold 16-byte blobs
-    vFunctions = Array(STR_SORTKEY_FUNCTION, pvAddr(AddressOf pvSortKeyFunc), STR_GUID_FUNCTION, pvAddr(AddressOf pvGuidFunc), _
-        STR_GUID_STR_FUNCTION, pvAddr(AddressOf pvGuidStrFunc))
-    For lIdx = 0 To UBound(vFunctions) Step 2
-        baName = ToUtf8Array(CStr(vFunctions(lIdx)))
-        lResult = stub_sqlite3_create_function_v2(hDb, VarPtr(baName(0)), 1, SQLITE_UTF16LE Or SQLITE_DETERMINISTIC, 0, vFunctions(lIdx + 1), 0, 0, 0)
+    lResult = SqliteRegisterFunctions(hDb)
+    If lResult <> SQLITE_OK Then
+        sError = SqliteGetError(hDb, lResult)
+        Call stub_sqlite3_close_v2(hDb)
+        On Error GoTo 0
+        Err.Raise E_FAIL, , "Cannot register the SQL functions: " & sError
+    End If
+    If pvHasClientData() Then
+        lResult = pvSetRefs(hDb, pvAllocRefs(Owned:=True))
         If lResult <> SQLITE_OK Then
-            sError = SqliteGetError(hDb, lResult)
             Call stub_sqlite3_close_v2(hDb)
             On Error GoTo 0
-            Err.Raise E_FAIL, , "Cannot register " & vFunctions(lIdx) & ": " & sError
+            Err.Raise E_FAIL, , "Cannot set the client data: " & lResult
         End If
-    Next
+    End If
     SqliteOpen = hDb
     Exit Function
 EH:
     RaiseError FUNC_NAME
 End Function
 
-Public Sub SqliteClose(ByVal hDb As LongPtr)
-    If hDb <> 0 Then
-        Call stub_sqlite3_close_v2(hDb)
+'--- one more data source on hDb (any thread), a handle of another library counts its owner as the first reference
+Public Sub SqliteAddRef(ByVal hDb As LongPtr)
+    Const FUNC_NAME     As String = "SqliteAddRef"
+    Dim lNewPtr         As LongPtr
+    Dim lRefsPtr        As LongPtr
+    Dim lResult         As Long
+    Dim lRefs           As Long
+    Dim bOwned          As Boolean
+
+    On Error GoTo EH
+    If hDb = 0 Then
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "DbHandle is 0"
     End If
+    If Not pvHasClientData() Then
+        On Error GoTo 0
+        Err.Raise E_FAIL, , "DbHandle needs SQLite 3.44 or later, this is " & SqliteGetVersion()
+    End If
+    lNewPtr = pvAllocRefs(Owned:=False)
+    Call stub_sqlite3_mutex_enter(stub_sqlite3_db_mutex(hDb))
+    lRefsPtr = pvGetRefs(hDb)
+    If lRefsPtr = 0 Then
+        lResult = pvSetRefs(hDb, lNewPtr)
+        If lResult = SQLITE_OK Then
+            lRefsPtr = lNewPtr
+        End If
+        lNewPtr = 0
+    End If
+    If lRefsPtr <> 0 Then
+        lRefs = PeekLong(lRefsPtr + OFS_REFS_COUNT) + 1
+        Call PokeLong(lRefsPtr + OFS_REFS_COUNT, lRefs)
+        bOwned = (PeekLong(lRefsPtr + OFS_REFS_OWNED) <> 0)
+    End If
+    Call stub_sqlite3_mutex_leave(stub_sqlite3_db_mutex(hDb))
+    FreeMem lNewPtr
+    If lRefsPtr = 0 Then
+        On Error GoTo 0
+        Err.Raise E_FAIL, , "Cannot set the client data of DbHandle: " & lResult
+    End If
+    If Not bOwned And lRefs = 2 Then
+        lResult = SqliteRegisterFunctions(hDb)
+        If lResult <> SQLITE_OK Then
+            SqliteClose hDb
+            On Error GoTo 0
+            Err.Raise E_FAIL, , "Cannot register the SQL functions on DbHandle: " & lResult
+        End If
+    End If
+    Exit Sub
+EH:
+    RaiseError FUNC_NAME
 End Sub
+
+'--- called from Class_Terminate of the data source so no error handler
+Public Sub SqliteClose(ByVal hDb As LongPtr)
+    Dim lRefsPtr        As LongPtr
+    Dim lRefs           As Long
+    Dim bOwned          As Boolean
+
+    If hDb = 0 Then
+        Exit Sub
+    End If
+    If pvHasClientData() Then
+        Call stub_sqlite3_mutex_enter(stub_sqlite3_db_mutex(hDb))
+        lRefsPtr = pvGetRefs(hDb)
+        If lRefsPtr <> 0 Then
+            lRefs = PeekLong(lRefsPtr + OFS_REFS_COUNT) - 1
+            Call PokeLong(lRefsPtr + OFS_REFS_COUNT, lRefs)
+            bOwned = (PeekLong(lRefsPtr + OFS_REFS_OWNED) <> 0)
+        End If
+        Call stub_sqlite3_mutex_leave(stub_sqlite3_db_mutex(hDb))
+        If lRefsPtr <> 0 Then
+            If Not bOwned And lRefs = 1 Then
+                pvUnregisterFunctions hDb
+            End If
+            If lRefs > 0 Or Not bOwned Then
+                Exit Sub
+            End If
+        End If
+    End If
+    Call stub_sqlite3_close_v2(hDb)
+End Sub
+
+'--- views compare and sort text by the sort key of ADO's client cursor, GUID columns hold 16-byte blobs
+Public Function SqliteRegisterFunctions(ByVal hDb As LongPtr) As Long
+    Dim vFunctions      As Variant
+    Dim lIdx            As Long
+    Dim baName()        As Byte
+
+    vFunctions = Array(STR_SORTKEY_FUNCTION, pvAddr(AddressOf pvSortKeyFunc), STR_GUID_FUNCTION, pvAddr(AddressOf pvGuidFunc), _
+        STR_GUID_STR_FUNCTION, pvAddr(AddressOf pvGuidStrFunc))
+    For lIdx = 0 To UBound(vFunctions) Step 2
+        baName = ToUtf8Array(CStr(vFunctions(lIdx)))
+        SqliteRegisterFunctions = stub_sqlite3_create_function_v2(hDb, VarPtr(baName(0)), 1, SQLITE_UTF16LE Or SQLITE_DETERMINISTIC, 0, vFunctions(lIdx + 1), 0, 0, 0)
+        If SqliteRegisterFunctions <> SQLITE_OK Then
+            Exit Function
+        End If
+    Next
+End Function
+
+Public Function SqliteGetFileName(ByVal hDb As LongPtr) As String
+    Dim baMain()        As Byte
+
+    baMain = ToUtf8Array("main")
+    SqliteGetFileName = Utf8ToString(stub_sqlite3_db_filename(hDb, VarPtr(baMain(0))))
+End Function
+
+Public Function SqliteIsReadOnly(ByVal hDb As LongPtr) As Boolean
+    Dim baMain()        As Byte
+
+    baMain = ToUtf8Array("main")
+    SqliteIsReadOnly = (stub_sqlite3_db_readonly(hDb, VarPtr(baMain(0))) = 1)
+End Function
 
 Public Function SqliteGetError(ByVal hDb As LongPtr, Optional ByVal ErrCode As Long) As String
     If hDb <> 0 Then
-        SqliteGetError = StrFromPtrW(stub_sqlite3_errmsg16(hDb))
+        SqliteGetError = ToString(stub_sqlite3_errmsg16(hDb))
     Else
         SqliteGetError = "SQLite error " & ErrCode
     End If
@@ -312,7 +425,7 @@ Public Function SqliteColumnText(ByVal hStmt As LongPtr, ByVal lCol As Long) As 
     '--- UTF-8 is the value as stepped, column_text16 would allocate a converted copy for each call
     lPtr = stub_sqlite3_column_text(hStmt, lCol)
     If lPtr <> NULL_PTR Then
-        SqliteColumnText = StrFromPtrUtf8Len(lPtr, stub_sqlite3_column_bytes(hStmt, lCol))
+        SqliteColumnText = Utf8ToString(lPtr, Bytes:=stub_sqlite3_column_bytes(hStmt, lCol))
     End If
 End Function
 
@@ -325,7 +438,7 @@ Public Function SqliteColumnBlob(ByVal hStmt As LongPtr, ByVal lCol As Long) As 
     lSize = stub_sqlite3_column_bytes(hStmt, lCol)
     If lSize > 0 Then
         ReDim baValue(0 To lSize - 1) As Byte
-        Call ApiCopyMemory(VarPtr(baValue(0)), lPtr, lSize)
+        Call CopyMemory(baValue(0), ByVal lPtr, lSize)
     Else
         baValue = vbNullString
     End If
@@ -333,11 +446,11 @@ Public Function SqliteColumnBlob(ByVal hStmt As LongPtr, ByVal lCol As Long) As 
 End Function
 
 Public Function SqliteColumnName(ByVal hStmt As LongPtr, ByVal lCol As Long) As String
-    SqliteColumnName = StrFromPtrW(stub_sqlite3_column_name16(hStmt, lCol))
+    SqliteColumnName = ToString(stub_sqlite3_column_name16(hStmt, lCol))
 End Function
 
 Public Function SqliteColumnDeclType(ByVal hStmt As LongPtr, ByVal lCol As Long) As String
-    SqliteColumnDeclType = StrFromPtrW(stub_sqlite3_column_decltype16(hStmt, lCol))
+    SqliteColumnDeclType = ToString(stub_sqlite3_column_decltype16(hStmt, lCol))
 End Function
 
 Public Sub SqliteReset(ByVal hStmt As LongPtr)
@@ -355,7 +468,7 @@ Public Function SqliteGetTotalChanges(ByVal hDb As LongPtr) As Long
 End Function
 
 Public Function SqliteGetVersion() As String
-    SqliteGetVersion = StrFromPtrUtf8(stub_sqlite3_libversion())
+    SqliteGetVersion = Utf8ToString(stub_sqlite3_libversion())
 End Function
 
 Public Function SqliteIsAutoCommit(ByVal hDb As LongPtr) As Boolean
@@ -390,7 +503,7 @@ Public Function SqliteBindVariant(ByVal hStmt As LongPtr, ByVal lIndex As Long, 
         End If
     Case VT_I8
         '--- VB6 cannot touch a VT_I8 variant, its raw 8 bytes are the int64 (Currency bits)
-        Call ApiCopyMemory(VarPtr(cyValue), VarPtr(vValue) + 8, 8)
+        Call CopyMemory(cyValue, ByVal VarPtr(vValue) + 8, 8)
         SqliteBindVariant = stub_sqlite3_bind_int64(hStmt, lIndex, cyValue)
     Case vbDate
         sText = Format$(vValue, "yyyy-mm-dd hh:nn:ss")
@@ -451,6 +564,52 @@ End Function
 Private Function pvAddr(ByVal lFuncPtr As LongPtr) As LongPtr
     pvAddr = lFuncPtr
 End Function
+
+Private Function pvHasClientData() As Boolean
+    If m_lVersionNumber = 0 Then
+        m_lVersionNumber = stub_sqlite3_libversion_number()
+    End If
+    pvHasClientData = (m_lVersionNumber >= LNG_CLIENTDATA_VERSION)
+End Function
+
+'--- count 1 for the handle's owner, freed by SQLite with CoTaskMemFree when the connection closes
+Private Function pvAllocRefs(ByVal Owned As Boolean) As LongPtr
+    pvAllocRefs = AllocMem(LNG_REFS_SIZE)
+    Call PokeLong(pvAllocRefs + OFS_REFS_COUNT, 1)
+    Call PokeLong(pvAllocRefs + OFS_REFS_OWNED, -Owned)
+End Function
+
+Private Function pvGetRefs(ByVal hDb As LongPtr) As LongPtr
+    Dim baName()        As Byte
+
+    baName = ToUtf8Array(STR_REFS_CLIENTDATA)
+    pvGetRefs = stub_sqlite3_get_clientdata(hDb, VarPtr(baName(0)))
+End Function
+
+Private Function pvSetRefs(ByVal hDb As LongPtr, ByVal lRefsPtr As LongPtr) As Long
+    Dim baName()        As Byte
+
+    If m_lFreeMemPtr = 0 Then
+        m_lFreeMemPtr = GetProcAddress(GetModuleHandle(StrPtr("ole32")), "CoTaskMemFree")
+        If m_lFreeMemPtr = 0 Then
+            pvSetRefs = SQLITE_ERROR
+            Exit Function
+        End If
+    End If
+    baName = ToUtf8Array(STR_REFS_CLIENTDATA)
+    pvSetRefs = stub_sqlite3_set_clientdata(hDb, VarPtr(baName(0)), lRefsPtr, m_lFreeMemPtr)
+End Function
+
+'--- a busy function stays registered (SQLite refuses), called from Class_Terminate so no error handler
+Private Sub pvUnregisterFunctions(ByVal hDb As LongPtr)
+    Dim vName           As Variant
+    Dim baName()        As Byte
+
+    For Each vName In Array(STR_SORTKEY_FUNCTION, STR_GUID_FUNCTION, STR_GUID_STR_FUNCTION)
+        baName = ToUtf8Array(CStr(vName))
+        Call stub_sqlite3_create_function_v2(hDb, VarPtr(baName(0)), 1, SQLITE_UTF16LE Or SQLITE_DETERMINISTIC, 0, 0, 0, 0, 0)
+    Next
+End Sub
 
 '--- osq_sortkey(text): BLOB that sorts and compares like CompareString with ADO's client cursor flags
 '--- (user locale, case, kana type and width ignored), NULL stays NULL
@@ -541,6 +700,6 @@ Private Function pvGetGuidArg(ByVal hValue As LongPtr, uGuid As VBGUID) As Boole
         End If
     Case SQLITE_TEXT
         lPtr = stub_sqlite3_value_text16(hValue)
-        pvGetGuidArg = TryParseGuid(StrFromPtrWLen(lPtr, stub_sqlite3_value_bytes16(hValue)), uGuid)
+        pvGetGuidArg = TryParseGuid(ToString(lPtr, Bytes:=stub_sqlite3_value_bytes16(hValue)), uGuid)
     End Select
 End Function

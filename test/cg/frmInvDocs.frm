@@ -151,12 +151,6 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "frmInvDocs"
 
 '=========================================================================
-' API
-'=========================================================================
-
-Private Declare Function IsWindowVisible Lib "user32" (ByVal hWnd As LongPtr) As Long
-
-'=========================================================================
 ' Constants and member variables
 '=========================================================================
 
