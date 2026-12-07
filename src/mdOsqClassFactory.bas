@@ -11,7 +11,9 @@ Attribute VB_Name = "mdOsqClassFactory"
 ' ProgID of this CLSID and creates a data source of it for cn.Provider,
 ' cn.ConnectionString and cn.Open with that ProgID. The registration is
 ' revoked with the last data source, because COM releasing it on
-' CoUninitialize after the VB runtime has shut down would crash.
+' CoUninitialize after the VB runtime has shut down would crash. COM
+' holding the factory does not keep the VB project alive: the keep-alive
+' Provider of mdOsqCom does, while any provider object lives.
 '
 ' Every thunk calls <owner>.frXxx(...) and, only when TraceEnabled(), logs
 ' the result with ComTrace(<interface.method>, hResult), so no trace text is
@@ -44,7 +46,7 @@ Public Sub RegisterClassFactoryVtables()
         pvAddr(AddressOf pvLockServer)
 End Sub
 
-'--- while data sources live, COM keeps the factory and so the DLL loaded
+'--- while data sources live, the DLL itself stays loaded through the keep-alive Provider of mdOsqCom
 Public Sub RegisterProviderClass()
     Const CLSCTX_INPROC_SERVER                  As Long = 1
     Const REGCLS_MULTIPLEUSE                    As Long = 1

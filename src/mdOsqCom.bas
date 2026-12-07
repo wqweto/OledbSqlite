@@ -15,6 +15,12 @@ Attribute VB_Name = "mdOsqCom"
 ' Thunks only forward to Friend methods of the owner. They live in one
 ' standard module per owner class, which registers its vtables here.
 '
+' The VB runtime keeps the project of an ActiveX DLL only while instances
+' of its public classes live: once the client released its last Provider
+' it resets the project on DllCanUnloadNow and terminates the provider
+' objects ADO still holds. So while any header lives the module holds a
+' Provider of its own (m_oKeepAlive), per thread as all module data.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -98,6 +104,8 @@ Private m_aIid(0 To [_ucsIfcMax], 0 To MAX_IIDS - 1, 0 To 3) As Long
 Private m_aIidCount(0 To [_ucsIfcMax]) As Long
 Private m_aIfcName(0 To [_ucsIfcMax]) As String
 Private m_aIidUnknown(0 To 3)       As Long
+Private m_lObjects                  As Long
+Private m_oKeepAlive                As Provider
 Private m_cKnownIids                As Collection
 
 '=========================================================================
@@ -172,6 +180,10 @@ Public Function ComCreateObject(ByVal lOwnerPtr As LongPtr, Kinds As Variant) As
 
     ComInit
     ComCreateObject = AllocMem(HDR_SLOTS + (UBound(Kinds) + 1) * SLOT_SIZE)
+    m_lObjects = m_lObjects + 1
+    If m_oKeepAlive Is Nothing Then
+        Set m_oKeepAlive = New Provider
+    End If
     Call PokePtr(ComCreateObject + HDR_OWNER, lOwnerPtr)
     Call PokeLong(ComCreateObject + HDR_COUNT, UBound(Kinds) + 1)
     For lIdx = 0 To UBound(Kinds)
@@ -186,8 +198,16 @@ Public Function ComCreateObject(ByVal lOwnerPtr As LongPtr, Kinds As Variant) As
     End If
 End Function
 
+'--- called from Class_Terminate of the owners so no error handler, the last header lets the project go
 Public Sub ComDestroyObject(ByVal lHeaderPtr As LongPtr)
+    If lHeaderPtr = NULL_PTR Then
+        Exit Sub
+    End If
     FreeMem lHeaderPtr
+    m_lObjects = m_lObjects - 1
+    If m_lObjects = 0 Then
+        Set m_oKeepAlive = Nothing
+    End If
 End Sub
 
 Public Function ComGetOwner(ByVal This As LongPtr) As LongPtr
