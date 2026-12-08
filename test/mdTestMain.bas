@@ -106,6 +106,7 @@ Public Sub Main()
     TestRc6CompatColumns
     TestFieldProperties
     TestConnOptions
+    TestEncryption
     TestProviderProgId
     TestAsAny
     If pvHasArg(aArgs, "perf") Then
@@ -2377,6 +2378,177 @@ Private Sub TestFieldProperties()
 EH:
     TestError FUNC_NAME
 End Sub
+'--- Password and Encryption: the SQLCipher fixtures of sqlite3mc (legacy=1..4, key secret), a new file, rollbacks, wrong keys
+Private Sub TestEncryption()
+    Const FUNC_NAME     As String = "TestEncryption"
+    Dim lIdx            As Long
+    Dim sFile           As String
+    Dim sConnStr        As String
+    Dim cn              As ADODB.Connection
+    Dim lCount          As Long
+    Dim sError          As String
+    Dim sData           As String
+    Dim oFso            As Object
+    Dim sCopy           As String
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    TraceLog "=== " & FUNC_NAME
+    For lIdx = 4 To 1 Step -1
+        sFile = App.Path & "\test_cipher" & lIdx & ".db"
+        pvDeleteFile sFile
+        FileCopy App.Path & "\fixtures\sqlcipher" & lIdx & ".sqlite", sFile
+        sConnStr = "Data Source=" & sFile & ";Password=secret;Encryption=SQLCipher" & lIdx
+        Set cn = SqliteOpenConnection(sConnStr)
+        AssertEqual "hello sqlcipher " & lIdx, pvQueryValue(cn, "SELECT s FROM t WHERE id = 1"), "row 1 of fixture " & lIdx
+        lCount = pvQueryValue(cn, "SELECT count(*) FROM t")
+        AssertTrue lCount > 200, "rows of fixture " & lIdx & ": " & lCount
+        AssertEqual "ok", pvQueryValue(cn, "PRAGMA integrity_check"), "integrity of fixture " & lIdx
+        AssertEqual 2, pvQueryValue(cn, "PRAGMA temp_store"), "temp_store MEMORY"
+        '--- a tiny cache spills the changes to the file, so the rollback reads the encrypted journal back
+        cn.Execute "PRAGMA cache_size = 2", , adExecuteNoRecords
+        cn.Execute "UPDATE t SET s = upper(s) WHERE id > 100", , adExecuteNoRecords
+        cn.BeginTrans
+        cn.Execute "DELETE FROM t WHERE id > 1", , adExecuteNoRecords
+        cn.Execute "INSERT INTO t (s) SELECT hex(randomblob(200)) FROM t", , adExecuteNoRecords
+        cn.RollbackTrans
+        AssertEqual lCount, pvQueryValue(cn, "SELECT count(*) FROM t"), "rows after rollback " & lIdx
+        AssertEqual "ok", pvQueryValue(cn, "PRAGMA integrity_check"), "integrity after rollback " & lIdx
+        cn.Close
+        Set cn = SqliteOpenConnection(sConnStr)
+        AssertEqual "ROW", pvQueryValue(cn, "SELECT substr(s, 1, 3) FROM t WHERE id = 150"), "update kept " & lIdx
+        If lIdx = 1 Then
+            sError = pvExecuteError(cn, "PRAGMA rekey = 'other'")
+            AssertTrue InStr(sError, "SQLCipher1") > 0, "rekey of SQLCipher1: " & sError
+        End If
+        cn.Close
+        sError = pvOpenError("Data Source=" & sFile & ";Password=wrong;Encryption=SQLCipher" & lIdx)
+        AssertTrue LenB(sError) <> 0, "wrong password " & lIdx
+        '--- SQLCipher 1 has no HMAC, its garbage header may fail differently
+        If lIdx > 1 Then
+            AssertTrue InStr(sError, "wrong Password") > 0, "wrong password message " & lIdx & ": " & sError
+            sError = pvOpenError("Data Source=" & sFile & ";Password=secret;Encryption=SQLCipher" & (lIdx Mod 3) + 2)
+            AssertTrue InStr(sError, "wrong Password") > 0, "other Encryption " & lIdx & ": " & sError
+        End If
+    Next
+    '--- a changed byte fails the HMAC of its page
+    sFile = App.Path & "\test_cipher4.db"
+    pvFlipFileByte sFile, 2 * 4096 + 100
+    Set cn = SqliteOpenConnection("Data Source=" & sFile & ";Password=secret")
+    sError = pvExecuteError(cn, "UPDATE t SET s = s")
+    AssertTrue InStr(sError, "malformed") > 0, "tampered page: " & sError
+    cn.Close
+    '--- a new file is SQLCipher 4 by default, with nothing readable on the disk
+    sFile = pvCreateDb("cipher_new")
+    sConnStr = "Data Source=" & sFile & ";Password=pa55 w0rd"
+    Set cn = SqliteOpenConnection(sConnStr)
+    cn.Execute "CREATE TABLE t (id INTEGER PRIMARY KEY, s TEXT);INSERT INTO t (s) VALUES ('first plain text')", , adExecuteNoRecords
+    cn.Execute "INSERT INTO t (s) SELECT 'more plain text ' || hex(randomblob(100)) FROM t, t AS t2, t AS t3", , adExecuteNoRecords
+    AssertEqual 4096, pvQueryValue(cn, "PRAGMA page_size"), "page_size of a new file"
+    AssertEqual "ok", pvQueryValue(cn, "PRAGMA integrity_check"), "integrity of a new file"
+    cn.Execute "VACUUM", , adExecuteNoRecords
+    cn.Close
+    sData = StrConv(pvReadFileBytes(sFile), vbUnicode)
+    AssertTrue InStr(sData, "plain text") = 0, "no plain text on the disk"
+    AssertTrue InStr(sData, "SQLite format") = 0, "no SQLite header on the disk"
+    AssertTrue InStr(pvQueryDb(sFile, "SELECT count(*) FROM t"), "<error") = 1, "no password: " & pvQueryDb(sFile, "SELECT count(*) FROM t")
+    Set cn = SqliteOpenConnection(sConnStr)
+    AssertEqual "first plain text", pvQueryValue(cn, "SELECT s FROM t WHERE id = 1"), "reopened new file"
+    AssertEqual "ok", pvQueryValue(cn, "PRAGMA integrity_check"), "integrity after VACUUM"
+    cn.Close
+    sError = pvOpenError("Data Source=" & sFile & ";Password=pa55 w0rD")
+    AssertTrue InStr(sError, "wrong Password") > 0, "wrong case: " & sError
+    sError = pvOpenError("Data Source=" & sFile & ";Password=pa55 w0rd;Encryption=SQLCipher3")
+    AssertTrue InStr(sError, "wrong Password") > 0, "SQLCipher3 on a SQLCipher4 file: " & sError
+    '--- PRAGMA rekey rewrites the file in place and the connection goes on with the new key
+    Set cn = SqliteOpenConnection(sConnStr)
+    cn.Execute "INSERT INTO t (s) WITH RECURSIVE c(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM c WHERE v < 500) SELECT 'bulk ' || hex(randomblob(100)) FROM c", , adExecuteNoRecords
+    cn.Execute "PRAGMA rekey = 'n3w key'", , adExecuteNoRecords
+    AssertEqual "first plain text", pvQueryValue(cn, "SELECT s FROM t WHERE id = 1"), "read after rekey"
+    cn.Execute "INSERT INTO t (s) VALUES ('after rekey')", , adExecuteNoRecords
+    '--- a VACUUM that cannot run leaves the key as it was
+    cn.BeginTrans
+    sError = pvExecuteError(cn, "PRAGMA rekey = 'other'")
+    AssertTrue InStr(sError, "rekey failed") > 0, "rekey in a transaction: " & sError
+    cn.RollbackTrans
+    sError = pvExecuteError(cn, "PRAGMA rekey = ''")
+    AssertTrue InStr(sError, "needs a password") > 0, "empty rekey: " & sError
+    cn.Close
+    sError = pvOpenError(sConnStr)
+    AssertTrue InStr(sError, "wrong Password") > 0, "old password after rekey: " & sError
+    sConnStr = "Data Source=" & sFile & ";Password=n3w key"
+    Set cn = SqliteOpenConnection(sConnStr)
+    AssertEqual 503, pvQueryValue(cn, "SELECT count(*) FROM t"), "rows after rekey"
+    AssertEqual "ok", pvQueryValue(cn, "PRAGMA integrity_check"), "integrity after rekey"
+    '--- VACUUM INTO writes an unencrypted copy
+    sCopy = App.Path & "\test_cipher_plaincopy.db"
+    pvDeleteFile sCopy
+    cn.Execute "VACUUM INTO '" & sCopy & "'", , adExecuteNoRecords
+    AssertEqual "503", pvQueryDb(sCopy, "SELECT count(*) FROM t"), "VACUUM INTO an unencrypted copy"
+    '--- a hot journal left by a crash: copies of the file and its journal in the middle of a transaction that spilled
+    Set oFso = CreateObject("Scripting.FileSystemObject")
+    sCopy = App.Path & "\test_cipher_crash.db"
+    pvDeleteFile sCopy
+    pvDeleteFile sCopy & "-journal"
+    cn.Execute "PRAGMA cache_size = 2", , adExecuteNoRecords
+    cn.BeginTrans
+    cn.Execute "UPDATE t SET s = 'changed'", , adExecuteNoRecords
+    oFso.CopyFile sFile, sCopy
+    oFso.CopyFile sFile & "-journal", sCopy & "-journal"
+    cn.RollbackTrans
+    cn.Close
+    AssertTrue LenB(Dir$(sCopy & "-journal")) <> 0, "hot journal copied"
+    Set cn = SqliteOpenConnection("Data Source=" & sCopy & ";Password=n3w key")
+    AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM t WHERE s = 'changed'"), "hot journal rolled back"
+    AssertEqual 503, pvQueryValue(cn, "SELECT count(*) FROM t"), "rows after the hot journal"
+    AssertEqual "ok", pvQueryValue(cn, "PRAGMA integrity_check"), "integrity after the hot journal"
+    cn.Close
+    AssertTrue LenB(Dir$(sCopy & "-journal")) = 0, "hot journal gone"
+    '--- an unencrypted file does not open with a password
+    sFile = pvCreateDb("cipher_plain", "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+    sError = pvOpenError("Data Source=" & sFile & ";Password=x")
+    AssertTrue InStr(sError, "wrong Password") > 0, "plain file with a password: " & sError
+    '--- options
+    sError = pvOpenError("Data Source=" & sFile & ";Encryption=SQLCipher4")
+    AssertTrue InStr(sError, "needs a Password") > 0, "Encryption without Password: " & sError
+    sError = pvOpenError("Data Source=" & sFile & ";Password=x;Encryption=RC4")
+    AssertTrue InStr(sError, "Invalid Encryption") > 0, "invalid Encryption: " & sError
+    sError = pvOpenError("Data Source=" & sFile & ";Password=x;Journal Mode=WAL")
+    AssertTrue InStr(sError, "WAL") > 0, "WAL with Password: " & sError
+    sError = pvOpenError("hDB=1;Password=x")
+    AssertTrue InStr(sError, "hDB") > 0, "hDB with Password: " & sError
+    AssertEqual "Data Source=a;Password=***;Mode=Read", MaskConnStrOption("Data Source=a;Password=secret;Mode=Read", STR_PASSWORD_KEYS), "masked password"
+    AssertEqual "pwd=*** ;x=1", MaskConnStrOption("pwd='a;''b' ;x=1", STR_PASSWORD_KEYS), "masked quoted pwd"
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
+'--- inverts the byte at lOffset (from 0) of sFile
+Private Sub pvFlipFileByte(sFile As String, ByVal lOffset As Long)
+    Dim lFile           As Long
+    Dim bytValue        As Byte
+
+    lFile = FreeFile
+    Open sFile For Binary Access Read Write As #lFile
+    Get #lFile, lOffset + 1, bytValue
+    bytValue = bytValue Xor &HFF
+    Put #lFile, lOffset + 1, bytValue
+    Close #lFile
+End Sub
+
+Private Function pvReadFileBytes(sFile As String) As Byte()
+    Dim lFile           As Long
+    Dim baData()        As Byte
+
+    lFile = FreeFile
+    Open sFile For Binary Access Read As #lFile
+    ReDim baData(0 To LOF(lFile) - 1) As Byte
+    Get #lFile, , baData
+    Close #lFile
+    pvReadFileBytes = baData
+End Function
+
 '--- connection string options of Microsoft.Data.Sqlite and System.Data.SQLite: Mode, PRAGMAs, value formats
 Private Sub TestConnOptions()
     Const FUNC_NAME     As String = "TestConnOptions"

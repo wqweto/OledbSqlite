@@ -22,6 +22,7 @@ Module=mdOsqCom; ..\..\src\mdOsqCom.bas
 Module=mdOsqProps; ..\..\src\mdOsqProps.bas
 Module=mdOsqTypes; ..\..\src\mdOsqTypes.bas
 Module=mdOsqSqlite; ..\..\src\mdOsqSqlite.bas
+Module=mdOsqCipher; ..\..\src\mdOsqCipher.bas
 Module=mdOsqRc6; ..\..\src\mdOsqRc6.bas
 Module=mdOsqDataSource; ..\..\src\mdOsqDataSource.bas
 Module=mdOsqSession; ..\..\src\mdOsqSession.bas

@@ -2674,8 +2674,118 @@ library OledbSqliteHelper
         long _stdcall GetErrorInfo(
                     [in] long Reserved,
                     [out] IErrorInfo **ErrorInfo);
+        [entry("DispCallFunc")]
+        long _stdcall DispCallFunc(
+                    [in] LONG_PTR Instance,
+                    [in] LONG_PTR Offset,
+                    [in] long CallConv,
+                    [in] short VtReturn,
+                    [in] long Actuals,
+                    [in] void *ArgTypes,
+                    [in] void *Args,
+                    [in, out] VARIANT *Result);
     };
 
+    //--- CryptoAPI: return BOOL, GetLastError on failure. Strings are passed as StrPtr
+
+    [
+        dllname("advapi32"),
+        helpstring("advapi32 CryptoAPI")
+    ]
+    module Advapi32
+    {
+        [entry("CryptAcquireContextW")]
+        long _stdcall CryptAcquireContext(
+                    [in] void *Prov,
+                    [in] LONG_PTR Container,
+                    [in] LONG_PTR Provider,
+                    [in] long ProvType,
+                    [in] long Flags);
+        [entry("CryptReleaseContext")]
+        long _stdcall CryptReleaseContext(
+                    [in] LONG_PTR Prov,
+                    [in] long Flags);
+        [entry("CryptGenRandom")]
+        long _stdcall CryptGenRandom(
+                    [in] LONG_PTR Prov,
+                    [in] long Len,
+                    [in] LONG_PTR Buffer);
+        [entry("CryptImportKey")]
+        long _stdcall CryptImportKey(
+                    [in] LONG_PTR Prov,
+                    [in] LONG_PTR Data,
+                    [in] long DataLen,
+                    [in] LONG_PTR PubKey,
+                    [in] long Flags,
+                    [in] void *Key);
+        [entry("CryptSetKeyParam")]
+        long _stdcall CryptSetKeyParam(
+                    [in] LONG_PTR Key,
+                    [in] long Param,
+                    [in] LONG_PTR Data,
+                    [in] long Flags);
+        [entry("CryptDuplicateKey")]
+        long _stdcall CryptDuplicateKey(
+                    [in] LONG_PTR Key,
+                    [in] LONG_PTR Reserved,
+                    [in] long Flags,
+                    [in] void *NewKey);
+        [entry("CryptDestroyKey")]
+        long _stdcall CryptDestroyKey(
+                    [in] LONG_PTR Key);
+        [entry("CryptEncrypt")]
+        long _stdcall CryptEncrypt(
+                    [in] LONG_PTR Key,
+                    [in] LONG_PTR Hash,
+                    [in] long Final,
+                    [in] long Flags,
+                    [in] LONG_PTR Data,
+                    [in] void *DataLen,
+                    [in] long BufLen);
+        [entry("CryptDecrypt")]
+        long _stdcall CryptDecrypt(
+                    [in] LONG_PTR Key,
+                    [in] LONG_PTR Hash,
+                    [in] long Final,
+                    [in] long Flags,
+                    [in] LONG_PTR Data,
+                    [in] void *DataLen);
+        [entry("CryptCreateHash")]
+        long _stdcall CryptCreateHash(
+                    [in] LONG_PTR Prov,
+                    [in] long AlgId,
+                    [in] LONG_PTR Key,
+                    [in] long Flags,
+                    [in] void *Hash);
+        [entry("CryptSetHashParam")]
+        long _stdcall CryptSetHashParam(
+                    [in] LONG_PTR Hash,
+                    [in] long Param,
+                    [in] LONG_PTR Data,
+                    [in] long Flags);
+        [entry("CryptHashData")]
+        long _stdcall CryptHashData(
+                    [in] LONG_PTR Hash,
+                    [in] LONG_PTR Data,
+                    [in] long DataLen,
+                    [in] long Flags);
+        [entry("CryptGetHashParam")]
+        long _stdcall CryptGetHashParam(
+                    [in] LONG_PTR Hash,
+                    [in] long Param,
+                    [in] LONG_PTR Data,
+                    [in] void *DataLen,
+                    [in] long Flags);
+        [entry("CryptDuplicateHash")]
+        long _stdcall CryptDuplicateHash(
+                    [in] LONG_PTR Hash,
+                    [in] LONG_PTR Reserved,
+                    [in] long Flags,
+                    [in] void *NewHash);
+        [entry("CryptDestroyHash")]
+        long _stdcall CryptDestroyHash(
+                    [in] LONG_PTR Hash);
+    };
     [
         dllname("user32"),
         helpstring("user32 API")

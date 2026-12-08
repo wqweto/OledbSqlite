@@ -98,6 +98,15 @@ There is **no registered OLE DB provider**. `SqliteOpenConnection` creates light
   ```
 
   The Cursor Engine (`adUseClient`) releases the provider's rowset at the end of `Open`, so there the table goes as soon as its rows are read.
+- **Encryption** in SQLCipher's file format, with both DLLs. `Password` opens or creates an encrypted database, and `Encryption` picks the format: `SQLCipher4` (the default: AES-256-CBC, HMAC-SHA512, PBKDF2-HMAC-SHA512 with 256,000 iterations, 4096-byte pages), `SQLCipher3`, `SQLCipher2` or `SQLCipher1`. Pages are written as SQLite3 Multiple Ciphers writes them with `cipher=sqlcipher` and `legacy=4` to `1` (checked both ways with RC6's `cairo_sqlite.dll`). Windows' CryptoAPI does the cryptography (its AES provider, XP SP3 and later, with HMAC and PBKDF2 built on its hashes), through a VFS of the provider, so nothing else needs to be installed. `PRAGMA rekey` changes the password in place:
+
+  ```vb
+  Set cn = SqliteOpenConnection("Data Source=C:\Data\secret.db;Password=s3cret")
+  cn.Execute "PRAGMA rekey = 'n3w s3cret'"
+  cn.Execute "VACUUM INTO 'C:\Data\plain.db'"        ' an unencrypted copy
+  ```
+
+  A wrong password or format fails `SqliteOpenConnection` with "wrong Password or Encryption". Opening costs the key derivation, about 0.4 s for `SQLCipher4`. With a password the temp database, sorts and statement journals stay in memory (`temp_store = MEMORY`). `Journal Mode=WAL` and `hDB` cannot be combined with a password. `PRAGMA rekey` runs a `VACUUM`, so it needs no open transaction and no statements in progress. It keeps the old password if it fails or is cut short, and `SQLCipher1`, whose pages have no HMAC, cannot be rekeyed. A hot journal left by a crash rolls back only with this provider, because SQLCipher checksums journal pages differently, while the database file itself is compatible. RC6's own `CodecType` encryption is not supported.
 
 ## Data types
 
@@ -182,6 +191,8 @@ The `Properties` collections of ADO objects show the provider's OLE DB propertie
 | `Integer As BigInt` | False | `True` reports `INT` and `INTEGER` columns as `adBigInt` |
 | `RC6 Compat` | False | `True` makes SQL behave as in RC6's `cConnection`, see below |
 | `Regexp Engine` | Auto | The `regexp()` behind `REGEXP`: `Auto` (SQLite's own in the static DLL, else `VBScript.RegExp`), `Builtin` or `VBScript`, see Features. Not with `hDB` |
+| `Password` (or `Pwd`) | | Opens or creates the database encrypted, see Features. Not with `hDB` or `Journal Mode=WAL`. The trace log masks it, the provider string keeps it |
+| `Encryption` | `SQLCipher4` | Which SQLCipher version's file format the `Password` encrypts with: `SQLCipher4`, `SQLCipher3`, `SQLCipher2` or `SQLCipher1`. An existing file opens only with the version it was made in |
 
 `hDB=<sqlite3*>` opens the ADO connection on an SQLite connection that is already open, so both work on the same database connection: they share one transaction, the temp schema and the page cache. The handle can be another connection of ours, read back with `cn.Properties("Database Handle")` (a provider-specific, read-only property), or one opened by other code in the process, from any thread:
 

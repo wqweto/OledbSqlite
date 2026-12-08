@@ -15,6 +15,8 @@ Detailed roadmap and interface breakdown: [PLAN.md](PLAN.md).
 - Users can freely choose `adUseServer` or `adUseClient` on recordsets opened from `cn`.
 - **Initial scope (90% goal):** `adCmdTableDirect` on both **tables** and **views** (with Command still executing arbitrary SQL for `cn.Execute` and CCE-generated DML/Resync).
 
+- Encryption (stage 7, 2026-12-08, `mdOsqCipher.bas`): the user chose SQLCipher's format over Windows crypto instead of linking sqlite3mc (CryptoAPI through `Private Declare`s since the CNG version went: typelib declares land in the import table and `bcrypt.dll` is missing on XP; VB's `Or` may call its right operand first, so API calls with side effects never share an `If`), the option names `Password` (alias `Pwd`) and `Encryption` (`SQLCipher4` default, 3, 2, 1 = sqlite3mc `legacy=4..1`; RC6's default codec is RC4 and its `sqlcipher` uses `legacy=0`, incompatible with SQLCipher). Shim VFS `osq-cipher` over the default VFS, io methods v1 (no WAL, no mmap), original methods through `DispCallFunc`, state in heap contexts (VB globals are per thread). `PRAGMA rekey` via `SQLITE_FCNTL_PRAGMA` + nested `VACUUM` with old/new keys. Not with `hDB` or WAL; `temp_store = MEMORY` with a password. Fixtures in `test\fixtures`, interop checked with RC6's `cairo_sqlite.dll` (32-bit PowerShell, `RC6.cConnection`, `PRAGMA cipher='sqlcipher'; legacy=N; key=...`).
+
 ## Cursor & Memory Architecture
 
 - **Memory limit:** `PRAGMA cache_size` (negative value in KiB, e.g. `-102400` ≈ 100 MB) bounds SQLite's page cache per connection (including writes via `cache_spill`). `sqlite3_soft_heap_limit64` is an optional process-wide safety net.

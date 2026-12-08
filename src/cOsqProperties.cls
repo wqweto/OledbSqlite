@@ -241,6 +241,9 @@ Friend Function frSetProperties( _
             Call PokeLong(lPropPtr + m_lPropStatusOffset, lStatus)
             If TraceEnabled() Then
                 Call VariantCopy(vTrace, ByVal lPropPtr + m_lPropValueOffset)
+                If VarType(vTrace) = vbString Then
+                    vTrace = MaskConnStrOption(CStr(vTrace), STR_PASSWORD_KEYS)
+                End If
                 TraceLog "    SetProperty " & GetPropSetName(uSet.guidPropertySet) & "." & uProp.dwPropertyID & "=" & vTrace & IIf(uProp.dwOptions = DBPROPOPTIONS_OPTIONAL, " (opt)", vbNullString) & " -> status " & lStatus
             End If
             If lStatus = DBPROPSTATUS_OK Then

@@ -85,6 +85,8 @@ Private m_bSharedDb                 As Boolean
 Private m_hSharedDb                 As LongPtr
 Private m_bRc6Compat                As Boolean
 Private m_eRegexpEngine             As UcsOsqRegexpEngine
+Private m_sPassword                 As String
+Private m_eEncryption               As UcsOsqCipherFormat
 
 
 '=========================================================================
@@ -211,7 +213,8 @@ Friend Function frInitialize() As Long
         End If
     Else
         sFile = m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_DATASOURCE) & vbNullString
-        m_hDb = SqliteOpen(sFile, frIsReadOnly, NoCreate:=m_bNoCreate)
+        m_hDb = SqliteOpen(sFile, frIsReadOnly, NoCreate:=m_bNoCreate, Password:=m_sPassword, Encryption:=m_eEncryption)
+        m_sPassword = vbNullString
         If m_bRc6Compat Then
             lResult = Rc6RegisterFunctions(m_hDb)
             If lResult <> SQLITE_OK Then
@@ -241,6 +244,10 @@ Friend Function frInitialize() As Long
     End If
     If m_lCacheSizeMB > 0 Then
         SqliteExec m_hDb, "PRAGMA cache_size = " & -m_lCacheSizeMB * 1024& & ";PRAGMA temp.cache_size = " & -m_lCacheSizeMB * 1024& * LNG_TEMP_CACHE_PERCENT \ 100 & ";PRAGMA temp_store = FILE"
+    End If
+    '--- temp tables, sorts and statement journals of an encrypted database stay off the disk
+    If m_eEncryption <> ucsCfmNone Then
+        SqliteExec m_hDb, "PRAGMA temp_store = MEMORY"
     End If
     '--- persistent in the file for WAL, a read-only connection keeps the mode of the file
     If LenB(m_sJournalMode) <> 0 And Not frIsReadOnly Then
@@ -526,6 +533,18 @@ Private Sub pvParseOptions(sText As String)
     m_eDateFormat = pvGetDateFormat(sText)
     m_bRc6Compat = pvGetBoolOption(sText, "rc6compat")
     m_eRegexpEngine = pvGetRegexpEngine(sText)
+    m_sPassword = GetConnStrOption(sText, STR_PASSWORD_KEYS)
+    m_eEncryption = pvGetEncryption(sText)
+    '--- the key is given when the file is opened, a shared handle is opened already
+    If m_eEncryption <> ucsCfmNone And m_bSharedDb Then
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "Password cannot be used with hDB"
+    End If
+    '--- the osq-cipher VFS does not encrypt WAL frames
+    If m_eEncryption <> ucsCfmNone And m_sJournalMode = "WAL" Then
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "Journal Mode WAL cannot be used with Password"
+    End If
     '--- the overridden NOCASE of a shared handle could not be restored, an RC6 Compat handle is inherited instead
     If m_bRc6Compat And m_bSharedDb Then
         On Error GoTo 0
@@ -607,6 +626,33 @@ Private Function pvGetDateFormat(sText As String) As UcsOsqValueFlags
     Case Else
         On Error GoTo 0
         Err.Raise E_INVALIDARG, , "Invalid DateTime Format " & sValue & " (expected ISO8601, UnixEpoch, JulianDay, Ticks, InvariantCulture or CurrentCulture)"
+    End Select
+End Function
+
+'--- Encryption: SQLCipher4 (default with a Password), SQLCipher3, SQLCipher2 or SQLCipher1 (sqlite3mc's legacy=4..1)
+Private Function pvGetEncryption(sText As String) As UcsOsqCipherFormat
+    Dim sValue          As String
+
+    sValue = GetConnStrOption(sText, "encryption")
+    If LenB(m_sPassword) = 0 Then
+        If LenB(sValue) <> 0 Then
+            On Error GoTo 0
+            Err.Raise E_INVALIDARG, , "Encryption " & sValue & " needs a Password"
+        End If
+        Exit Function
+    End If
+    Select Case LCase$(Replace(sValue, " ", vbNullString))
+    Case vbNullString, "sqlcipher", "sqlcipher4"
+        pvGetEncryption = ucsCfmSqlCipher4
+    Case "sqlcipher3"
+        pvGetEncryption = ucsCfmSqlCipher3
+    Case "sqlcipher2"
+        pvGetEncryption = ucsCfmSqlCipher2
+    Case "sqlcipher1"
+        pvGetEncryption = ucsCfmSqlCipher1
+    Case Else
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "Invalid Encryption " & sValue & " (expected SQLCipher4, SQLCipher3, SQLCipher2 or SQLCipher1)"
     End Select
 End Function
 

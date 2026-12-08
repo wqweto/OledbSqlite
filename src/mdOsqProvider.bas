@@ -79,6 +79,13 @@ Private Const STR_MODULE_NAME As String = "mdOsqProvider"
 '                      the static build or else VBScript.RegExp, Builtin only
 '                      the former, VBScript only the latter (a leading (?i)
 '                      ignores case), not with hDB
+'   Password        -- opens or creates the file encrypted in SQLCipher's format
+'                      (mdOsqCipher), not with hDB or Journal Mode=WAL, masked
+'                      in the trace; PRAGMA rekey = 'new' changes it in place
+'   Encryption      -- which SQLCipher version's file format the Password
+'                      encrypts with: SQLCipher4 (default), SQLCipher3,
+'                      SQLCipher2 or SQLCipher1 (sqlite3mc's legacy=4..1); an
+'                      existing file opens only with the version it was made in
 '
 ' Example: Data Source="C:\Data\test.db";Mode=ReadOnly;Cache Size=200
 '          hDB=12345678 (shares cn.Properties("Database Handle").Value of a cn)
@@ -100,7 +107,7 @@ Public Function SqliteOpenConnection(sConnStr As String) As ADODB.Connection
     Dim pConstruct      As IADOConnectionConstruction15
     Dim vErr            As Variant
 
-    TraceLog "SqliteOpenConnection " & sConnStr
+    TraceLog "SqliteOpenConnection " & MaskConnStrOption(sConnStr, STR_PASSWORD_KEYS)
     '--- no Key=Value pair at all is a bare file name
     If InStr(sConnStr, "=") = 0 Then
         sFileName = sConnStr
