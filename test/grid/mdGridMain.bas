@@ -105,7 +105,7 @@ Public Function GetDbFile(sName As String) As String
     GetDbFile = Left$(GetDbFile, GetFullPathName(StrPtr(App.Path & "\..\test_" & LCase$(sName) & ".db"), Len(GetDbFile), StrPtr(GetDbFile), NULL_PTR))
 End Function
 
-'--- as Dreem's name tool: any of vFields, after a leading / only sCodeField, | separates alternatives, with UseMatch the code
+'--- as the original application's name filter: any of vFields, after a leading / only sCodeField, | separates alternatives, with UseMatch the code
 '--- (see pvBuildCodeFilter) OR one FTS query as in 'MATCH(*: (aaa* bbb*) OR (ccc*))', with a word *aaa see pvBuildLikeFilter
 Public Function BuildQuickFilter(ByVal sText As String, vFields As Variant, sCodeField As String, Optional ByVal UseMatch As Boolean) As String
     Dim bCode           As Boolean
@@ -170,7 +170,7 @@ Public Function BuildQuickFilter(ByVal sText As String, vFields As Variant, sCod
     BuildQuickFilter = pvJoinOr(BuildQuickFilter, vFields(0) & " LIKE 'MATCH(" & Replace(sAll, "'", "''") & ")'")
 End Function
 
-'--- a value list on oCol as Dreem's AddValueListArray: sItems are texts for the values from StartIdx on, or value|text with Pairs
+'--- a value list on oCol as the original application's value lists: sItems are texts for the values from StartIdx on, or value|text with Pairs
 Public Sub AddValueList(oCol As JSColumn, sItems As String, Optional ByVal StartIdx As Long, Optional ByVal Pairs As Boolean)
     Dim vItems          As Variant
     Dim lIdx            As Long

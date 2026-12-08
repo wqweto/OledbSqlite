@@ -143,7 +143,7 @@ Attribute VB_Exposed = False
 '
 ' OledbSqlite
 ' Measures loading GridEX with the sales documents list (columns as in
-' Dreem's ctxInvDocuments) and the quick filter by contragent and doc. No.
+' the original application's list) and the quick filter by contragent and doc. No.
 '
 '=========================================================================
 Option Explicit
@@ -307,7 +307,7 @@ EH:
     Resume QH
 End Sub
 
-'--- filters a clone of the list and rebinds the grid as Dreem's quick filter does
+'--- filters a clone of the list and rebinds the grid as the original application's quick filter does
 Private Sub pvApplyFilter()
     Const FUNC_NAME     As String = "pvApplyFilter"
     Dim bRedraw         As Boolean
@@ -510,7 +510,7 @@ Private Sub pvApplyColumnOptions()
     End With
 End Sub
 
-'--- columns, widths and captions from Dreem's ctxInvDocuments, LoginNames is not in the result of usp_inv_Get_Documents
+'--- columns, widths and captions from the original application's list, LoginNames is not in the result of usp_inv_Get_Documents
 Private Sub pvInitColumns()
     With geList
         .Columns.Clear
@@ -602,7 +602,7 @@ Private Sub pvInitColumns()
     pvAddColumn "ReceiptNo", 1000, "ФБ: Номер"
     pvAddColumn "ReceiptDate", 1600, "ФБ: Дата/час"
     pvAddColumn "FiscalMemoryNo", 1000, "ФБ: Фискална памет на ФУ"
-    pvAddColumn "PosCashDesk", 1000, "POS терминал"
+    pvAddColumn "PosCashDesk", 1000, "Терминал"
     pvAddColumn "PmtTransactionCode", 1000, "Код на транзакция"
     pvAddColumn "PmtCgName", 2000, "Система за online плащания"
     pvAddColumn "PackingDate", 1000, "Дата на събиране", DateSort:=True
@@ -634,7 +634,7 @@ Private Sub pvInitColumns()
     pvAddColumn "FactoringCount", 600, "Брой експорти за факторинг", Numeric:=True, RightAlign:=True
     pvAddColumn "CgTypeName", 1000, "Тип контрагент"
     pvAddColumn "TransportDocNo", 600, "No по маршрут", Numeric:=True, RightAlign:=True
-    '--- value lists of Dreem's ctxInvDocuments (AddDocStateColumn, AddSecurityLevelColumn and AddValueListArray)
+    '--- value lists of the original application's list
     With geList.Columns
         AddValueList .Item("State"), "#UNKNOWN#|Редакция|Приключен|Анулиран"
         AddValueList .Item("SecurityLevel"), "Няма|Цени|Документи|Цени и документи", StartIdx:=1

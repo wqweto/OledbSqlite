@@ -206,6 +206,8 @@ Recordsets follow RC6's `cRecordset` too:
 
 Results match RC6's, quirks included. One example is `cdate` of text in the form `yyyy-mm-dd`. `ratcliff` is not provided. RC6's own SQL rewriting in `OpenRecordset` is not done either, because the provider runs the SQL as it is given. The option cannot be given with `hDB`, because the replaced `NOCASE` could not be put back on a handle that someone else owns. A connection opened with `hDB` on the handle of an `RC6 Compat=True` connection is RC6 Compat by itself, recordsets included, also after the first connection closes.
 
+To move RC6 code off RC6 without rewriting it, [contrib/RC6](contrib/RC6/README.md) has a template of RC6's `cConnection`, `cRecordset`, `cFields`, `cField` and `cCommand` over OledbSqlite with this option. It holds only the members one application used, and the rest are added the same way.
+
 ### Provider and connection string
 
 With the DLL registered (or listed in a manifest, see Registration-free use), `cn.Provider` is `OledbSqlite.Provider` and `cn.ConnectionString` gives a full ADO connection string. Its `Extended Properties` hold the string that `SqliteOpenConnection` got:
@@ -417,6 +419,7 @@ Everything is VB6, x86. The code uses `LongPtr` throughout, ready for a later tw
 | `typelib\` | OLE DB interfaces typelib (compile time only) |
 | `cobj\` | Prebuilt SQLite objects for the static build (`*.cobj`) and `build.bat` that rebuilds them |
 | `test\` | Test EXE, data export scripts, GridEX demo (`test\grid\`) |
+| `contrib\RC6\` | Template of RC6 replacement classes over OledbSqlite |
 | `doc\` | Reference material: OLE DB interfaces, ADO behaviour notes, forum threads |
 
 [PLAN.md](PLAN.md) describes the design, the implementation stages and their status.

@@ -142,8 +142,8 @@ Attribute VB_Exposed = False
 '=========================================================================
 '
 ' OledbSqlite
-' Measures loading GridEX with the contragents list (columns as in Dreem's
-' ctxContragents) and the quick filter by code and name
+' Measures loading GridEX with the contragents list (columns as in the
+' original application's list) and the quick filter by code and name
 '
 '=========================================================================
 Option Explicit
@@ -305,7 +305,7 @@ EH:
     Resume QH
 End Sub
 
-'--- filters a clone of the list and rebinds the grid as Dreem's quick filter does
+'--- filters a clone of the list and rebinds the grid as the original application's quick filter does
 Private Sub pvApplyFilter()
     Const FUNC_NAME     As String = "pvApplyFilter"
     Dim bRedraw         As Boolean
@@ -507,7 +507,7 @@ Private Sub pvApplyColumnOptions()
     End With
 End Sub
 
-'--- columns, widths and captions from Dreem's ctxContragents, the picture columns are skipped
+'--- columns, widths and captions from the original application's list, the picture columns are skipped
 Private Sub pvInitColumns()
     With geList
         .Columns.Clear
@@ -561,7 +561,7 @@ Private Sub pvInitColumns()
     pvAddColumn "Address2", 2000, "Допълнителен адрес"
     pvAddColumn "CgForInvoiceName", 2000, "Контрагент за фактуриране"
     pvAddColumn "RequiredInvDoc", 800, "Данъчен документ"
-    '--- value lists of Dreem's ctxContragents
+    '--- value lists of the original application's list
     With geList.Columns
         AddValueList .Item("WayOfPayment"), "1|В брой|2|По банков път|3|С карта|4|Наложен платеж|5|Авансов отчет|6|Online плащане|7|По договор|8|Пощенски паричен превод", Pairs:=True
         AddValueList .Item("RequiredInvDoc"), "0|(Не е настроен)|1|Фактура|2|Отчет за продажби", Pairs:=True

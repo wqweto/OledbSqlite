@@ -6,12 +6,15 @@ param(
 # SQLite linked in from cobj\*.cobj, compressed with UPX. VB6 /make skips the LinkBefore=replace_cobj.bat step of the
 # IDE linker add-in, so for the static one a background job swaps the objects of the sqlite3win32 modules with the
 # cobj ones as soon as VB writes them, before LINK runs. /make registers the DLL it builds, so the registration ends
-# up on the static one in bin\OledbSqlite.dll. Both are signed with bin\sign_OledbSqlite.bat unless -NoSign
+# up on the static one in bin\OledbSqlite.dll. Both are signed with bin\sign_OledbSqlite.bat unless -NoSign. Each gets
+# its PDB next to it (CodeViewDebugInfo in the vbp). The winsqlite one is made from a temporary copy of the vbp with its
+# own ExeName32, so its PDB gets its own name and the debug directory of the DLL points to it
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $vb6 = 'C:\Program Files (x86)\Microsoft Visual Studio\VB98\VB6.EXE'
 $upx = 'D:\Utils\upx.exe'
 $vbp = Join-Path $PSScriptRoot 'OledbSqlite.vbp'
+$winsqliteVbp = Join-Path $PSScriptRoot 'OledbSqlite-winsqlite.vbp'
 $bin = Join-Path $root 'bin'
 $dll = Join-Path $bin 'OledbSqlite.dll'
 $winsqliteDll = Join-Path $bin 'OledbSqlite-winsqlite.dll'
@@ -24,11 +27,11 @@ function Remove-Dll([string]$Path) {
     }
 }
 
-function Invoke-Make {
+function Invoke-Make([string]$Vbp, [string]$OutDll) {
     if (Test-Path $buildLog) { Remove-Item $buildLog }
     #--- a stale object (left by a failed link) is not written again by VB and gets linked in
     Remove-Item (Join-Path $bin 'sqlite3win32*.obj') -ErrorAction SilentlyContinue
-    $proc = Start-Process -FilePath $vb6 -ArgumentList '/make', "`"$vbp`"", '/out', "`"$buildLog`"" -PassThru
+    $proc = Start-Process -FilePath $vb6 -ArgumentList '/make', "`"$Vbp`"", '/out', "`"$buildLog`"" -PassThru
     if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
         #--- a dialog (e.g. broken binary compatibility) waits for a click that never comes
         $proc.Kill()
@@ -38,17 +41,30 @@ function Invoke-Make {
     if (Test-Path $buildLog) {
         Get-Content $buildLog | Where-Object { $_ -and $_ -notmatch 'can not be public' -and $_ -notmatch 'has been changed to private' } | Write-Host
     }
-    return (Test-Path $dll)
+    $pdb = [IO.Path]::ChangeExtension($OutDll, '.pdb')
+    if ((Test-Path $OutDll) -and -not (Test-Path $pdb)) {
+        Write-Host "PDB MISSING $pdb"
+        return $false
+    }
+    return (Test-Path $OutDll)
 }
 
-Remove-Dll $dll
-Remove-Dll $winsqliteDll
+foreach ($file in $dll, $winsqliteDll) {
+    Remove-Dll $file
+    Remove-Dll ([IO.Path]::ChangeExtension($file, '.pdb'))
+}
 #--- dynamic: winsqlite3.dll
-if (-not (Invoke-Make)) {
+(Get-Content $vbp) -replace '^ExeName32=.*', ('ExeName32="{0}"' -f (Split-Path $winsqliteDll -Leaf)) | Set-Content $winsqliteVbp -Encoding Ascii
+try {
+    $built = Invoke-Make $winsqliteVbp $winsqliteDll
+}
+finally {
+    Remove-Item $winsqliteVbp, ([IO.Path]::ChangeExtension($winsqliteVbp, '.vbw')) -ErrorAction SilentlyContinue
+}
+if (-not $built) {
     Write-Host 'BUILD FAILED (winsqlite3)'
     exit 1
 }
-Move-Item $dll $winsqliteDll
 Write-Host "built $winsqliteDll (winsqlite3)"
 #--- static: SQLite of cobj\. VB writes sqlite3win32helper.obj last and LINK starts right after it, so an object that
 #--- is not the cobj (VB still writing it, a copy that lost) is copied over again at once until /make ends
@@ -70,7 +86,7 @@ $job = Start-Job -ArgumentList $bin, $root -ScriptBlock {
 try {
     #--- the job starts slowly, VB must not write the objects before it watches
     Start-Sleep -Seconds 2
-    $built = Invoke-Make
+    $built = Invoke-Make $vbp $dll
 }
 finally {
     Stop-Job $job
