@@ -33,7 +33,8 @@ Attribute VB_Exposed = False
 ' only when given, the handle closes with the last data source on it and
 ' never when another library opened it (SqliteAddRef/SqliteClose).
 ' RC6 Compat=True adds the collations and SQL functions of RC6 (mdOsqRc6) to
-' a handle SqliteOpen made, never to a shared one.
+' a handle SqliteOpen made, never to a shared one. A data source sharing the
+' handle of an RC6 Compat one is RC6 Compat too (SqliteGetHandleFlags).
 '
 ' DBINIT properties stay writable after Initialize, ADO sets the timeout
 ' and OLE DB services on a wrapped connection. IDBInfo returns SQLite's
@@ -83,6 +84,7 @@ Private m_oFts                      As cOsqFts
 Private m_bSharedDb                 As Boolean
 Private m_hSharedDb                 As LongPtr
 Private m_bRc6Compat                As Boolean
+Private m_eRegexpEngine             As UcsOsqRegexpEngine
 
 
 '=========================================================================
@@ -198,6 +200,10 @@ Friend Function frInitialize() As Long
     If m_bSharedDb Then
         SqliteAddRef m_hSharedDb
         m_hDb = m_hSharedDb
+        '--- the handle of an RC6 Compat connection has its collations, so the values follow them as well
+        If SqliteGetHandleFlags(m_hDb, ucsHflRc6Compat) Then
+            m_bRc6Compat = True
+        End If
         sFile = SqliteGetFileName(m_hDb)
         m_oProps.frValue(ucsPsDbInit, DBPROP_INIT_DATASOURCE) = sFile
         If SqliteIsReadOnly(m_hDb) Then
@@ -212,6 +218,12 @@ Friend Function frInitialize() As Long
                 On Error GoTo 0
                 Err.Raise E_FAIL, , "Cannot register the RC6 functions: " & SqliteGetError(m_hDb, lResult)
             End If
+            SqliteSetHandleFlags m_hDb, ucsHflRc6Compat, bValue:=True
+        End If
+        lResult = SqliteRegisterRegexp(m_hDb, m_eRegexpEngine)
+        If lResult <> SQLITE_OK Then
+            On Error GoTo 0
+            Err.Raise E_FAIL, , "Cannot register regexp: " & SqliteGetError(m_hDb, lResult)
         End If
     End If
     '--- a shared handle keeps its settings unless the connection string has them
@@ -513,7 +525,8 @@ Private Sub pvParseOptions(sText As String)
     m_bBinaryGuid = (LenB(GetConnStrOption(sText, "binaryguid")) = 0 Or pvGetBoolOption(sText, "binaryguid"))
     m_eDateFormat = pvGetDateFormat(sText)
     m_bRc6Compat = pvGetBoolOption(sText, "rc6compat")
-    '--- the overridden NOCASE of a shared handle could not be restored when the last data source releases it
+    m_eRegexpEngine = pvGetRegexpEngine(sText)
+    '--- the overridden NOCASE of a shared handle could not be restored, an RC6 Compat handle is inherited instead
     If m_bRc6Compat And m_bSharedDb Then
         On Error GoTo 0
         Err.Raise E_INVALIDARG, , "RC6 Compat cannot be used with hDB"
@@ -594,6 +607,24 @@ Private Function pvGetDateFormat(sText As String) As UcsOsqValueFlags
     Case Else
         On Error GoTo 0
         Err.Raise E_INVALIDARG, , "Invalid DateTime Format " & sValue & " (expected ISO8601, UnixEpoch, JulianDay, Ticks, InvariantCulture or CurrentCulture)"
+    End Select
+End Function
+
+'--- Regexp Engine: Auto (default) the built-in regexp of the static build or else VBScript.RegExp, Builtin or VBScript
+Private Function pvGetRegexpEngine(sText As String) As UcsOsqRegexpEngine
+    Dim sValue          As String
+
+    sValue = GetConnStrOption(sText, "regexpengine")
+    Select Case LCase$(sValue)
+    Case vbNullString, "auto"
+        pvGetRegexpEngine = ucsRgxAuto
+    Case "builtin"
+        pvGetRegexpEngine = ucsRgxBuiltin
+    Case "vbscript"
+        pvGetRegexpEngine = ucsRgxVBScript
+    Case Else
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "Invalid Regexp Engine " & sValue & " (expected Auto, Builtin or VBScript)"
     End Select
 End Function
 

@@ -35,6 +35,10 @@ Attribute VB_Exposed = False
 ' rejects as in 'GLOB(*123)' (ends with 123), | separates alternatives as
 ' in 'GLOB(*123|*45*)' (one row of criteria instead of several).
 '
+' Field LIKE 'REGEXP(pattern)' (or = / <>) becomes Field REGEXP pattern,
+' the regexp() that SqliteRegisterRegexp gave the connection: SQLite's
+' ext/misc/regexp.c or VBScript.RegExp, by the Regexp Engine option.
+'
 '=========================================================================
 Option Explicit
 DefObj A-Z
@@ -49,6 +53,7 @@ Private Const STR_MATCH_PREFIX          As String = "MATCH("
 Private Const STR_MATCH_ALL             As String = "*"
 Private Const STR_GLOB_PREFIX           As String = "GLOB("
 Private Const STR_GLOB_SEPARATOR        As String = "|"
+Private Const STR_REGEXP_PREFIX         As String = "REGEXP("
 Private Const STR_MARKER_SUFFIX         As String = ")"
 
 Private m_lHeaderPtr                As LongPtr
@@ -425,7 +430,8 @@ Friend Function frMapColumnIDs(ByVal lCount As LongPtr, ByVal lColumnIdsPtr As L
 End Function
 
 '--- SQL condition for one criteria binding, empty for DBCOMPAREOPS_IGNORE, values become parameters,
-'--- bHasMatch is set by 'MATCH(query)' criteria, 'GLOB(pattern|pattern)' criteria become GLOBs with wildcards
+'--- bHasMatch is set by 'MATCH(query)' criteria, 'GLOB(pattern|pattern)' criteria become GLOBs with wildcards,
+'--- 'REGEXP(pattern)' ones REGEXP
 Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vValue As Variant, aParams() As Variant, lParamCount As Long, _
             bHasMatch As Boolean, sExpr As String) As Long
     Dim lBaseOp         As Long
@@ -502,6 +508,14 @@ Private Function pvBuildCondition(ByVal lOrdinal As Long, ByVal lOp As Long, vVa
             If UBound(vAlts) > 0 Then
                 sExpr = "(" & sExpr & ")"
             End If
+            If lBaseOp = DBCOMPAREOPS_NE Then
+                sExpr = "NOT (" & sExpr & ")"
+            End If
+            Exit Function
+        End If
+        If Left$(vValue, Len(STR_REGEXP_PREFIX)) = STR_REGEXP_PREFIX And Right$(vValue, Len(STR_MARKER_SUFFIX)) = STR_MARKER_SUFFIX Then
+            sPattern = Mid$(vValue, Len(STR_REGEXP_PREFIX) + 1, Len(vValue) - Len(STR_REGEXP_PREFIX) - Len(STR_MARKER_SUFFIX))
+            sExpr = sColumn & " REGEXP " & pvAddParam(sPattern, aParams, lParamCount)
             If lBaseOp = DBCOMPAREOPS_NE Then
                 sExpr = "NOT (" & sExpr & ")"
             End If

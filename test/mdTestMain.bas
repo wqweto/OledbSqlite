@@ -1154,6 +1154,9 @@ Private Sub TestServerFilter()
     Dim rsClient        As ADODB.Recordset
     Dim vFilter         As Variant
     Dim vCase           As Variant
+    Dim vEngine         As Variant
+    Dim cnRx            As ADODB.Connection
+    Dim rsRx            As ADODB.Recordset
     Dim vSort           As Variant
     Dim vBookmark       As Variant
 
@@ -1211,6 +1214,42 @@ Private Sub TestServerFilter()
         TraceLog "=== " & FUNC_NAME & " glob " & vCase(0)
         rsServer.Filter = vCase(0)
         AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rsServer), CStr(vCase(0))
+    Next
+    '--- 'REGEXP(pattern)' with each Regexp Engine: Auto is ext/misc/regexp.c of the static build or else VBScript.RegExp,
+    '--- Builtin leaves winsqlite3.dll without regexp
+    For Each vEngine In Array("Auto", "Builtin", "VBScript")
+        Set cnRx = SqliteOpenConnection("Data Source=""" & sFile & """;Mode=Read;Regexp Engine=" & vEngine)
+        Set rsRx = pvOpenFilterTable(cnRx, adUseServer, adLockReadOnly)
+        If pvQueryValue(cnRx, "SELECT count(*) FROM pragma_function_list WHERE name = 'regexp'") > 0 Then
+            For Each vCase In Array( _
+                    Array("Code LIKE 'REGEXP(^1\d5$)'", "Code GLOB '1[0-9]5'"), _
+                    Array("Code LIKE 'REGEXP(^1.*5$)'", "Code GLOB '1*5'"), _
+                    Array("Code = 'REGEXP(^(12|34)\d$)'", "Code GLOB '12[0-9]' OR Code GLOB '34[0-9]'"), _
+                    Array("Code <> 'REGEXP(5$)'", "Code NOT GLOB '*5'"), _
+                    Array("Name LIKE 'REGEXP(^NAME)'", "0"), _
+                    Array("Note LIKE 'REGEXP(^Алфа 1\d$)'", "Note GLOB 'Алфа 1[0-9]'"), _
+                    Array("Note LIKE 'REGEXP(^[Аа]лфа 7)' AND Code LIKE 'REGEXP(0$)'", "Note GLOB '[Аа]лфа 7*' AND Code GLOB '*0'"))
+                TraceLog "=== " & FUNC_NAME & " regexp " & vEngine & " " & vCase(0)
+                rsRx.Filter = vCase(0)
+                AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rsRx), vEngine & " " & vCase(0)
+            Next
+        Else
+            AssertEqual "Builtin", vEngine, "no regexp with Regexp Engine=" & vEngine
+            AssertTrue LenB(pvFilterError(rsRx, "Code LIKE 'REGEXP(5$)'")) <> 0, "REGEXP without regexp"
+        End If
+        '--- only VBScript.RegExp has (?i) and lookahead
+        If vEngine = "VBScript" Then
+            For Each vCase In Array( _
+                    Array("Note = 'REGEXP((?i)^алфа 1\d$)'", "Note GLOB '[Аа]лфа 1[0-9]'"), _
+                    Array("Code = 'REGEXP(^(?!1)\d{2}$)'", "length(Code) = 2 AND Code NOT GLOB '1*'"))
+                TraceLog "=== " & FUNC_NAME & " regexp " & vEngine & " " & vCase(0)
+                rsRx.Filter = vCase(0)
+                AssertEqual pvGetExpectedSignature(cn, CStr(vCase(1))), pvGetIdsSignature(rsRx), vEngine & " " & vCase(0)
+            Next
+            AssertTrue LenB(pvFilterError(rsRx, "Code = 'REGEXP(([)'")) <> 0, "invalid pattern"
+        End If
+        rsRx.Close
+        cnRx.Close
     Next
     rsServer.Filter = adFilterNone
     rsClient.Filter = adFilterNone
@@ -2222,6 +2261,8 @@ Private Sub TestRc6Compat()
     Dim vCases          As Variant
     Dim lIdx            As Long
     Dim sError          As String
+    Dim cnShared        As ADODB.Connection
+    Dim rs              As ADODB.Recordset
 
     On Error GoTo EH
     TestBegin FUNC_NAME
@@ -2234,6 +2275,9 @@ Private Sub TestRc6Compat()
     AssertEqual 0, pvQueryValue(cn, "SELECT count(*) FROM pragma_collation_list WHERE name = 'Latin'"), "no Latin collation"
     sError = pvOpenError("hDB=" & cn.Properties("Database Handle").Value & ";RC6 Compat=True")
     AssertTrue InStr(sError, "RC6 Compat") > 0, "RC6 Compat with hDB: " & sError
+    Set cnShared = SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
+    AssertTrue cnShared.Execute("SELECT -1 AS x").Fields(0).Type <> adDouble, "hDB of a connection without RC6 Compat"
+    cnShared.Close
     cn.Close
     Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;RC6Compat=True")
     vCases = Array( _
@@ -2268,7 +2312,18 @@ Private Sub TestRc6Compat()
     AssertTrue InStr(sError, "UNIQUE") > 0, "NOCASE unique index: " & sError
     cn.Execute "CREATE TABLE l (v TEXT COLLATE Latin_NoCase);INSERT INTO l VALUES ('b'), (char(228) || 'x'), ('A'), ('c')", , adExecuteNoRecords
     AssertEqual "A," & ChrW$(228) & "x,b,c", pvQueryValue(cn, "SELECT group_concat(v, ',') FROM (SELECT v FROM l ORDER BY v)"), "Latin_NoCase order"
+    '--- a connection sharing the handle inherits RC6 Compat with the recordset part, also after the owner closes
+    Set cnShared = SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Value)
     cn.Close
+    AssertEqual adDouble, cnShared.Execute("SELECT -1 AS x").Fields(0).Type, "hDB of an RC6 Compat connection"
+    AssertEqual "real 2.0", pvEvalExpr(cnShared, "round(2.5)"), "RC6 round on the shared handle"
+    Set rs = New ADODB.Recordset
+    rs.CursorLocation = adUseClient
+    rs.Open "SELECT NULL AS Discount, 0.0 AS Quantity", cnShared, adOpenStatic, adLockBatchOptimistic
+    pvAssertField rs.Fields("Discount"), adVariant, 16
+    pvAssertField rs.Fields("Quantity"), adDouble, 8
+    rs.Close
+    cnShared.Close
     Exit Sub
 EH:
     TestError FUNC_NAME
@@ -2379,6 +2434,8 @@ Private Sub TestConnOptions()
     AssertTrue InStr(sError, "Invalid Foreign Keys") > 0, "invalid Foreign Keys: " & sError
     sError = pvOpenError("Data Source=""" & sFile & """;DateTime Format=Fortnight")
     AssertTrue InStr(sError, "Invalid DateTime Format") > 0, "invalid DateTime Format: " & sError
+    sError = pvOpenError("Data Source=""" & sFile & """;Regexp Engine=PCRE")
+    AssertTrue InStr(sError, "Invalid Regexp Engine") > 0, "invalid Regexp Engine: " & sError
     sError = pvOpenError("Data Source=""" & sFile & """;Command Timeout=1.5")
     AssertTrue InStr(sError, "Invalid Command Timeout") > 0, "invalid Command Timeout: " & sError
     pvDeleteFile sFile

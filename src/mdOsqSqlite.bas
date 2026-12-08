@@ -7,12 +7,19 @@ Attribute VB_Name = "mdOsqSqlite"
 ' SqliteOpen initializes SQLite (the release build omits autoinit), opens
 ' the file as UTF-8 (URI names allowed) and registers the SQL functions
 ' osq_sortkey(text) (a CompareString sort key, so ORDER BY and comparisons
-' match ADO's client cursor), osq_guid(x) and osq_guid_str(x). A handle
+' match ADO's client cursor), osq_guid(x) and osq_guid_str(x).
+' SqliteRegisterRegexp adds the regexp(pattern, text) that the REGEXP
+' operator calls: SQLite's ext/misc/regexp.c of the static build
+' (winsqlite3.dll has none) or VBScript.RegExp, where a leading (?i)
+' ignores case. A handle
 ' shared through hDB keeps its reference count in the client data of
 ' the connection (SQLite 3.44+), not in VB globals which are per thread:
 ' SqliteAddRef counts one more data source, SqliteClose closes a handle
 ' SqliteOpen made on the last release and never closes another library's
 ' handle, which has the SQL functions only while data sources share it.
+' The same client data has the handle's flags: owned by SqliteOpen and,
+' through SqliteSetHandleFlags, RC6 Compat, so data sources sharing the
+' handle read values as RC6 does too.
 ' Prepare,
 ' step and exec raise VB errors with SQLite's message and an HRESULT from
 ' SqliteGetHResult (CONSTRAINT, BUSY/LOCKED, NOMEM, PERM/READONLY, else
@@ -25,6 +32,21 @@ DefObj A-Z
 Private Const STR_MODULE_NAME As String = "mdOsqSqlite"
 
 '=========================================================================
+' Public enums
+'=========================================================================
+
+Public Enum UcsOsqRegexpEngine
+    ucsRgxAuto
+    ucsRgxBuiltin
+    ucsRgxVBScript
+End Enum
+
+Public Enum UcsOsqHandleFlags
+    ucsHflOwned = 1
+    ucsHflRc6Compat = 2
+End Enum
+
+'=========================================================================
 ' Constants and member variables
 '=========================================================================
 
@@ -34,9 +56,13 @@ Public Const STR_GUID_STR_FUNCTION      As String = "osq_guid_str"
 Private Const STR_REFS_CLIENTDATA       As String = "osq_refs"
 Private Const LNG_CLIENTDATA_VERSION    As Long = 3044000
 Private Const OFS_REFS_COUNT            As Long = 0
-Private Const OFS_REFS_OWNED            As Long = 4
+Private Const OFS_REFS_FLAGS            As Long = 4
 Private Const LNG_REFS_SIZE             As Long = 8
 Private Const STR_OWNED_TABLE           As String = "temp.osq_owned"
+Private Const STR_REGEXP_FUNCTION       As String = "regexp"
+Private Const STR_REGEXP_IGNORECASE     As String = "(?i)"
+Private Const ERR_REGEXP_FIRST          As Long = 5017
+Private Const ERR_REGEXP_LAST           As Long = 5021
 
 Private m_baSortKey()               As Byte
 Private m_lSortKeySize              As Long
@@ -44,6 +70,8 @@ Private m_lVersionNumber            As Long
 Private m_lFreeMemPtr               As LongPtr
 Private m_cyDeadline                As Currency
 Private m_bTimedOut                 As Boolean
+Private m_sRegexpPattern            As String
+Private m_oRegexp                   As Object
 
 '=========================================================================
 ' Error management
@@ -141,7 +169,7 @@ Public Sub SqliteAddRef(ByVal hDb As LongPtr)
     If lRefsPtr <> 0 Then
         lRefs = PeekLong(lRefsPtr + OFS_REFS_COUNT) + 1
         Call PokeLong(lRefsPtr + OFS_REFS_COUNT, lRefs)
-        bOwned = (PeekLong(lRefsPtr + OFS_REFS_OWNED) <> 0)
+        bOwned = (PeekLong(lRefsPtr + OFS_REFS_FLAGS) And ucsHflOwned) <> 0
     End If
     Call stub_sqlite3_mutex_leave(stub_sqlite3_db_mutex(hDb))
     FreeMem lNewPtr
@@ -177,7 +205,7 @@ Public Sub SqliteClose(ByVal hDb As LongPtr)
         If lRefsPtr <> 0 Then
             lRefs = PeekLong(lRefsPtr + OFS_REFS_COUNT) - 1
             Call PokeLong(lRefsPtr + OFS_REFS_COUNT, lRefs)
-            bOwned = (PeekLong(lRefsPtr + OFS_REFS_OWNED) <> 0)
+            bOwned = (PeekLong(lRefsPtr + OFS_REFS_FLAGS) And ucsHflOwned) <> 0
         End If
         Call stub_sqlite3_mutex_leave(stub_sqlite3_db_mutex(hDb))
         If lRefsPtr <> 0 Then
@@ -209,11 +237,58 @@ Public Function SqliteRegisterFunctions(ByVal hDb As LongPtr) As Long
     Next
 End Function
 
+'--- regexp(pattern, text) for the REGEXP operator: ext/misc/regexp.c when the SQLite in use has it (unless
+'--- VBScript), else VBScript.RegExp (unless Builtin, which leaves the operator without a function)
+Public Function SqliteRegisterRegexp(ByVal hDb As LongPtr, ByVal eEngine As UcsOsqRegexpEngine) As Long
+    Dim baName()        As Byte
+
+    If eEngine <> ucsRgxVBScript And pvHasRegexp() Then
+        SqliteRegisterRegexp = stub_sqlite3_regexp_init(hDb, NULL_PTR, NULL_PTR)
+    ElseIf eEngine <> ucsRgxBuiltin Then
+        baName = ToUtf8Array(STR_REGEXP_FUNCTION)
+        SqliteRegisterRegexp = stub_sqlite3_create_function_v2(hDb, VarPtr(baName(0)), 2, SQLITE_UTF16LE Or SQLITE_DETERMINISTIC, 0, pvAddr(AddressOf pvRegexpFunc), 0, 0, 0)
+    End If
+End Function
+
 Public Function SqliteGetFileName(ByVal hDb As LongPtr) As String
     Dim baMain()        As Byte
 
     baMain = ToUtf8Array("main")
     SqliteGetFileName = Utf8ToString(stub_sqlite3_db_filename(hDb, VarPtr(baMain(0))))
+End Function
+
+'--- sets or clears eFlags in the client data of hDb, no-op before SQLite 3.44
+Public Sub SqliteSetHandleFlags(ByVal hDb As LongPtr, ByVal eFlags As UcsOsqHandleFlags, ByVal bValue As Boolean)
+    Dim lRefsPtr        As LongPtr
+
+    If Not pvHasClientData() Then
+        Exit Sub
+    End If
+    Call stub_sqlite3_mutex_enter(stub_sqlite3_db_mutex(hDb))
+    lRefsPtr = pvGetRefs(hDb)
+    If lRefsPtr <> 0 Then
+        If bValue Then
+            Call PokeLong(lRefsPtr + OFS_REFS_FLAGS, PeekLong(lRefsPtr + OFS_REFS_FLAGS) Or eFlags)
+        Else
+            Call PokeLong(lRefsPtr + OFS_REFS_FLAGS, PeekLong(lRefsPtr + OFS_REFS_FLAGS) And Not eFlags)
+        End If
+    End If
+    Call stub_sqlite3_mutex_leave(stub_sqlite3_db_mutex(hDb))
+End Sub
+
+'--- whether all of eFlags are set in the client data of hDb, False before SQLite 3.44
+Public Function SqliteGetHandleFlags(ByVal hDb As LongPtr, ByVal eFlags As UcsOsqHandleFlags) As Boolean
+    Dim lRefsPtr        As LongPtr
+
+    If Not pvHasClientData() Then
+        Exit Function
+    End If
+    Call stub_sqlite3_mutex_enter(stub_sqlite3_db_mutex(hDb))
+    lRefsPtr = pvGetRefs(hDb)
+    If lRefsPtr <> 0 Then
+        SqliteGetHandleFlags = (PeekLong(lRefsPtr + OFS_REFS_FLAGS) And eFlags) = eFlags
+    End If
+    Call stub_sqlite3_mutex_leave(stub_sqlite3_db_mutex(hDb))
 End Function
 
 Public Function SqliteIsReadOnly(ByVal hDb As LongPtr) As Boolean
@@ -696,7 +771,24 @@ End Function
 Private Function pvAllocRefs(ByVal Owned As Boolean) As LongPtr
     pvAllocRefs = AllocMem(LNG_REFS_SIZE)
     Call PokeLong(pvAllocRefs + OFS_REFS_COUNT, 1)
-    Call PokeLong(pvAllocRefs + OFS_REFS_OWNED, -Owned)
+    Call PokeLong(pvAllocRefs + OFS_REFS_FLAGS, IIf(Owned, ucsHflOwned, 0))
+End Function
+
+'--- ext/misc/regexp.c is linked into the static build and into no winsqlite3.dll, which has to export its init
+Private Function pvHasRegexp() As Boolean
+    Const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT As Long = 2
+    Const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS As Long = 4
+    Dim hModule         As LongPtr
+
+    '--- the module with the code of SQLite, the DLL or EXE itself in the static build
+    If GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS Or GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, stub_sqlite3_libversion(), hModule) = 0 Then
+        Exit Function
+    End If
+    If hModule <> GetModuleHandle(StrPtr("winsqlite3")) Then
+        pvHasRegexp = True
+    Else
+        pvHasRegexp = (GetProcAddress(hModule, "sqlite3_regexp_init") <> 0)
+    End If
 End Function
 
 Private Function pvGetRefs(ByVal hDb As LongPtr) As LongPtr
@@ -774,6 +866,47 @@ Private Sub pvSortKeyFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, By
     Exit Sub
 EH:
     stub_sqlite3_result_null hContext
+End Sub
+
+'--- regexp(pattern, text) of VBScript.RegExp: 1 when text has a match, a leading (?i) ignores case, NULL for a NULL
+'--- argument, an invalid pattern fails the statement
+Private Sub pvRegexpFunc(ByVal hContext As LongPtr, ByVal lArgCount As Long, ByVal lArgsPtr As LongPtr)
+    Dim hPattern        As LongPtr
+    Dim hText           As LongPtr
+    Dim sPattern        As String
+    Dim bIgnoreCase     As Boolean
+    Dim sText           As String
+    Dim sError          As String
+
+    On Error GoTo EH
+    hPattern = PeekPtr(lArgsPtr)
+    hText = PeekPtr(lArgsPtr + PTR_SIZE)
+    If stub_sqlite3_value_type(hPattern) = SQLITE_NULL Or stub_sqlite3_value_type(hText) = SQLITE_NULL Then
+        stub_sqlite3_result_null hContext
+        Exit Sub
+    End If
+    sPattern = ToString(stub_sqlite3_value_text16(hPattern), Bytes:=stub_sqlite3_value_bytes16(hPattern))
+    '--- the compiled expression stays while the pattern does, as for every row of a filter
+    If m_oRegexp Is Nothing Or sPattern <> m_sRegexpPattern Then
+        bIgnoreCase = (Left$(sPattern, Len(STR_REGEXP_IGNORECASE)) = STR_REGEXP_IGNORECASE)
+        Set m_oRegexp = CreateObject("VBScript.RegExp")
+        m_oRegexp.IgnoreCase = bIgnoreCase
+        m_oRegexp.Pattern = IIf(bIgnoreCase, Mid$(sPattern, Len(STR_REGEXP_IGNORECASE) + 1), sPattern)
+        m_sRegexpPattern = sPattern
+    End If
+    sText = ToString(stub_sqlite3_value_text16(hText), Bytes:=stub_sqlite3_value_bytes16(hText))
+    stub_sqlite3_result_int hContext, IIf(m_oRegexp.Test(sText), 1, 0)
+    Exit Sub
+EH:
+    '--- VBScript.RegExp leaves the description of its pattern errors empty
+    If Err.Number >= ERR_REGEXP_FIRST And Err.Number <= ERR_REGEXP_LAST Then
+        sError = "regexp: " & Choose(Err.Number - ERR_REGEXP_FIRST + 1, "syntax error", "unexpected quantifier", "expected ']'", "expected ')'", _
+            "invalid range in character set") & " in " & sPattern
+    Else
+        sError = "regexp: " & Err.Description
+    End If
+    Set m_oRegexp = Nothing
+    stub_sqlite3_result_error16 hContext, StrPtr(sError), LenB(sError)
 End Sub
 
 '--- osq_guid(x): the 16-byte blob GUID columns hold for GUID text (braces optional) or such a blob, NULL otherwise

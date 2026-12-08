@@ -71,7 +71,13 @@ Private Const STR_MODULE_NAME As String = "mdOsqProvider"
 '                      cConnection (NOCASE, Latin, lower, like, round, the VB
 '                      functions etc.) for databases RC6 made, untyped columns
 '                      typed by their first value (adVariant without one) and
-'                      all columns writable, not with hDB
+'                      all columns writable, not with hDB, whose connection
+'                      is RC6 Compat when the handle's owner is
+'   Regexp Engine   -- the regexp() of the REGEXP operator and of REGEXP(...)
+'                      filters: Auto (default) SQLite's ext/misc/regexp.c in
+'                      the static build or else VBScript.RegExp, Builtin only
+'                      the former, VBScript only the latter (a leading (?i)
+'                      ignores case), not with hDB
 '
 ' Example: Data Source="C:\Data\test.db";Mode=ReadOnly;Cache Size=200
 '          hDB=12345678 (shares cn.Properties("Database Handle").Value of a cn)

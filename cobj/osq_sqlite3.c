@@ -6,6 +6,15 @@
 #define SQLITE_OMIT_SEH 1
 #define SQLITE_HAVE_C99_MATH_FUNCS 0
 #define HAVE_LOCALTIME_R 1
+/* the features of winsqlite3.dll that VBSQLite's helper leaves out */
+#define SQLITE_ENABLE_API_ARMOR 1
+#define SQLITE_ENABLE_BYTECODE_VTAB 1
+#define SQLITE_ENABLE_DBPAGE_VTAB 1
+#define SQLITE_ENABLE_DBSTAT_VTAB 1
+#define SQLITE_ENABLE_GEOPOLY 1
+#define SQLITE_ENABLE_RBU 1
+#define SQLITE_ENABLE_STAT4 1
+#define SQLITE_ENABLE_STMTVTAB 1
 
 #pragma comment(lib, "MSVCRT")
 #pragma comment(lib, "OLDNAMES")

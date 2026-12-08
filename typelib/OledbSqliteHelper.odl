@@ -2559,6 +2559,11 @@ library OledbSqliteHelper
         [entry("GetModuleHandleW")]
         LONG_PTR _stdcall GetModuleHandle(
                     [in] LONG_PTR ModuleName);
+        [entry("GetModuleHandleExW")]
+        long _stdcall GetModuleHandleEx(
+                    [in] long Flags,
+                    [in] LONG_PTR ModuleName,
+                    [in] void *Module);
         [entry("GetProcAddress")]
         LONG_PTR _stdcall GetProcAddress(
                     [in] LONG_PTR Module,

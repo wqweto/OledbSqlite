@@ -55,20 +55,33 @@ There is **no registered OLE DB provider**. `SqliteOpenConnection` creates light
 - **Commands:** multi-statement SQL, positional or named parameters (`?`, `@x`, `:x`, `$x`), records-affected counts, transactions (`BeginTrans`/`CommitTrans`/`RollbackTrans`).
 - **Navigation:** `rs.Index` and `rs.Seek` over the table's SQLite indexes, plus `rs.Find`, `rs.Resync` and `Field.UnderlyingValue`.
 - **Schema rowsets:** `cn.OpenSchema` for tables, columns, primary keys and indexes.
-- **Full-text quick filter** on server-side recordsets. A criterion of the form `LIKE 'MATCH(query)'` runs an FTS5 (or FTS4) query:
+- **Full-text quick filter** on server-side recordsets. A criterion of the form `= 'MATCH(query)'` runs an FTS5 (or FTS4) query, and `<> 'MATCH(query)'` keeps the rows it does not find:
 
   ```vb
-  rs.Filter = "Name LIKE 'MATCH(smith*)'"             ' words in Name
-  rs.Filter = "Name LIKE 'MATCH({Name City}: smith)'" ' in any of these columns
-  rs.Filter = "Name LIKE 'MATCH(*: smith london)'"    ' in any text column
+  rs.Filter = "Name = 'MATCH(smith*)'"                ' words in Name
+  rs.Filter = "Name = 'MATCH({Name City}: smith)'"    ' in any of these columns
+  rs.Filter = "Name = 'MATCH(*: smith london)'"       ' in any text column
+  rs.Filter = "Name <> 'MATCH(smith*)'"               ' without these words in Name
   ```
 
   The database's own FTS tables are used when present. Otherwise a temporary index is built on first use, and temp triggers keep it in sync with the connection's own writes.
-- **GLOB patterns** on server-side recordsets. A criterion of the form `LIKE 'GLOB(pattern)'` matches the column with `*` and `?` wildcards anywhere, case-insensitive, for what ADO's `LIKE` rejects (`LIKE '*123'` gives error 3001 on both cursors):
+- **GLOB patterns** on server-side recordsets. A criterion of the form `= 'GLOB(pattern)'` (or `<>` for the rows that do not match) matches the column with `*` and `?` wildcards anywhere, case-insensitive, for what ADO's `LIKE` rejects (`LIKE '*123'` gives error 3001 on both cursors):
 
   ```vb
-  rs.Filter = "Code LIKE 'GLOB(*123)'"                ' ends with 123
-  rs.Filter = "Code LIKE 'GLOB(*123|*45*)'"           ' ends with 123 or contains 45
+  rs.Filter = "Code = 'GLOB(*123)'"                   ' ends with 123
+  rs.Filter = "Code = 'GLOB(*123|*45*)'"              ' ends with 123 or contains 45
+  rs.Filter = "Code <> 'GLOB(*123)'"                  ' does not end with 123
+  ```
+- **Regular expressions** on server-side recordsets. A criterion of the form `= 'REGEXP(pattern)'` (or `<>`) becomes `Field REGEXP pattern`, and plain SQL can use the `REGEXP` operator too. Both run the `regexp()` that the provider registers on each connection it opens, chosen by the `Regexp Engine` option:
+  - `Auto` (default): SQLite's own `ext/misc/regexp.c` in the static DLL, `VBScript.RegExp` with `winsqlite3.dll`, which has no `regexp()`.
+  - `Builtin`: only `ext/misc/regexp.c`, so with `winsqlite3.dll` the filter fails with "no such function: REGEXP". It is case-sensitive, its `\w`, `\d` and `\b` know ASCII letters and digits only, and it has no backreferences or lookahead.
+  - `VBScript`: `VBScript.RegExp` with both DLLs. It has lookahead, backreferences and lazy quantifiers, and a leading `(?i)` ignores case, Cyrillic letters included. Its `\w`, `\d` and `\b` know ASCII only too. It costs a COM call per row, and the pattern is compiled once per filter.
+
+  ```vb
+  rs.Filter = "Code = 'REGEXP(^C-\d{4}$)'"            ' C- and four digits
+  rs.Filter = "Name = 'REGEXP([Оо][Оо][Дд]$)'"        ' ends with ООД in any case
+  rs.Filter = "Code <> 'REGEXP(^C-)'"                 ' does not start with C-
+  rs.Filter = "Name = 'REGEXP((?i)ООД$)'"             ' the same with Regexp Engine=VBScript
   ```
 - **Temp tables that clean up after themselves.** A server-side recordset opened with `adCmdTableDirect` on a `temp` table whose name starts with `#` drops the table, and the FTS tables over it, when the last recordset on it goes away (`rs.Close` or `Set rs = Nothing`). Recordsets of all ADO connections on the same `hDB` count. Any other table, `main` ones included, does the same with the provider's rowset property `Drop Table On Release`:
 
@@ -111,21 +124,37 @@ Two SQL functions convert GUIDs inside SQL:
 - `osq_guid('{...}')` turns GUID text into the 16-byte blob.
 - `osq_guid_str(x)` turns a blob back into `{...}` text.
 
-## Field properties
+## Properties
 
-`Field.Properties` of a server-side recordset come from the provider:
+The `Properties` collections of ADO objects show the provider's OLE DB properties. Next to the standard ones every provider has, these carry values of this provider, or are its own:
 
-| Property | Value |
-|---|---|
-| `BASECATALOGNAME`, `BASESCHEMANAME`, `BASETABLENAME`, `BASECOLUMNNAME` | Where a column comes from: empty catalog, `main` or the attached database, table and column. Empty for expressions |
-| `KEYCOLUMN` | Part of the primary key |
-| `ISAUTOINCREMENT` | `AUTOINCREMENT` column or the rowid alias `INTEGER PRIMARY KEY` |
-| `DEFAULTVALUE` | The `DEFAULT` of the column as SQL text (`'x'`, `1.5`, `CURRENT_TIMESTAMP`), `Null` without one |
-| `ISUNIQUE` | No two rows can have the same value: a single-column primary key or `UNIQUE` index |
-| `ColumnType` | RC6's `cField.ColumnType`: 1 integer, 2 double, 3 text, 4 blob, 5 null (`adVariant`), 6 date, 7 boolean, 8 short date, 9 time |
-| `OriginalDataType` | RC6's `cField.OriginalDataType`: the declared type as written (`VARCHAR(50)`, `DECIMAL(10,2)`), empty for expressions |
+| Object | Property | Value |
+|---|---|---|
+| Connection | `Database Handle` | The provider's own, read-only: the `sqlite3*` of the connection, for `hDB=` of another connection or for SQLite calls of your own (see Connection string) |
+| | `DBMS Name`, `DBMS Version` | `SQLite` and the version of the engine in use, e.g. `3.53.4` (the static DLL's own, or `winsqlite3.dll`'s) |
+| | `Provider Name`, `Provider Friendly Name`, `Provider Version`, `OLE DB Version` | `OledbSqlite.dll`, `OLE DB Provider for SQLite (OledbSqlite)`, `01.00.0000` and `02.70` |
+| | `Data Source`, `Data Source Name` | The database file, as opened (with `hDB` the file of that handle) |
+| | `Mode`, `Read-Only Data Source` | `adModeRead` (1) and `True` for `Mode=ReadOnly` or a read-only `hDB`, else `adModeReadWrite` (3) and `False` |
+| | `Extended Properties` | The connection string that `SqliteOpenConnection` got. `cn.ConnectionString` carries it too |
+| | `Current Catalog` | `main` |
+| | `Isolation Levels`, `Autocommit Isolation Levels` | Every level is accepted, and SQLite runs them all as serializable |
+| Command | `Command Time Out` | `cn.CommandTimeout`, or the `Command Timeout` of the connection string. `Execute` stops with "Query timeout expired" past it |
+| Recordset | `Drop Table On Release` | The provider's own, set before `Open`: the table of an `adCmdTableDirect` recordset is dropped with the last recordset on it, as for `#` temp tables (see Features) |
+| | `IRowsetLocate`, `IRowsetScroll`, `IRowsetFind`, `IRowsetView`, `IRowsetIndex`, `IRowsetChange`, `IRowsetUpdate`, `IColumnsRowset` and the other interface properties | Which interfaces the recordset has, by its kind (see OLE DB interfaces). ADO's `rs.Supports` comes from these |
+| | `Use Bookmarks`, `Fetch Backwards`, `Scroll Backwards`, `Bookmarks Ordered`, `Skip Deleted Bookmarks`, `Quick Restart` | `True` for a keyset (scrollable) recordset, `False` for a forward-only one |
+| | `Updatability`, `Own Inserts Visible`, `Own Changes Visible`, `Change Inserted Rows`, `Remove Deleted Rows` | Set for an updatable table opened with `adCmdTableDirect`, cleared for read-only ones |
+| | `Others' Inserts Visible` | `False`: the keys are read when the recordset opens, rows added by others show after `Requery` |
+| | `Server Cursor` | `True`, the provider itself is the cursor |
+| | `Lock Mode` | `None`: SQLite locks the whole database file, not rows |
+| Field | `BASECATALOGNAME`, `BASESCHEMANAME`, `BASETABLENAME`, `BASECOLUMNNAME` | Where a column comes from: empty catalog, `main` or the attached database, table and column. Empty for expressions |
+| | `KEYCOLUMN` | Part of the primary key |
+| | `ISAUTOINCREMENT` | `AUTOINCREMENT` column or the rowid alias `INTEGER PRIMARY KEY` |
+| | `DEFAULTVALUE` | The `DEFAULT` of the column as SQL text (`'x'`, `1.5`, `CURRENT_TIMESTAMP`), `Null` without one |
+| | `ISUNIQUE` | No two rows can have the same value: a single-column primary key or `UNIQUE` index |
+| | `ColumnType` | RC6's `cField.ColumnType`: 1 integer, 2 double, 3 text, 4 blob, 5 null (`adVariant`), 6 date, 7 boolean, 8 short date, 9 time |
+| | `OriginalDataType` | RC6's `cField.OriginalDataType`: the declared type as written (`VARCHAR(50)`, `DECIMAL(10,2)`), empty for expressions |
 
-A client-side recordset gets the properties of ADO's cursor engine instead. That is a fixed list of `BASECOLUMNNAME`, `BASETABLENAME`, `BASECATALOGNAME`, `BASESCHEMANAME`, `KEYCOLUMN`, `ISAUTOINCREMENT`, `RELATIONCONDITIONS`, `CALCULATIONINFO` and `OPTIMIZE`, and the engine drops any other provider column.
+`Field.Properties` of a server-side recordset come from the provider. A client-side recordset gets the properties of ADO's cursor engine instead. That is a fixed list of `BASECOLUMNNAME`, `BASETABLENAME`, `BASECATALOGNAME`, `BASESCHEMANAME`, `KEYCOLUMN`, `ISAUTOINCREMENT`, `RELATIONCONDITIONS`, `CALCULATIONINFO` and `OPTIMIZE`, and the engine drops any other provider column.
 
 ## Connection string
 
@@ -150,6 +179,7 @@ A client-side recordset gets the properties of ADO's cursor engine instead. That
 | `Binary GUID` | True | `False` stores GUID columns as `{...}` text instead of 16-byte blobs |
 | `Integer As BigInt` | False | `True` reports `INT` and `INTEGER` columns as `adBigInt` |
 | `RC6 Compat` | False | `True` makes SQL behave as in RC6's `cConnection`, see below |
+| `Regexp Engine` | Auto | The `regexp()` behind `REGEXP`: `Auto` (SQLite's own in the static DLL, else `VBScript.RegExp`), `Builtin` or `VBScript`, see Features. Not with `hDB` |
 
 `hDB=<sqlite3*>` opens the ADO connection on an SQLite connection that is already open, so both work on the same database connection: they share one transaction, the temp schema and the page cache. The handle can be another connection of ours, read back with `cn.Properties("Database Handle")` (a provider-specific, read-only property), or one opened by other code in the process, from any thread:
 
@@ -172,7 +202,7 @@ Recordsets follow RC6's `cRecordset` too:
 - a result column without a declared type, such as an expression, a `PRAGMA` column or a column of an untyped table, takes the type of its first value: a number, integer or real, is `adDouble` (SQLite stores both as numbers, and an integer would otherwise be the `Decimal` of `adBigInt`), and text is `adVarWChar(4000)` (or `Text Column Size`), so `Find`, `Filter` and `Sort` of client-side recordsets work on them. A later value that the column type cannot hold reads as `NULL`. Examples are text that is not a number in a number column, or a blob. Without a first value (`NULL` or no rows, as in `NULL AS Discount`) the column is `adVariant` and each value keeps its own type, so a `Double` set into it stays a `Double`. The cursor engine cannot find, filter or sort on `adVariant` columns;
 - every column can be written, expressions included, so a client-side recordset can change calculated columns. The cursor engine writes back only the columns of a base table.
 
-Results match RC6's, quirks included. One example is `cdate` of text in the form `yyyy-mm-dd`. `ratcliff` is not provided. RC6's own SQL rewriting in `OpenRecordset` is not done either, because the provider runs the SQL as it is given. The option cannot be combined with `hDB`, because the replaced `NOCASE` could not be put back on a handle that someone else owns.
+Results match RC6's, quirks included. One example is `cdate` of text in the form `yyyy-mm-dd`. `ratcliff` is not provided. RC6's own SQL rewriting in `OpenRecordset` is not done either, because the provider runs the SQL as it is given. The option cannot be given with `hDB`, because the replaced `NOCASE` could not be put back on a handle that someone else owns. A connection opened with `hDB` on the handle of an `RC6 Compat=True` connection is RC6 Compat by itself, recordsets included, also after the first connection closes.
 
 ### Provider and connection string
 
@@ -201,7 +231,7 @@ There are two ways to ship it, both from the same source:
 
 | | SQLite | Registration |
 |---|---|---|
-| **ActiveX DLL** `OledbSqlite.dll`, static build | Statically linked SQLite 3.53.4 with FTS5. No `winsqlite3.dll` needed | Registered, or registration-free through a manifest for `Provider` |
+| **ActiveX DLL** `OledbSqlite.dll`, static build | Statically linked SQLite 3.53.4 with FTS5, R*Tree, Geopoly, JSON, math functions, `soundex`, `dbstat`/`sqlite_dbpage`/`sqlite_stmt`/`bytecode` and STAT4. No `winsqlite3.dll` needed | Registered, or registration-free through a manifest for `Provider` |
 | **ActiveX DLL** `OledbSqlite.dll`, `winsqlite3` build | Windows' own `winsqlite3.dll` (Windows 10 and later) | Same |
 | **Modules in your EXE** (add `src\*` to the project) | Windows' own `winsqlite3.dll` (Windows 10 and later) | None |
 
@@ -241,8 +271,9 @@ These all run as SQL on the server-side cursor. The grid shows the result right 
 ```vb
 rs.Filter = "City = 'Sofia' AND Balance > 1000"
 rs.Filter = "Name LIKE 'Smith*'"                  ' ADO wildcards, case-insensitive
-rs.Filter = "Name LIKE 'MATCH(*: smith london)'"  ' full-text, any text column
-rs.Filter = "Code LIKE 'GLOB(*123)'"              ' ends with, ADO rejects LIKE '*123'
+rs.Filter = "Name = 'MATCH(*: smith london)'"     ' full-text, any text column
+rs.Filter = "Code = 'GLOB(*123)'"                 ' ends with, ADO rejects LIKE '*123'
+rs.Filter = "Code = 'REGEXP(^C-\d{4}$)'"          ' regular expression, see Regexp Engine
 rs.Filter = adFilterNone
 rs.Sort = "City, Balance DESC"
 rs.Find "Code = 'C-1042'", , adSearchForward, adBookmarkFirst
@@ -255,7 +286,7 @@ Private Sub txtSearch_Change()
     If LenB(txtSearch.Text) = 0 Then
         m_oRs.Filter = adFilterNone
     Else
-        m_oRs.Filter = "Name LIKE 'MATCH(*: " & Replace(txtSearch.Text, "'", "''") & "*)'"
+        m_oRs.Filter = "Name = 'MATCH(*: " & Replace(txtSearch.Text, "'", "''") & "*)'"
     End If
 End Sub
 ```
@@ -405,7 +436,7 @@ These are the OLE DB interfaces the provider implements, and the ADO features th
 | | `IColumnsInfo` | The `Fields` collection: names, types, sizes, precision and `Attributes` (`adFldIsNullable`, `adFldUpdatable`, `adFldLong` and so on) |
 | | `IConvertType` | Checks which column type conversions the provider supports |
 | | `IRowsetInfo` | Rowset properties: `rs.Supports` and `rs.Properties` |
-| | `IColumnsRowset` | `Field.Properties` (see Field properties). The Cursor Engine needs it to update and resync client-side recordsets |
+| | `IColumnsRowset` | `Field.Properties` (see Properties). The Cursor Engine needs it to update and resync client-side recordsets |
 | | `IRowsetIdentity` | Tells whether two row handles are the same row |
 | | `IRowsetChange` | `AddNew`, `Update` and `Delete` written at once (`adLockOptimistic`) |
 | | `IRowsetUpdate` | Pending changes of `adLockBatchOptimistic`: `UpdateBatch`, `CancelBatch`, `rs.Status`, `adFilterPendingRecords` and `Field.OriginalValue` |

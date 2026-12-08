@@ -389,6 +389,8 @@ Private Declare Function sqlite3_wal_hook Lib "winsqlite3" (ByVal p1 As LongPtr,
 Private Declare Function sqlite3_win32_set_directory Lib "winsqlite3" (ByVal vType As Long, ByVal zValue As LongPtr) As LongPtr
 Private Declare Function sqlite3_win32_set_directory16 Lib "winsqlite3" (ByVal vType As Long, ByVal zValue As LongPtr) As Long
 Private Declare Function sqlite3_win32_set_directory8 Lib "winsqlite3" (ByVal vType As Long, ByVal zValue As LongPtr) As Long
+'--- ext/misc/regexp.c of VBSQLite's sqlite3win32helper.c, not exported by winsqlite3.dll (SqliteOpen checks first)
+Private Declare Function sqlite3_regexp_init Lib "winsqlite3" (ByVal db As LongPtr, ByVal pzErrMsg As LongPtr, ByVal pApi As LongPtr) As Long
 
 '=========================================================================
 ' Functions
@@ -1594,6 +1596,10 @@ End Function
 
 Public Function stub_sqlite3_win32_set_directory8(ByVal vType As Long, ByVal zValue As LongPtr) As Long
     stub_sqlite3_win32_set_directory8 = sqlite3_win32_set_directory8(vType, zValue)
+End Function
+
+Public Function stub_sqlite3_regexp_init(ByVal db As LongPtr, ByVal pzErrMsg As LongPtr, ByVal pApi As LongPtr) As Long
+    stub_sqlite3_regexp_init = sqlite3_regexp_init(db, pzErrMsg, pApi)
 End Function
 
 '--- CDecl / C-variadic exports (8) - intentionally NOT declared so the
