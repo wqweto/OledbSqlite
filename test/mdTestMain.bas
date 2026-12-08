@@ -2404,6 +2404,11 @@ Private Sub TestConnOptions()
     cn.Execute "CREATE TABLE p (id INTEGER PRIMARY KEY);CREATE TABLE c (id INTEGER PRIMARY KEY, p INTEGER REFERENCES p(id))", , adExecuteNoRecords
     AssertEqual 0, pvQueryValue(cn, "PRAGMA foreign_keys"), "foreign_keys left alone"
     cn.Close
+    '--- a bare file name without any Key=Value pair
+    Set cn = SqliteOpenConnection(sFile)
+    AssertEqual 2, pvQueryValue(cn, "SELECT count(*) FROM sqlite_master WHERE name IN ('p', 'c')"), "bare file name"
+    AssertEqual sFile, cn.Properties("Data Source").Value, "Data Source of a bare file name"
+    cn.Close
     Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;Mode=ReadWrite;Foreign Keys=True;Synchronous=Normal;Busy Timeout=0.25")
     AssertEqual 1, pvQueryValue(cn, "PRAGMA foreign_keys"), "Foreign Keys=True"
     AssertEqual 1, pvQueryValue(cn, "PRAGMA synchronous"), "Synchronous=Normal"

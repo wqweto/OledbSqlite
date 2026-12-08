@@ -29,7 +29,8 @@ Private Const STR_MODULE_NAME As String = "mdOsqProvider"
 ' sConnStr is a list of Key=Value pairs separated by ; as in OLE DB init strings:
 ' keys are case-insensitive, the last of repeated keys wins, values may be quoted
 ' with "" or '' (needed for ; or leading/trailing spaces) and a doubled quote
-' inside a quoted value is a literal one i.e. Data Source='C:\It''s\x.db'
+' inside a quoted value is a literal one i.e. Data Source='C:\It''s\x.db'.
+' A string without any = is a bare database file name with no options.
 '
 '   Data Source     -- database file name, required unless hDB (aliases
 '                      Database, DataSource, Filename)
@@ -100,7 +101,12 @@ Public Function SqliteOpenConnection(sConnStr As String) As ADODB.Connection
     Dim vErr            As Variant
 
     TraceLog "SqliteOpenConnection " & sConnStr
-    sFileName = GetConnStrOption(sConnStr, "datasource|database|filename")
+    '--- no Key=Value pair at all is a bare file name
+    If InStr(sConnStr, "=") = 0 Then
+        sFileName = sConnStr
+    Else
+        sFileName = GetConnStrOption(sConnStr, "datasource|database|filename")
+    End If
     If LenB(sFileName) = 0 And LenB(GetConnStrOption(sConnStr, "hdb|databasehandle")) = 0 Then
         On Error GoTo 0
         Err.Raise E_INVALIDARG, , "Data Source or hDB missing in the connection string"

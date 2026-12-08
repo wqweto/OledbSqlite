@@ -7,6 +7,8 @@ Dim cn As ADODB.Connection
 Dim rs As ADODB.Recordset
 
 Set cn = SqliteOpenConnection("Data Source=C:\Data\lists.db;Cache Size=10")
+' or just the file with the default options
+Set cn = SqliteOpenConnection("C:\Data\lists.db")
 Set rs = New ADODB.Recordset
 rs.CursorLocation = adUseServer
 rs.Open "contragents", cn, adOpenKeyset, adLockOptimistic, adCmdTableDirect
@@ -236,6 +238,19 @@ There are two ways to ship it, both from the same source:
 | **Modules in your EXE** (add `src\*` to the project) | Windows' own `winsqlite3.dll` (Windows 10 and later) | None |
 
 Only `Provider` is public. It is `GlobalMultiUse`, so `SqliteOpenConnection` can be called directly. Module names are prefixed (`mdOsq*`, `cOsq*`) so they can live next to your own code.
+
+Without any references, for example from VBA, create `Provider` late-bound. `SqliteOpenConnection` takes a connection string or just the database file and returns a standard `ADODB.Connection`, so everything after it is plain ADO: `Execute` gives an `ADODB.Recordset`, here a client-side one, which knows its `RecordCount`:
+
+```vb
+With CreateObject("OledbSqlite.Provider")
+    With .SqliteOpenConnection("C:\Data\lists.db")
+        .CursorLocation = 3 ' adUseClient
+        With .Execute("SELECT * FROM sqlite_master")
+            Debug.Print .RecordCount
+        End With
+    End With
+End With
+```
 
 ## Examples
 
