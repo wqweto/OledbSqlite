@@ -98,6 +98,15 @@ There is **no registered OLE DB provider**. `SqliteOpenConnection` creates light
   ```
 
   The Cursor Engine (`adUseClient`) releases the provider's rowset at the end of `Open`, so there the table goes as soon as its rows are read.
+- **Encryption** in SQLCipher's file format, with both DLLs. `Password` opens or creates an encrypted database, and `Encryption` picks the format: `SQLCipher4` (the default: AES-256-CBC, HMAC-SHA512, PBKDF2-HMAC-SHA512 with 256,000 iterations, 4096-byte pages), `SQLCipher3`, `SQLCipher2` or `SQLCipher1`. Pages are written as SQLite3 Multiple Ciphers writes them with `cipher=sqlcipher` and `legacy=4` to `1` (checked both ways with RC6's `cairo_sqlite.dll`). Windows' CryptoAPI does the cryptography (its AES provider, XP SP3 and later, with HMAC and PBKDF2 built on its hashes), through a VFS of the provider, so nothing else needs to be installed. `PRAGMA rekey` changes the password in place:
+
+  ```vb
+  Set cn = SqliteOpenConnection("Data Source=C:\Data\secret.db;Password=s3cret")
+  cn.Execute "PRAGMA rekey = 'n3w s3cret'"
+  cn.Execute "VACUUM INTO 'C:\Data\plain.db'"        ' an unencrypted copy
+  ```
+
+  A wrong password or format fails `SqliteOpenConnection` with "wrong Password or Encryption". Opening costs the key derivation, about 0.4 s for `SQLCipher4`. With a password the temp database, sorts and statement journals stay in memory (`temp_store = MEMORY`). `Journal Mode=WAL` and `hDB` cannot be combined with a password. `PRAGMA rekey` runs a `VACUUM`, so it needs no open transaction and no statements in progress. It keeps the old password if it fails or is cut short, and `SQLCipher1`, whose pages have no HMAC, cannot be rekeyed. A hot journal left by a crash rolls back only with this provider, because SQLCipher checksums journal pages differently, while the database file itself is compatible. RC6's own `CodecType` encryption is not supported.
 
 ## Data types
 
@@ -180,8 +189,10 @@ The `Properties` collections of ADO objects show the provider's OLE DB propertie
 | `DateTime Format` | `ISO8601` | How dates are stored: `ISO8601` (`yyyy-mm-dd hh:nn:ss` text), `UnixEpoch` (seconds since 1970-01-01), `JulianDay` (real), `Ticks` (.NET ticks), `InvariantCulture` (`mm/dd/yyyy hh:nn:ss` text) or `CurrentCulture` (`CStr` text). Whole seconds, no time zone conversion |
 | `Binary GUID` | True | `False` stores GUID columns as `{...}` text instead of 16-byte blobs |
 | `Integer As BigInt` | False | `True` reports `INT` and `INTEGER` columns as `adBigInt` |
-| `RC6 Compat` | False | `True` makes SQL behave as in RC6's `cConnection`, see below |
+| `RC6 Compat` | False | `True` makes SQL behave as in RC6's `cConnection`, see RC6 compatibility |
 | `Regexp Engine` | Auto | The `regexp()` behind `REGEXP`: `Auto` (SQLite's own in the static DLL, else `VBScript.RegExp`), `Builtin` or `VBScript`, see Features. Not with `hDB` |
+| `Password` (or `Pwd`) | | Opens or creates the database encrypted, see Features. Not with `hDB` or `Journal Mode=WAL`. The trace log masks it, the provider string keeps it |
+| `Encryption` | `SQLCipher4` | Which SQLCipher version's file format the `Password` encrypts with: `SQLCipher4`, `SQLCipher3`, `SQLCipher2` or `SQLCipher1`. An existing file opens only with the version it was made in |
 
 `hDB=<sqlite3*>` opens the ADO connection on an SQLite connection that is already open, so both work on the same database connection: they share one transaction, the temp schema and the page cache. The handle can be another connection of ours, read back with `cn.Properties("Database Handle")` (a provider-specific, read-only property), or one opened by other code in the process, from any thread:
 
@@ -192,21 +203,6 @@ Set cnSecond = SqliteOpenConnection("hDB=" & cn.Properties("Database Handle").Va
 It needs SQLite 3.44 or later. A handle the provider opened closes when the last ADO connection on it goes away; a handle opened by other code is never closed by the provider. The file name and read-only state come from the handle. `Cache Size`, `Busy Timeout`, `Journal Mode`, `Synchronous`, `Locking Mode` and `Foreign Keys` change the shared connection only when given in the connection string. `BeginTrans` on one ADO connection starts the transaction of all of them.
 
 `Journal Mode=WAL` lets readers and a writer work at the same time: a commit does not wait for open readers, and they keep seeing their snapshot. Use it when, for example, a background job refreshes the cache while a grid reads it. WAL is stored in the database file, so later connections, read-only ones included, open it in WAL until `Journal Mode=Delete` turns it back. Keep the default for files on network shares, where WAL does not work, and on read-only media.
-
-`RC6 Compat=True` is for databases made with RC6 (vbRichClient), whose `cConnection` replaces SQLite's case handling with Unicode-aware versions. An index on a `COLLATE NOCASE` column of such a file is sorted by RC6's rules, so the provider has to use the same ones to find rows in it. With the option the connection gets:
-
-- `NOCASE` that folds all of Unicode with `CharLowerBuffW`, not just ASCII, plus the `Latin` and `Latin_NoCase` collations (invariant locale, accents and symbols ignored);
-- `lower`, `upper` and `LIKE` for all of Unicode. `LIKE` is VB's `Like` without case: `%` and `_` work as `*` and `?`, and `#` and `[a-z]` work too. `LIKE ... ESCAPE` keeps SQLite's own version;
-- banker's `round`, `iif`, and RC6's VB functions: `cdate`, `cshortdate`, `ctime`, `cdbl`, `clng`, `ccur`, `datediff`, `datepart`, `format$`, `instr`, `left$`, `right$`, `mid$`, `lcase$`, `ucase$`, `fix`, `sgn`, `sqr`, `exp`, `log` (natural), `log10`, `pow`, the trigonometric functions, and the `first`/`last(value, sortkey)` aggregates.
-
-Recordsets follow RC6's `cRecordset` too:
-
-- a result column without a declared type, such as an expression, a `PRAGMA` column or a column of an untyped table, takes the type of its first value: a number, integer or real, is `adDouble` (SQLite stores both as numbers, and an integer would otherwise be the `Decimal` of `adBigInt`), and text is `adVarWChar(4000)` (or `Text Column Size`), so `Find`, `Filter` and `Sort` of client-side recordsets work on them. A later value that the column type cannot hold reads as `NULL`. Examples are text that is not a number in a number column, or a blob. Without a first value (`NULL` or no rows, as in `NULL AS Discount`) the column is `adVariant` and each value keeps its own type, so a `Double` set into it stays a `Double`. The cursor engine cannot find, filter or sort on `adVariant` columns;
-- every column can be written, expressions included, so a client-side recordset can change calculated columns. The cursor engine writes back only the columns of a base table.
-
-Results match RC6's, quirks included. One example is `cdate` of text in the form `yyyy-mm-dd`. `ratcliff` is not provided. RC6's own SQL rewriting in `OpenRecordset` is not done either, because the provider runs the SQL as it is given. The option cannot be given with `hDB`, because the replaced `NOCASE` could not be put back on a handle that someone else owns. A connection opened with `hDB` on the handle of an `RC6 Compat=True` connection is RC6 Compat by itself, recordsets included, also after the first connection closes.
-
-To move RC6 code off RC6 without rewriting it, [contrib/RC6](contrib/RC6/README.md) has a template of RC6's `cConnection`, `cRecordset`, `cFields`, `cField` and `cCommand` over OledbSqlite with this option. It holds only the members one application used, and the rest are added the same way.
 
 ### Provider and connection string
 
@@ -228,6 +224,33 @@ cnCopy.Open "Provider=OledbSqlite.Provider;Data Source=C:\Data\lists.db;Extended
 ADO passes on only the keys it knows, `Data Source`, `Mode` and `Extended Properties`, so the provider's own options go in `Extended Properties`. ADO reads `Mode` itself with its own values (`Read`, `ReadWrite`, `Share Deny None` and so on), and a missing file is then created. `Mode=ReadWrite` inside `Extended Properties` keeps the provider's meaning and does not create one.
 
 The provider registers its class factory in the process with the first `SqliteOpenConnection` and revokes it when the last connection closes. So without an open connection, or in a process that never called `SqliteOpenConnection`, `cn.Open "Provider=OledbSqlite.Provider;..."` fails with "No such interface supported" (`E_NOINTERFACE`): COM then creates the `Provider` class itself, which is no data source.
+
+## RC6 compatibility
+
+`RC6 Compat=True` in the connection string is for databases made with RC6 (vbRichClient), whose `cConnection` replaces SQLite's case handling with Unicode-aware versions. An index on a `COLLATE NOCASE` column of such a file is sorted by RC6's rules, so the provider has to use the same ones to find rows in it.
+
+### SQL
+
+With the option the connection gets:
+
+- `NOCASE` that folds all of Unicode with `CharLowerBuffW`, not just ASCII, plus the `Latin` and `Latin_NoCase` collations (invariant locale, accents and symbols ignored);
+- `lower`, `upper` and `LIKE` for all of Unicode. `LIKE` is VB's `Like` without case: `%` and `_` work as `*` and `?`, and `#` and `[a-z]` work too. `LIKE ... ESCAPE` keeps SQLite's own version;
+- banker's `round`, `iif`, and RC6's VB functions: `cdate`, `cshortdate`, `ctime`, `cdbl`, `clng`, `ccur`, `datediff`, `datepart`, `format$`, `instr`, `left$`, `right$`, `mid$`, `lcase$`, `ucase$`, `fix`, `sgn`, `sqr`, `exp`, `log` (natural), `log10`, `pow`, the trigonometric functions, and the `first`/`last(value, sortkey)` aggregates.
+
+### Recordsets
+
+Recordsets follow RC6's `cRecordset` too:
+
+- a result column without a declared type, such as an expression, a `PRAGMA` column or a column of an untyped table, takes the type of its first value: a number, integer or real, is `adDouble` (SQLite stores both as numbers, and an integer would otherwise be the `Decimal` of `adBigInt`), and text is `adVarWChar(4000)` (or `Text Column Size`), so `Find`, `Filter` and `Sort` of client-side recordsets work on them. A later value that the column type cannot hold reads as `NULL`. Examples are text that is not a number in a number column, or a blob. Without a first value (`NULL` or no rows, as in `NULL AS Discount`) the column is `adVariant` and each value keeps its own type, so a `Double` set into it stays a `Double`. The cursor engine cannot find, filter or sort on `adVariant` columns;
+- every column can be written, expressions included, so a client-side recordset can change calculated columns. The cursor engine writes back only the columns of a base table.
+
+### Differences and limits
+
+Results match RC6's, quirks included. One example is `cdate` of text in the form `yyyy-mm-dd`. `ratcliff` is not provided. RC6's own SQL rewriting in `OpenRecordset` is not done either, because the provider runs the SQL as it is given. The option cannot be given with `hDB`, because the replaced `NOCASE` could not be put back on a handle that someone else owns. A connection opened with `hDB` on the handle of an `RC6 Compat=True` connection is RC6 Compat by itself, recordsets included, also after the first connection closes.
+
+### Replacement classes
+
+To move RC6 code off RC6 without rewriting it, [contrib/RC6](contrib/RC6/README.md) has a template of RC6's `cConnection`, `cRecordset`, `cFields`, `cField` and `cCommand` over OledbSqlite with this option. It holds only the members one application used, and the rest are added the same way.
 
 ## Using it
 

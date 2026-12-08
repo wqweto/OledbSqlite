@@ -7,7 +7,9 @@ Attribute VB_Name = "mdOsqSqlite"
 ' SqliteOpen initializes SQLite (the release build omits autoinit), opens
 ' the file as UTF-8 (URI names allowed) and registers the SQL functions
 ' osq_sortkey(text) (a CompareString sort key, so ORDER BY and comparisons
-' match ADO's client cursor), osq_guid(x) and osq_guid_str(x).
+' match ADO's client cursor), osq_guid(x) and osq_guid_str(x). With a
+' Password it opens through the osq-cipher VFS of mdOsqCipher, checks the
+' key and gives an empty file the page size and reserve of the format.
 ' SqliteRegisterRegexp adds the regexp(pattern, text) that the REGEXP
 ' operator calls: SQLite's ext/misc/regexp.c of the static build
 ' (winsqlite3.dll has none) or VBScript.RegExp, where a leading (?i)
@@ -85,13 +87,18 @@ End Sub
 ' Functions
 '=========================================================================
 
-Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean, Optional ByVal NoCreate As Boolean) As LongPtr
+'--- a Password opens the file through the osq-cipher VFS of mdOsqCipher in the SQLCipher format of Encryption
+Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean, Optional ByVal NoCreate As Boolean, _
+            Optional Password As String, Optional ByVal Encryption As UcsOsqCipherFormat) As LongPtr
     Const FUNC_NAME     As String = "SqliteOpen"
     Dim baFile()        As Byte
     Dim lFlags          As Long
+    Dim baVfs()         As Byte
+    Dim lVfsPtr         As LongPtr
     Dim hDb             As LongPtr
     Dim lResult         As Long
     Dim sError          As String
+    Dim vErr            As Variant
 
     On Error GoTo EH
     baFile = ToUtf8Array(sFile)
@@ -108,7 +115,13 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean, Optional
         On Error GoTo 0
         Err.Raise E_FAIL, , "Cannot initialize SQLite: " & lResult
     End If
-    lResult = stub_sqlite3_open_v2(VarPtr(baFile(0)), VarPtr(hDb), lFlags Or SQLITE_OPEN_URI, 0)
+    If LenB(Password) <> 0 Then
+        baVfs = ToUtf8Array(CipherBeginOpen(Password, Encryption))
+        lVfsPtr = VarPtr(baVfs(0))
+    End If
+    lResult = stub_sqlite3_open_v2(VarPtr(baFile(0)), VarPtr(hDb), lFlags Or SQLITE_OPEN_URI, lVfsPtr)
+    '--- the key context goes to the main file, unless the open failed before it
+    CipherEndOpen
     If lResult <> SQLITE_OK Then
         sError = SqliteGetError(hDb, lResult)
         If hDb <> 0 Then
@@ -132,10 +145,18 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean, Optional
             Err.Raise E_FAIL, , "Cannot set the client data: " & lResult
         End If
     End If
+    If lVfsPtr <> NULL_PTR Then
+        pvPrepareCipher hDb, sFile, bReadOnly, Encryption
+    End If
     SqliteOpen = hDb
     Exit Function
 EH:
-    RaiseError FUNC_NAME
+    vErr = PushError
+    CipherEndOpen
+    If hDb <> 0 Then
+        Call stub_sqlite3_close_v2(hDb)
+    End If
+    PopRaiseError vErr, STR_MODULE_NAME, FUNC_NAME
 End Function
 
 '--- one more data source on hDb (any thread), a handle of another library counts its owner as the first reference
@@ -811,6 +832,39 @@ Private Function pvSetRefs(ByVal hDb As LongPtr, ByVal lRefsPtr As LongPtr) As L
     baName = ToUtf8Array(STR_REFS_CLIENTDATA)
     pvSetRefs = stub_sqlite3_set_clientdata(hDb, VarPtr(baName(0)), lRefsPtr, m_lFreeMemPtr)
 End Function
+
+'--- a wrong Password reads page 1 as zeros so SQLite finds no database, a new file gets the page size and reserve of eFormat
+Private Sub pvPrepareCipher(ByVal hDb As LongPtr, sFile As String, ByVal bReadOnly As Boolean, ByVal eFormat As UcsOsqCipherFormat)
+    Const SQLITE_NOTADB                         As Long = 26
+    Const SQLITE_FCNTL_RESERVE_BYTES            As Long = 38
+    Dim lResult         As Long
+    Dim baMain()        As Byte
+    Dim lReserve        As Long
+
+    CipherBindHandle hDb
+    lResult = SqliteExecQuiet(hDb, "SELECT count(*) FROM sqlite_master")
+    If (lResult And &HFF&) = SQLITE_NOTADB Then
+        On Error GoTo 0
+        Err.Raise E_FAIL, , "Cannot open " & sFile & ": wrong Password or Encryption (file is not a database)"
+    ElseIf lResult <> SQLITE_OK Then
+        On Error GoTo 0
+        Err.Raise E_FAIL, , "Cannot open " & sFile & ": " & SqliteGetError(hDb, lResult)
+    End If
+    If bReadOnly Then
+        Exit Sub
+    End If
+    If SqliteQueryValue(hDb, "PRAGMA page_count") <> 0 Then
+        Exit Sub
+    End If
+    SqliteExec hDb, "PRAGMA page_size = " & CipherGetPageSize(eFormat)
+    baMain = ToUtf8Array("main")
+    lReserve = CipherGetReserve(eFormat)
+    lResult = stub_sqlite3_file_control(hDb, VarPtr(baMain(0)), SQLITE_FCNTL_RESERVE_BYTES, VarPtr(lReserve))
+    If lResult <> SQLITE_OK Then
+        On Error GoTo 0
+        Err.Raise E_FAIL, , "Cannot set the reserved bytes of " & sFile & ": " & lResult
+    End If
+End Sub
 
 '--- a busy function stays registered (SQLite refuses), called from Class_Terminate so no error handler
 Private Sub pvUnregisterFunctions(ByVal hDb As LongPtr)

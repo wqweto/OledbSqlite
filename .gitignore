@@ -15,3 +15,7 @@
 *.old
 *.pdb
 *.script
+*.scc
+
+# scratch folders at any depth
+__DEL__/
