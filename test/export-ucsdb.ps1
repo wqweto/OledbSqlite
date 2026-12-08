@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$Database,
     [datetime]$ToDate = '2026-11-28',
     [int]$Months = 3,
-    [string]$OutFile = 'bin\test_db2.db',
+    [string]$OutFile = 'test\test_db2.db',
     [ValidateSet('contragents', 'documents')][string[]]$Tables = @('contragents', 'documents'),
     [switch]$Append,
     [string[]]$SizedTextColumns = @('CgName'),

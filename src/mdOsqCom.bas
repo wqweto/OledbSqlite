@@ -19,7 +19,8 @@ Attribute VB_Name = "mdOsqCom"
 ' of its public classes live: once the client released its last Provider
 ' it resets the project on DllCanUnloadNow and terminates the provider
 ' objects ADO still holds. So while any header lives the module holds a
-' Provider of its own (m_oKeepAlive), per thread as all module data.
+' Provider of its own (m_oKeepAlive), per thread as all module data. Only
+' the DLL project defines OSQ_DLL, the EXE projects have no Provider.
 '
 '=========================================================================
 Option Explicit
@@ -105,7 +106,9 @@ Private m_aIidCount(0 To [_ucsIfcMax]) As Long
 Private m_aIfcName(0 To [_ucsIfcMax]) As String
 Private m_aIidUnknown(0 To 3)       As Long
 Private m_lObjects                  As Long
-Private m_oKeepAlive                As Provider
+#If OSQ_DLL Then
+    Private m_oKeepAlive            As Provider
+#End If
 Private m_cKnownIids                As Collection
 
 '=========================================================================
@@ -181,9 +184,11 @@ Public Function ComCreateObject(ByVal lOwnerPtr As LongPtr, Kinds As Variant) As
     ComInit
     ComCreateObject = AllocMem(HDR_SLOTS + (UBound(Kinds) + 1) * SLOT_SIZE)
     m_lObjects = m_lObjects + 1
+#If OSQ_DLL Then
     If m_oKeepAlive Is Nothing Then
         Set m_oKeepAlive = New Provider
     End If
+#End If
     Call PokePtr(ComCreateObject + HDR_OWNER, lOwnerPtr)
     Call PokeLong(ComCreateObject + HDR_COUNT, UBound(Kinds) + 1)
     For lIdx = 0 To UBound(Kinds)
@@ -205,9 +210,11 @@ Public Sub ComDestroyObject(ByVal lHeaderPtr As LongPtr)
     End If
     FreeMem lHeaderPtr
     m_lObjects = m_lObjects - 1
+#If OSQ_DLL Then
     If m_lObjects = 0 Then
         Set m_oKeepAlive = Nothing
     End If
+#End If
 End Sub
 
 Public Function ComGetOwner(ByVal This As LongPtr) As LongPtr

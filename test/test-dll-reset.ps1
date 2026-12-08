@@ -1,5 +1,5 @@
 param(
-    [string]$Dir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'bin'),
+    [string]$Dir = $PSScriptRoot,
     [switch]$Query,
     [switch]$KeepProvider
 )
@@ -23,7 +23,7 @@ $db = Join-Path $Dir 'dllreset.db'
 $trace = Join-Path $Dir 'dllreset-trace.log'
 Remove-Item $db, $trace -ErrorAction SilentlyContinue
 $provider = New-Object -ComObject OledbSqlite.Provider
-$provider.StartTrace($trace)
+$provider.SqliteStartTrace($trace)
 $cn = $provider.SqliteOpenConnection("Data Source=""$db"";Mode=ReadWriteCreate")
 $cn.Execute('CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)', [ref]$null, 1 + 128) | Out-Null
 # --- the client keeps only the ADO connection, as ADO clients do

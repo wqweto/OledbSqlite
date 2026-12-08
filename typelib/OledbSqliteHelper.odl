@@ -2550,6 +2550,12 @@ library OledbSqliteHelper
                     [in] LONG_PTR Buffer,
                     [in] long Size,
                     [in] LONG_PTR Arguments);
+        [entry("GetFullPathNameW")]
+        long _stdcall GetFullPathName(
+                    [in] LONG_PTR FileName,
+                    [in] long BufferLength,
+                    [in] LONG_PTR Buffer,
+                    [in] LONG_PTR FilePart);
         [entry("GetModuleHandleW")]
         LONG_PTR _stdcall GetModuleHandle(
                     [in] LONG_PTR ModuleName);

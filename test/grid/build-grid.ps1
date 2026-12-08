@@ -1,18 +1,18 @@
 param(
     [string]$Rc = 'C:\Program Files (x86)\Microsoft SDKs\Windows\v7.1A\Bin\RC.Exe'
 )
-# Builds test\cg\OledbSqliteGrid.vbp twice: bin\OledbSqliteGrid-static.exe with SQLite linked in from cobj\*.cobj and
-# bin\OledbSqliteGrid.exe on winsqlite3.dll. VB6 /make skips the LinkBefore=replace_cobj.bat step of the IDE linker
+# Builds test\grid\OledbSqliteGrid.vbp twice: test\grid\OledbSqliteGrid-static.exe with SQLite linked in from cobj\*.cobj and
+# test\grid\OledbSqliteGrid.exe on winsqlite3.dll. VB6 /make skips the LinkBefore=replace_cobj.bat step of the IDE linker
 # add-in, so for the static one a background job swaps the objects of the sqlite3win32 modules with the cobj ones as
 # soon as VB writes them, before LINK runs.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $vb6 = 'C:\Program Files (x86)\Microsoft Visual Studio\VB98\VB6.EXE'
 $vbp = Join-Path $PSScriptRoot 'OledbSqliteGrid.vbp'
-$bin = Join-Path $root 'bin'
-$exe = Join-Path $bin 'OledbSqliteGrid.exe'
-$staticExe = Join-Path $bin 'OledbSqliteGrid-static.exe'
-$buildLog = Join-Path $bin 'build-grid.log'
+$outDir = $PSScriptRoot
+$exe = Join-Path $outDir 'OledbSqliteGrid.exe'
+$staticExe = Join-Path $outDir 'OledbSqliteGrid-static.exe'
+$buildLog = Join-Path $outDir 'build-grid.log'
 
 function Remove-Exe([string]$Path) {
     if (Test-Path $Path) {
@@ -23,7 +23,7 @@ function Remove-Exe([string]$Path) {
 function Invoke-Make {
     if (Test-Path $buildLog) { Remove-Item $buildLog }
     #--- a stale object (left by a failed link) is not written again by VB and gets linked in
-    Remove-Item (Join-Path $bin 'sqlite3win32*.obj') -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $outDir 'sqlite3win32*.obj') -ErrorAction SilentlyContinue
     Start-Process -FilePath $vb6 -ArgumentList '/make', "`"$vbp`"", '/out', "`"$buildLog`"" -Wait | Out-Null
     Get-Content $buildLog | Where-Object { $_ -and $_ -notmatch 'can not be public' -and $_ -notmatch 'has been changed to private' } | Write-Host
     return (Test-Path $exe)
@@ -39,11 +39,11 @@ Remove-Exe $exe
 Remove-Exe $staticExe
 #--- static: SQLite of cobj\. VB writes sqlite3win32helper.obj last and LINK starts right after it, so an object that
 #--- is not the cobj (VB still writing it, a copy that lost) is copied over again at once until /make ends
-$job = Start-Job -ArgumentList $bin, $root -ScriptBlock {
-    param($bin, $root)
+$job = Start-Job -ArgumentList $outDir, $root -ScriptBlock {
+    param($outDir, $root)
     while ($true) {
         foreach ($name in 'sqlite3win32stubs', 'sqlite3win32helper') {
-            $obj = Join-Path $bin "$name.obj"
+            $obj = Join-Path $outDir "$name.obj"
             $cobj = Join-Path $root "cobj\$name.cobj"
             try {
                 if ((Test-Path $obj) -and (Get-Item $obj -ErrorAction Stop).Length -ne (Get-Item $cobj).Length) {

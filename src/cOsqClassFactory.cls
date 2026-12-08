@@ -54,7 +54,9 @@ Friend Function frCreateInstance(ByVal lUnkOuterPtr As LongPtr, ByVal lIidPtr As
     Const FUNC_NAME     As String = "frCreateInstance"
     Dim uIid            As VBGUID
     Dim oDataSource     As cOsqDataSource
+#If OSQ_DLL Then
     Dim oProvider       As Provider
+#End If
 
     On Error GoTo EH
     If lObjectPtr = NULL_PTR Or lIidPtr = NULL_PTR Then
@@ -75,8 +77,12 @@ Friend Function frCreateInstance(ByVal lUnkOuterPtr As LongPtr, ByVal lIidPtr As
             Exit Function
         End If
     End If
+#If OSQ_DLL Then
     Set oProvider = New Provider
     frCreateInstance = UnkQueryInterface(ObjPtr(oProvider), lIidPtr, lObjectPtr)
+#Else
+    frCreateInstance = E_NOINTERFACE
+#End If
     Exit Function
 EH:
     frCreateInstance = ComError(FUNC_NAME)

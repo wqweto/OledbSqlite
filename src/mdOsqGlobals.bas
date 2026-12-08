@@ -12,7 +12,7 @@ Attribute VB_Name = "mdOsqGlobals"
 ' Errors: PushError saves Err (number, source, description, line) before
 ' cleanup, PopRaiseError raises it again and PopComError turns it into an
 ' HRESULT with IErrorInfo for the OLE DB consumer. TraceLog writes to the
-' file of StartTrace. GetConnStrOption parses connection strings by OLE DB
+' file of SqliteStartTrace. GetConnStrOption parses connection strings by OLE DB
 ' rules: keys case-insensitive, the last of repeated keys wins, values
 ' quoted with " or ' and a doubled quote inside is a literal one.
 '

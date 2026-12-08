@@ -213,7 +213,7 @@ The examples use a reference to *Microsoft ActiveX Data Objects 2.x Library* and
 
 ### A large list in a grid
 
-Open the table with `adCmdTableDirect` for an updatable keyset cursor. The demo in `test\cg\` binds it to Janus GridEX. A grid that reads rows as it scrolls, rather than copying the whole recordset on bind, keeps the memory low.
+Open the table with `adCmdTableDirect` for an updatable keyset cursor. The demo in `test\grid\` binds it to Janus GridEX. A grid that reads rows as it scrolls, rather than copying the whole recordset on bind, keeps the memory low.
 
 ```vb
 Private m_oConn As ADODB.Connection
@@ -332,9 +332,9 @@ Set rs.ActiveConnection = Nothing
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity name="MyCompany.MyApp" version="1.0.0.0" type="win32" processorArchitecture="x86"/>
   <file name="OledbSqlite.dll">
-    <typelib tlbid="{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}" version="2.0" flags="" helpdir=""/>
-    <comClass clsid="{313AF9B1-711F-4246-B1B9-7B7C40ADB99E}"
-              tlbid="{237B303B-D8DC-48EF-A9E6-C4DC057F0F56}"
+    <typelib tlbid="{EEDB4955-45C7-4F4C-B0D1-A397073D15AE}" version="1.0" flags="" helpdir=""/>
+    <comClass clsid="{298F1348-F114-4D9E-A8F0-DFFAE3DECF46}"
+              tlbid="{EEDB4955-45C7-4F4C-B0D1-A397073D15AE}"
               threadingModel="Apartment"
               progid="OledbSqlite.Provider"/>
   </file>
@@ -359,7 +359,7 @@ Everything is VB6, x86. The code uses `LongPtr` throughout, ready for a later tw
 - `cobj\build.bat` rebuilds the SQLite objects from the VBSQLite sources with Visual C++ 2015, compiled to link against VB6's runtime.
 - **Tests:** `test\run-tests.ps1` builds the test EXE and runs it under `cdb`. Add `-Cobj` to run on the embedded SQLite, or `-Trace` for a full OLE DB call trace.
 - **DLL lifetime test:** the test EXE compiles the sources in, so `test\test-dll-reset.ps1` checks the registered `bin\OledbSqlite.dll` itself. It must run in 32-bit PowerShell (`C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -File test\test-dll-reset.ps1 [-Query] [-KeepProvider]`). It releases the `Provider` while the connection stays open, lets COM unload unused libraries, checks that the connection still works, and checks that the DLL unloads once everything is released.
-- **Grid demo:** `test\cg\build-grid.ps1` builds the Janus GridEX demo, `OledbSqliteGrid.exe` and `-static.exe`. It has two lists, contragents and sales documents, and a combo switches between them. Run it with `/invdocs`, `/db2`, `/cachemb:N`, `/filter:"text"` or `/trace`.
+- **Grid demo:** `test\grid\build-grid.ps1` builds the Janus GridEX demo, `OledbSqliteGrid.exe` and `-static.exe`. It has two lists, contragents and sales documents, and a combo switches between them. Run it with `/invdocs`, `/db2`, `/cachemb:N`, `/filter:"text"` or `/trace`.
 - **Sample data:** `test\export-ucsdb.ps1` copies SQL Server stored procedure results into a SQLite file. `-Tables`, `-Months` and `-Append` add a single table to an existing file.
 
 ## Repository layout
@@ -370,7 +370,7 @@ Everything is VB6, x86. The code uses `LongPtr` throughout, ready for a later tw
 | `prj\` | Release ActiveX DLL project |
 | `typelib\` | OLE DB interfaces typelib (compile time only) |
 | `cobj\` | Prebuilt SQLite objects for the static build (`*.cobj`) and `build.bat` that rebuilds them |
-| `test\` | Test EXE, data export scripts, GridEX demo (`test\cg\`) |
+| `test\` | Test EXE, data export scripts, GridEX demo (`test\grid\`) |
 | `doc\` | Reference material: OLE DB interfaces, ADO behaviour notes, forum threads |
 
 [PLAN.md](PLAN.md) describes the design, the implementation stages and their status.

@@ -50,7 +50,7 @@ Public Sub Main()
         If LenB(Dir$(sTraceFile)) <> 0 Then
             Kill sTraceFile
         End If
-        StartTrace sTraceFile
+        SqliteStartTrace sTraceFile
     End If
     If pvHasArg(aArgs, "chapscan") Or LenB(pvGetArgValue(aArgs, "chapscan")) <> 0 Then
         TestChapterScan OnlyCase:=Val(pvGetArgValue(aArgs, "chapscan"))
@@ -2555,7 +2555,7 @@ Private Function pvGetIds(rs As ADODB.Recordset) As String
     pvGetIds = pvFieldValues(rs, "id", 100)
 End Function
 
-'--- filtered and sorted server recordset of bin\test_db2.db contragents read as GridEX loads it: CacheSize 1,
+'--- filtered and sorted server recordset of test\test_db2.db contragents read as GridEX loads it: CacheSize 1,
 '--- MoveFirst/MoveNext to EOF reading every field, /chapscan:N runs case N only
 Private Sub TestChapterScan(Optional ByVal OnlyCase As Long)
     Const FUNC_NAME     As String = "TestChapterScan"
@@ -2626,7 +2626,7 @@ EH:
 End Sub
 
 '--- fetch time and memory of contragents in a client recordset of usp_nom_Get_Contragents on UCSDB (/sqldb:name) through SQLOLEDB (1),
-'--- in a client recordset of bin\test_db2.db (2) and in a server one of it with the temp FTS index of a filter (3), /memscan:N
+'--- in a client recordset of test\test_db2.db (2) and in a server one of it with the temp FTS index of a filter (3), /memscan:N
 Private Sub TestMemScan(ByVal lCase As Long, Optional ByVal CacheSizeMB As Long, Optional SqlDatabase As String)
     Const FUNC_NAME     As String = "TestMemScan"
     Dim cn              As ADODB.Connection
@@ -2708,7 +2708,7 @@ EH:
     TestError FUNC_NAME
 End Sub
 
-'--- the first MATCH(*: ...) filter of the grid on bin\test_db1.db and bin\test_db2.db contragents, which builds the
+'--- the first MATCH(*: ...) filter of the grid on test\test_db1.db and test\test_db2.db contragents, which builds the
 '--- temp FTS index, against a second one reusing it, /ftsbuild
 Private Sub TestFtsBuild()
     Const FUNC_NAME     As String = "TestFtsBuild"
@@ -2749,7 +2749,7 @@ EH:
     TestError FUNC_NAME
 End Sub
 
-'--- the Name column only of bin\test_db2.db contragents from fresh server recordsets and from a client one, CacheSize 1,
+'--- the Name column only of test\test_db2.db contragents from fresh server recordsets and from a client one, CacheSize 1,
 '--- MoveFirst/MoveNext twice and GetRows, /namescan
 Private Sub TestNameScan()
     Const FUNC_NAME     As String = "TestNameScan"
@@ -2920,7 +2920,7 @@ Private Function pvScanRecordset(rs As ADODB.Recordset, ByVal ReadFields As Bool
     Loop
     pvScanRecordset = Timer - dblTimer
 End Function
-'--- customer data exported by test\export-ucsdb.ps1, skipped when bin\test_db2.db is missing
+'--- customer data exported by test\export-ucsdb.ps1, skipped when test\test_db2.db is missing
 Private Sub TestRealData()
     Const FUNC_NAME     As String = "TestRealData"
     Dim sFile           As String

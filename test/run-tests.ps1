@@ -17,26 +17,26 @@ param(
     [string]$VC98 = 'C:\Program Files (x86)\Microsoft Visual Studio\VC98'
 )
 # Builds test\OledbSqliteTest.vbp with VB6 /make (calls winsqlite3.dll, no custom linker)
-# and runs bin\OledbSqliteTest.exe under cdb: any access violation dumps registers and
-# the x86 stack to bin\cdb.log and fails the run. -PageHeap enables full page heap for
-# the run only. The test results are in bin\testrun.log
+# into test\ and runs test\OledbSqliteTest.exe under cdb: any access violation dumps registers and
+# the x86 stack to test\cdb.log and fails the run. -PageHeap enables full page heap for
+# the run only. The test results are in test\testrun.log
 # -Cobj runs on the SQLite of the release DLL: VC98 CL.EXE links cobj\sqlite3win32helper.cobj
 # into cobj\winsqlite3.dll (its stdcall sqlite3_* exports), copied next to the EXE for the run only
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 $vb6 = 'C:\Program Files (x86)\Microsoft Visual Studio\VB98\VB6.EXE'
-$bin = Join-Path $root 'bin'
-$exe = Join-Path $bin 'OledbSqliteTest.exe'
+$outDir = $PSScriptRoot
+$exe = Join-Path $outDir 'OledbSqliteTest.exe'
 $gflags = Join-Path (Split-Path $Cdb -Parent) 'gflags.exe'
 if (-not $NoBuild) {
-    $buildLog = Join-Path $bin 'build.log'
+    $buildLog = Join-Path $outDir 'build.log'
     if (Test-Path $buildLog) { Remove-Item $buildLog }
     if (Test-Path $exe) {
         # a killed test process can linger and lock the EXE: move it out of the way
         try { Remove-Item $exe } catch { Rename-Item $exe ("OledbSqliteTest.{0}.old" -f [DateTime]::Now.Ticks) }
     }
-    Get-ChildItem $bin -Filter '*.old' | ForEach-Object { try { Remove-Item $_.FullName } catch { } }
+    Get-ChildItem $outDir -Filter '*.old' | ForEach-Object { try { Remove-Item $_.FullName } catch { } }
     $proc = Start-Process -FilePath $vb6 -ArgumentList '/make', "`"$root\test\OledbSqliteTest.vbp`"", '/out', "`"$buildLog`"" -Wait -PassThru
     Get-Content $buildLog | Where-Object { $_ -and $_ -notmatch 'can not be public' -and $_ -notmatch 'has been changed to private' }
     if (-not (Test-Path $exe)) {
@@ -45,8 +45,8 @@ if (-not $NoBuild) {
     }
 }
 # first g skips the initial breakpoint, second the WOW64 one; on AV dump the x86 context and quit
-$script = Join-Path $bin 'cdb.script'
-$cdbLog = Join-Path $bin 'cdb.log'
+$script = Join-Path $outDir 'cdb.script'
+$cdbLog = Join-Path $outDir 'cdb.log'
 @'
 sxe -c ".echo TEST-AV;r;kb 60;ub @eip L20;q" av
 sxe -c ".echo TEST-SOV;kb 60;q" sov
@@ -55,9 +55,9 @@ g
 q
 '@ | Set-Content -Path $script -Encoding Ascii
 if (Test-Path $cdbLog) { Remove-Item $cdbLog }
-$testLog = Join-Path $bin 'testrun.log'
+$testLog = Join-Path $outDir 'testrun.log'
 if (Test-Path $testLog) { Remove-Item $testLog }
-$cdbArgs = "-y `"$bin;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`""
+$cdbArgs = "-y `"$outDir;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`""
 if ($Trace) { $cdbArgs += ' /trace' }
 if ($Perf) { $cdbArgs += ' /perf' }
 # perf runs use the normal heap: a debugger-started process gets the slow debug heap without -hd
@@ -72,7 +72,7 @@ if ($SqlDatabase) { $cdbArgs += " /sqldb:$SqlDatabase" }
 if ($PageHeap) { & $gflags /p /enable OledbSqliteTest.exe /full | Out-Null }
 $cobjDir = Join-Path $root 'cobj'
 $cobjDll = Join-Path $cobjDir 'winsqlite3.dll'
-$localDll = Join-Path $bin 'winsqlite3.dll'
+$localDll = Join-Path $outDir 'winsqlite3.dll'
 if ($Cobj) {
     $helper = Join-Path $cobjDir 'sqlite3win32helper.cobj'
     if (-not (Test-Path $cobjDll) -or (Get-Item $cobjDll).LastWriteTime -lt (Get-Item $helper).LastWriteTime) {
@@ -125,7 +125,7 @@ $crash = Select-String -Path $cdbLog -Pattern '^TEST-(AV|SOV)' -ErrorAction Sile
 if ($crash) {
     $lines = Get-Content $cdbLog
     $start = [array]::IndexOf($lines, $crash[0].Line)
-    Write-Host 'TEST RUN CRASHED, see bin\cdb.log'
+    Write-Host 'TEST RUN CRASHED, see test\cdb.log'
     $lines | Select-Object -Skip $start -First 40
     exit 4
 }

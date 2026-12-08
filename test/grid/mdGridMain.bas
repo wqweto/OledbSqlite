@@ -3,12 +3,12 @@ Attribute VB_Name = "mdGridMain"
 '
 ' OledbSqlite
 ' GridEX test startup: /auto loads both cursor locations, runs a few quick
-' filters, writes bin\gridtest.log and quits unless /stay is given, /db2
-' loads bin\test_db2.db instead of bin\test_db1.db, /invdocs opens the sales
+' filters, writes test\grid\gridtest.log and quits unless /stay is given, /db2
+' loads test\test_db2.db instead of test\test_db1.db, /invdocs opens the sales
 ' documents instead of the contragents, /cachemb:N sets CacheSizeMB of the
 ' connection, /filter:text (or "/filter:text with spaces") is the quick
 ' filter of the first load, /trace writes the provider trace to
-' bin\gridtrace.log
+' test\grid\gridtrace.log
 '
 '=========================================================================
 Option Explicit
@@ -72,7 +72,7 @@ Public Sub Main()
     lCacheSizeMB = Val(pvGetArgValue(aArgs, "cachemb"))
     sFilter = pvGetArgValue(aArgs, "filter")
     If pvHasArg(aArgs, "trace") Then
-        StartTrace App.Path & "\gridtrace.log"
+        SqliteStartTrace App.Path & "\gridtrace.log"
     End If
     If pvHasArg(aArgs, "invdocs") Then
         Set oInvDocs = New frmInvDocs
@@ -99,9 +99,10 @@ Public Sub Main()
     End If
 End Sub
 
-'--- bin\test_xxx.db of database sName
+'--- test\test_xxx.db of database sName, next to the test EXE
 Public Function GetDbFile(sName As String) As String
-    GetDbFile = App.Path & "\test_" & LCase$(sName) & ".db"
+    GetDbFile = String$(1000, 0)
+    GetDbFile = Left$(GetDbFile, GetFullPathName(StrPtr(App.Path & "\..\test_" & LCase$(sName) & ".db"), Len(GetDbFile), StrPtr(GetDbFile), NULL_PTR))
 End Function
 
 '--- as Dreem's name tool: any of vFields, after a leading / only sCodeField, | separates alternatives, with UseMatch the code

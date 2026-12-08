@@ -13,6 +13,7 @@ Class=cOsqStream; ..\src\cOsqStream.cls
 Class=cOsqClassFactory; ..\src\cOsqClassFactory.cls
 Class=cOsqView; ..\src\cOsqView.cls
 Class=cOsqFts; ..\src\cOsqFts.cls
+Module=mdOsqProvider; ..\src\mdOsqProvider.bas
 Module=mdOsqGlobals; ..\src\mdOsqGlobals.bas
 Module=mdOsqCom; ..\src\mdOsqCom.bas
 Module=mdOsqProps; ..\src\mdOsqProps.bas
@@ -41,6 +42,7 @@ Description="OLE DB provider for SQLite returning ADODB.Connection"
 CompatibleMode="2"
 CompatibleEXE32="..\bin\OledbSqlite.cmp"
 VersionCompatible32="1"
+CondComp="OSQ_DLL = 1"
 MajorVer=1
 MinorVer=0
 RevisionVer=0
