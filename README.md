@@ -232,7 +232,7 @@ There are two ways to ship it, both from the same source:
 | | SQLite | Registration |
 |---|---|---|
 | **ActiveX DLL** `OledbSqlite.dll`, static build | Statically linked SQLite 3.53.4 with FTS5, R*Tree, Geopoly, JSON, math functions, `soundex`, `dbstat`/`sqlite_dbpage`/`sqlite_stmt`/`bytecode` and STAT4. No `winsqlite3.dll` needed | Registered, or registration-free through a manifest for `Provider` |
-| **ActiveX DLL** `OledbSqlite.dll`, `winsqlite3` build | Windows' own `winsqlite3.dll` (Windows 10 and later) | Same |
+| **ActiveX DLL** `OledbSqlite-winsqlite.dll`, `winsqlite3` build | Windows' own `winsqlite3.dll` (Windows 10 and later) | Same |
 | **Modules in your EXE** (add `src\*` to the project) | Windows' own `winsqlite3.dll` (Windows 10 and later) | None |
 
 Only `Provider` is public. It is `GlobalMultiUse`, so `SqliteOpenConnection` can be called directly. Module names are prefixed (`mdOsq*`, `cOsq*`) so they can live next to your own code.
@@ -379,14 +379,14 @@ Set rs.ActiveConnection = Nothing
 - The VB6 IDE still needs the DLL registered once on the development machine, so the project can reference it. Only the deployed application runs registration-free.
 - The project is built with binary compatibility against `bin\OledbSqlite.cmp`, so the CLSID and the type library ID above stay the same from build to build.
 
-Both builds share these IDs. `prj\build-dll.ps1` names the static one `OledbSqlite-static.dll`: ship it renamed to `OledbSqlite.dll`, or change `<file name>` to match. It is the one to use on Windows versions without `winsqlite3.dll`.
+Both builds share these IDs. The static `OledbSqlite.dll` is the one to use on Windows versions without `winsqlite3.dll`. To ship `OledbSqlite-winsqlite.dll` instead, change `<file name>` to match, or rename it to `OledbSqlite.dll`.
 
 ## Building
 
 Everything is VB6, x86. The code uses `LongPtr` throughout, ready for a later twinBASIC x64 build.
 
 - `typelib\make.cmd` builds the compile-time typelib with the OLE DB interfaces. It is not needed at run time.
-- **Release DLL:** build `prj\OledbSqlite.vbp` in the VB6 IDE with the linker add-in, which replaces the SQLite stub objects with `cobj\*.cobj` (`LinkBefore=bin\replace_cobj.bat`). Alternatively, `prj\build-dll.ps1` builds both `bin\OledbSqlite-static.dll` (embedded SQLite) and `bin\OledbSqlite.dll` (on `winsqlite3.dll`) headless.
+- **Release DLL:** build `prj\OledbSqlite.vbp` in the VB6 IDE with the linker add-in, which replaces the SQLite stub objects with `cobj\*.cobj` (`LinkBefore=bin\replace_cobj.bat`). Alternatively, `prj\build-dll.ps1` builds both headless: `bin\OledbSqlite.dll` (embedded SQLite, compressed with UPX) and `bin\OledbSqlite-winsqlite.dll` (on `winsqlite3.dll`). It then signs both with `bin\sign_OledbSqlite.bat`, unless given `-NoSign`.
 - `cobj\build.bat` rebuilds the SQLite objects from the VBSQLite sources with Visual C++ 2015, compiled to link against VB6's runtime.
 - **Tests:** `test\run-tests.ps1` builds the test EXE and runs it under `cdb`. Add `-Cobj` to run on the embedded SQLite, or `-Trace` for a full OLE DB call trace.
 - **DLL lifetime test:** the test EXE compiles the sources in, so `test\test-dll-reset.ps1` checks the registered `bin\OledbSqlite.dll` itself. It must run in 32-bit PowerShell (`C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -File test\test-dll-reset.ps1 [-Query] [-KeepProvider]`). It releases the `Provider` while the connection stays open, lets COM unload unused libraries, checks that the connection still works, and checks that the DLL unloads once everything is released.

@@ -1,18 +1,21 @@
 param(
-    [int]$TimeoutSec = 600
+    [int]$TimeoutSec = 600,
+    [switch]$NoSign
 )
-# Builds prj\OledbSqlite.vbp twice: bin\OledbSqlite-static.dll with SQLite linked in from cobj\*.cobj and
-# bin\OledbSqlite.dll on winsqlite3.dll. VB6 /make skips the LinkBefore=replace_cobj.bat step of the IDE linker
-# add-in, so for the static one a background job swaps the objects of the sqlite3win32 modules with the cobj ones as
-# soon as VB writes them, before LINK runs. /make registers the DLL it builds, so the registration ends up on the
-# winsqlite3 one in bin\OledbSqlite.dll
+# Builds prj\OledbSqlite.vbp twice: bin\OledbSqlite-winsqlite.dll on winsqlite3.dll and bin\OledbSqlite.dll with
+# SQLite linked in from cobj\*.cobj, compressed with UPX. VB6 /make skips the LinkBefore=replace_cobj.bat step of the
+# IDE linker add-in, so for the static one a background job swaps the objects of the sqlite3win32 modules with the
+# cobj ones as soon as VB writes them, before LINK runs. /make registers the DLL it builds, so the registration ends
+# up on the static one in bin\OledbSqlite.dll. Both are signed with bin\sign_OledbSqlite.bat unless -NoSign
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $vb6 = 'C:\Program Files (x86)\Microsoft Visual Studio\VB98\VB6.EXE'
+$upx = 'D:\Utils\upx.exe'
 $vbp = Join-Path $PSScriptRoot 'OledbSqlite.vbp'
 $bin = Join-Path $root 'bin'
 $dll = Join-Path $bin 'OledbSqlite.dll'
-$staticDll = Join-Path $bin 'OledbSqlite-static.dll'
+$winsqliteDll = Join-Path $bin 'OledbSqlite-winsqlite.dll'
+$signBat = Join-Path $bin 'sign_OledbSqlite.bat'
 $buildLog = Join-Path $bin 'build-dll.log'
 
 function Remove-Dll([string]$Path) {
@@ -39,7 +42,14 @@ function Invoke-Make {
 }
 
 Remove-Dll $dll
-Remove-Dll $staticDll
+Remove-Dll $winsqliteDll
+#--- dynamic: winsqlite3.dll
+if (-not (Invoke-Make)) {
+    Write-Host 'BUILD FAILED (winsqlite3)'
+    exit 1
+}
+Move-Item $dll $winsqliteDll
+Write-Host "built $winsqliteDll (winsqlite3)"
 #--- static: SQLite of cobj\. VB writes sqlite3win32helper.obj last and LINK starts right after it, so an object that
 #--- is not the cobj (VB still writing it, a copy that lost) is copied over again at once until /make ends
 $job = Start-Job -ArgumentList $bin, $root -ScriptBlock {
@@ -75,11 +85,21 @@ if ($swapped.Count -ne 2) {
     Write-Host "COBJ SWAP FAILED ($($swapped -join ', '))"
     exit 1
 }
-Move-Item $dll $staticDll
-Write-Host "built $staticDll (cobj)"
-#--- dynamic: winsqlite3.dll
-if (-not (Invoke-Make)) {
-    Write-Host 'BUILD FAILED'
+& $upx -9 -q $dll | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "UPX FAILED ($LASTEXITCODE)"
     exit 1
 }
-Write-Host "built $dll (winsqlite3)"
+Write-Host "built $dll (cobj, UPX)"
+if (-not $NoSign) {
+    #--- signed after UPX, which would break the signature
+    cmd.exe /c "`"$signBat`""
+    foreach ($file in $dll, $winsqliteDll) {
+        $status = (Get-AuthenticodeSignature $file).Status
+        if ($status -ne 'Valid') {
+            Write-Host "SIGN FAILED $file ($status)"
+            exit 1
+        }
+        Write-Host "signed $file"
+    }
+}
