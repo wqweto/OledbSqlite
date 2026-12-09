@@ -2,8 +2,8 @@ Attribute VB_Name = "mdOsqSchema"
 '=========================================================================
 '
 ' OledbSqlite
-' Schema rowsets of IDBSchemaRowset (TABLES, COLUMNS, PRIMARY_KEYS, INDEXES) built
-' from the SQLite catalog as static rowsets
+' Schema rowsets of IDBSchemaRowset (TABLES, COLUMNS, PRIMARY_KEYS, INDEXES,
+' FOREIGN_KEYS, VIEWS) built from the SQLite catalog as static rowsets
 '
 ' The catalog is NULL and the schema is SQLite's database name (main and
 ' attached ones, not temp). Every restriction is supported and compared
@@ -11,7 +11,11 @@ Attribute VB_Name = "mdOsqSchema"
 ' (InitColumnType), nullability and defaults come from pragma_table_info.
 ' INDEXES come from pragma_index_list and pragma_index_xinfo, key columns
 ' only. An INTEGER PRIMARY KEY is the rowid itself and shows as index
-' "PRIMARY KEY", CLUSTERED. Unsupported schemas return E_INVALIDARG.
+' "PRIMARY KEY", CLUSTERED. FOREIGN_KEYS come from pragma_foreign_key_list,
+' SQLite keeps no constraint names, so FK_NAME is FK_<table>_<parent> (with
+' _2, _3 for more keys to the same parent in declaration order) and PK_NAME
+' is the parent's unique index on the referenced columns. VIEWS give the
+' CREATE VIEW statement as stored. Unsupported schemas return E_INVALIDARG.
 '
 '=========================================================================
 Option Explicit
@@ -57,7 +61,7 @@ Public Function GetSchemaList(ByVal lCountPtr As LongPtr, ByVal lSchemasPtr As L
         GetSchemaList = E_INVALIDARG
         Exit Function
     End If
-    vSchemas = Array(STR_DBSCHEMA_TABLES, STR_DBSCHEMA_COLUMNS, STR_DBSCHEMA_PRIMARY_KEYS, STR_DBSCHEMA_INDEXES)
+    vSchemas = Array(STR_DBSCHEMA_TABLES, STR_DBSCHEMA_COLUMNS, STR_DBSCHEMA_PRIMARY_KEYS, STR_DBSCHEMA_INDEXES, STR_DBSCHEMA_FOREIGN_KEYS, STR_DBSCHEMA_VIEWS)
     lCount = UBound(vSchemas) + 1
     lGuidsPtr = AllocMem(lCount * LNG_GUID_SIZE)
     lMasksPtr = AllocMem(lCount * 4)
@@ -93,6 +97,10 @@ Public Function OpenSchemaRowset(oSession As cOsqSession, uSchema As VBGUID, ByV
         pvBuildColumns oSession, aRestrictions, uRows
     ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_PRIMARY_KEYS)) Then
         pvBuildPrimaryKeys oSession.frDbHandle, aRestrictions, uRows
+    ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_FOREIGN_KEYS)) Then
+        pvBuildForeignKeys oSession.frDbHandle, aRestrictions, uRows
+    ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_VIEWS)) Then
+        pvBuildViews oSession.frDbHandle, aRestrictions, uRows
     Else
         pvBuildIndexes oSession.frDbHandle, aRestrictions, uRows
     End If
@@ -110,6 +118,10 @@ Private Function pvGetRestrictionCount(uSchema As VBGUID) As Long
         pvGetRestrictionCount = 3
     ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_INDEXES)) Then
         pvGetRestrictionCount = 5
+    ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_FOREIGN_KEYS)) Then
+        pvGetRestrictionCount = 6
+    ElseIf IsEqualGuid(uSchema, GuidFromString(STR_DBSCHEMA_VIEWS)) Then
+        pvGetRestrictionCount = 3
     End If
 End Function
 
@@ -251,24 +263,206 @@ EH:
     RaiseError FUNC_NAME
 End Sub
 
+'--- restrictions: PK_TABLE_CATALOG, PK_TABLE_SCHEMA, PK_TABLE_NAME, FK_TABLE_CATALOG, FK_TABLE_SCHEMA, FK_TABLE_NAME,
+'--- the parent of a foreign key is always in the schema of its table
+Private Sub pvBuildForeignKeys(ByVal hDb As LongPtr, aRestrictions() As Variant, uRows As UcsOsqSchemaRows)
+    Const FUNC_NAME     As String = "pvBuildForeignKeys"
+    Dim vTable          As Variant
+    Dim sSchema         As String
+    Dim lFirstRow       As Long
+    Dim hStmt           As LongPtr
+    Dim lLastId         As Long
+    Dim sKeyNames       As String
+    Dim sParent         As String
+    Dim sKeyName        As String
+    Dim lIdx            As Long
+
+    On Error GoTo EH
+    pvDefineColumns uRows, Array("PK_TABLE_CATALOG", DBTYPE_WSTR, "PK_TABLE_SCHEMA", DBTYPE_WSTR, "PK_TABLE_NAME", DBTYPE_WSTR, "PK_COLUMN_NAME", DBTYPE_WSTR, _
+        "PK_COLUMN_GUID", DBTYPE_GUID, "PK_COLUMN_PROPID", DBTYPE_UI4, "FK_TABLE_CATALOG", DBTYPE_WSTR, "FK_TABLE_SCHEMA", DBTYPE_WSTR, "FK_TABLE_NAME", DBTYPE_WSTR, _
+        "FK_COLUMN_NAME", DBTYPE_WSTR, "FK_COLUMN_GUID", DBTYPE_GUID, "FK_COLUMN_PROPID", DBTYPE_UI4, "ORDINAL", DBTYPE_UI4, "UPDATE_RULE", DBTYPE_WSTR, _
+        "DELETE_RULE", DBTYPE_WSTR, "PK_NAME", DBTYPE_WSTR, "FK_NAME", DBTYPE_WSTR, "DEFERRABILITY", DBTYPE_I2)
+    For Each vTable In pvGetTableList(hDb)
+        If vTable(2) <> "VIEW" And pvMatches(aRestrictions(0), Null) And pvMatches(aRestrictions(1), vTable(0)) And pvMatches(aRestrictions(3), Null) _
+                And pvMatches(aRestrictions(4), vTable(0)) And pvMatches(aRestrictions(5), vTable(1)) Then
+            sSchema = QuoteString(CStr(vTable(0)))
+            lFirstRow = uRows.RowCount
+            '--- ids count from the last declared key, PK_COLUMN_NAME of a key without parent columns is the parent's primary key
+            hStmt = SqlitePrepare(hDb, "SELECT fk.id, COALESCE(m.name, fk.""table""), fk.""from"", COALESCE(fk.""to"", p.name), fk.seq + 1, fk.on_update, fk.on_delete " & _
+                "FROM pragma_foreign_key_list(" & QuoteString(CStr(vTable(1))) & ", " & sSchema & ") AS fk " & _
+                "LEFT JOIN " & QuoteIdentifier(CStr(vTable(0))) & ".sqlite_master AS m ON m.type = 'table' AND m.name = fk.""table"" COLLATE NOCASE " & _
+                "LEFT JOIN pragma_table_info(fk.""table"", " & sSchema & ") AS p ON fk.""to"" IS NULL AND p.pk = fk.seq + 1 ORDER BY fk.id DESC, fk.seq")
+            lLastId = -1
+            sKeyNames = vbNullChar
+            Do While SqliteStep(hDb, hStmt)
+                sParent = SqliteColumnText(hStmt, 1)
+                If SqliteColumnValue(hStmt, 0) <> lLastId Then
+                    lLastId = SqliteColumnValue(hStmt, 0)
+                    sKeyName = "FK_" & vTable(1) & "_" & sParent
+                    lIdx = 1
+                    Do While InStr(sKeyNames, vbNullChar & LCase$(sKeyName) & vbNullChar) > 0
+                        lIdx = lIdx + 1
+                        sKeyName = "FK_" & vTable(1) & "_" & sParent & "_" & lIdx
+                    Loop
+                    sKeyNames = sKeyNames & LCase$(sKeyName) & vbNullChar
+                End If
+                If pvMatches(aRestrictions(2), sParent) Then
+                    pvAddRow uRows, Array(Null, vTable(0), sParent, SqliteColumnValue(hStmt, 3), Null, Null, Null, vTable(0), vTable(1), SqliteColumnText(hStmt, 2), _
+                        Null, Null, SqliteColumnValue(hStmt, 4), pvGetRuleName(SqliteColumnText(hStmt, 5)), pvGetRuleName(SqliteColumnText(hStmt, 6)), Null, sKeyName)
+                End If
+            Loop
+            SqliteFinalize hStmt
+            pvFillKeyNames hDb, uRows, lFirstRow
+        End If
+    Next
+    Exit Sub
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Sub
+
+'--- restrictions: TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, a view with triggers (INSTEAD OF) is updatable through SQL
+Private Sub pvBuildViews(ByVal hDb As LongPtr, aRestrictions() As Variant, uRows As UcsOsqSchemaRows)
+    Const FUNC_NAME     As String = "pvBuildViews"
+    Dim vSchema         As Variant
+    Dim sSchema         As String
+    Dim hStmt           As LongPtr
+    Dim sName           As String
+
+    On Error GoTo EH
+    pvDefineColumns uRows, Array("TABLE_CATALOG", DBTYPE_WSTR, "TABLE_SCHEMA", DBTYPE_WSTR, "TABLE_NAME", DBTYPE_WSTR, "VIEW_DEFINITION", DBTYPE_WSTR, _
+        "CHECK_OPTION", DBTYPE_BOOL, "IS_UPDATABLE", DBTYPE_BOOL, "DESCRIPTION", DBTYPE_WSTR, "DATE_CREATED", DBTYPE_DATE, "DATE_MODIFIED", DBTYPE_DATE)
+    For Each vSchema In pvGetSchemaList(hDb)
+        If pvMatches(aRestrictions(0), Null) And pvMatches(aRestrictions(1), vSchema) Then
+            sSchema = QuoteIdentifier(CStr(vSchema))
+            hStmt = SqlitePrepare(hDb, "SELECT v.name, v.sql, EXISTS (SELECT 1 FROM " & sSchema & ".sqlite_master AS t WHERE t.type = 'trigger' AND t.tbl_name = v.name) " & _
+                "FROM " & sSchema & ".sqlite_master AS v WHERE v.type = 'view' ORDER BY v.name")
+            Do While SqliteStep(hDb, hStmt)
+                sName = SqliteColumnText(hStmt, 0)
+                If pvMatches(aRestrictions(2), sName) Then
+                    pvAddRow uRows, Array(Null, vSchema, sName, SqliteColumnValue(hStmt, 1), False, (SqliteColumnValue(hStmt, 2) <> 0))
+                End If
+            Loop
+            SqliteFinalize hStmt
+        End If
+    Next
+    Exit Sub
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Sub
+
+'--- PK_NAME of the foreign key rows from lFirstRow on, rows of one key (same FK_NAME) are adjacent
+Private Sub pvFillKeyNames(ByVal hDb As LongPtr, uRows As UcsOsqSchemaRows, ByVal lFirstRow As Long)
+    Const IDX_PK_SCHEMA As Long = 1
+    Const IDX_PK_TABLE  As Long = 2
+    Const IDX_PK_COLUMN As Long = 3
+    Const IDX_PK_NAME   As Long = 15
+    Const IDX_FK_NAME   As Long = 16
+    Dim lRow            As Long
+    Dim lLastRow        As Long
+    Dim sColumns        As String
+    Dim vKeyName        As Variant
+    Dim lIdx            As Long
+
+    lRow = lFirstRow
+    Do While lRow < uRows.RowCount
+        lLastRow = lRow
+        sColumns = vbNullChar & LCase$(uRows.Values(IDX_PK_COLUMN, lRow) & vbNullString) & vbNullChar
+        Do While lLastRow + 1 < uRows.RowCount
+            If uRows.Values(IDX_FK_NAME, lLastRow + 1) <> uRows.Values(IDX_FK_NAME, lRow) Then
+                Exit Do
+            End If
+            lLastRow = lLastRow + 1
+            sColumns = sColumns & LCase$(uRows.Values(IDX_PK_COLUMN, lLastRow) & vbNullString) & vbNullChar
+        Loop
+        vKeyName = pvGetKeyName(hDb, CStr(uRows.Values(IDX_PK_SCHEMA, lRow)), CStr(uRows.Values(IDX_PK_TABLE, lRow)), sColumns, lLastRow - lRow + 1)
+        For lIdx = lRow To lLastRow
+            uRows.Values(IDX_PK_NAME, lIdx) = vKeyName
+        Next
+        lRow = lLastRow + 1
+    Loop
+End Sub
+
+'--- the parent's unique index on exactly these columns (sColumns delimited by vbNullChar, lower case, any order),
+'--- "PRIMARY KEY" for the rowid as in INDEXES, NULL when the parent has no such key
+Private Function pvGetKeyName(ByVal hDb As LongPtr, sSchema As String, sTable As String, sColumns As String, ByVal lColumnCount As Long) As Variant
+    Const FUNC_NAME     As String = "pvGetKeyName"
+    Dim hStmt           As LongPtr
+    Dim sName           As String
+    Dim sKey            As String
+    Dim bMatch          As Boolean
+    Dim lCount          As Long
+
+    On Error GoTo EH
+    pvGetKeyName = Null
+    hStmt = SqlitePrepare(hDb, "SELECT 0, il.name, x.name FROM pragma_index_list(" & QuoteString(sTable) & ", " & QuoteString(sSchema) & ") AS il " & _
+        "JOIN pragma_index_xinfo(il.name, " & QuoteString(sSchema) & ") AS x WHERE il.""unique"" AND x.key = 1 " & _
+        "UNION ALL SELECT 1, 'PRIMARY KEY', name FROM pragma_table_info(" & QuoteString(sTable) & ", " & QuoteString(sSchema) & ") WHERE pk > 0 ORDER BY 1, 2")
+    Do While SqliteStep(hDb, hStmt)
+        sName = SqliteColumnText(hStmt, 1)
+        If sName <> sKey Then
+            If bMatch And lCount = lColumnCount Then
+                Exit Do
+            End If
+            sKey = sName
+            bMatch = True
+            lCount = 0
+        End If
+        lCount = lCount + 1
+        If InStr(sColumns, vbNullChar & LCase$(SqliteColumnText(hStmt, 2)) & vbNullChar) = 0 Then
+            bMatch = False
+        End If
+    Loop
+    SqliteFinalize hStmt
+    If bMatch And lCount = lColumnCount Then
+        pvGetKeyName = sKey
+    End If
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
+
+'--- the rules of OLE DB, RESTRICT is NO ACTION checked at once
+Private Function pvGetRuleName(sAction As String) As String
+    Select Case UCase$(sAction)
+    Case "CASCADE", "SET NULL", "SET DEFAULT"
+        pvGetRuleName = UCase$(sAction)
+    Case Else
+        pvGetRuleName = "NO ACTION"
+    End Select
+End Function
+
+'--- names of all databases but temp
+Private Function pvGetSchemaList(ByVal hDb As LongPtr) As Collection
+    Const FUNC_NAME     As String = "pvGetSchemaList"
+    Dim hStmt           As LongPtr
+
+    On Error GoTo EH
+    Set pvGetSchemaList = New Collection
+    hStmt = SqlitePrepare(hDb, "SELECT name FROM pragma_database_list WHERE name <> 'temp' ORDER BY seq")
+    Do While SqliteStep(hDb, hStmt)
+        pvGetSchemaList.Add SqliteColumnText(hStmt, 0)
+    Loop
+    SqliteFinalize hStmt
+    Exit Function
+EH:
+    SqliteFinalize hStmt
+    RaiseError FUNC_NAME
+End Function
+
 '--- tables and views of all databases but temp as Array(schema, name, TABLE_TYPE)
 Private Function pvGetTableList(ByVal hDb As LongPtr) As Collection
     Const FUNC_NAME     As String = "pvGetTableList"
-    Dim cSchemas        As Collection
-    Dim hStmt           As LongPtr
     Dim vSchema         As Variant
+    Dim hStmt           As LongPtr
     Dim sName           As String
     Dim sType           As String
 
     On Error GoTo EH
-    Set cSchemas = New Collection
-    hStmt = SqlitePrepare(hDb, "SELECT name FROM pragma_database_list WHERE name <> 'temp' ORDER BY seq")
-    Do While SqliteStep(hDb, hStmt)
-        cSchemas.Add SqliteColumnText(hStmt, 0)
-    Loop
-    SqliteFinalize hStmt
     Set pvGetTableList = New Collection
-    For Each vSchema In cSchemas
+    For Each vSchema In pvGetSchemaList(hDb)
         hStmt = SqlitePrepare(hDb, "SELECT name, type FROM " & QuoteIdentifier(CStr(vSchema)) & ".sqlite_master WHERE type IN ('table', 'view') ORDER BY name")
         Do While SqliteStep(hDb, hStmt)
             sName = SqliteColumnText(hStmt, 0)

@@ -3,7 +3,7 @@ param(
     [switch]$NoSign
 )
 # Builds prj\OledbSqlite.vbp twice: bin\OledbSqlite-winsqlite.dll on winsqlite3.dll and bin\OledbSqlite.dll with
-# SQLite linked in from cobj\*.cobj, compressed with UPX. VB6 /make skips the LinkBefore=replace_cobj.bat step of the
+# SQLite linked in from cobj\*.cobj. VB6 /make skips the LinkBefore=replace_cobj.bat step of the
 # IDE linker add-in, so for the static one a background job swaps the objects of the sqlite3win32 modules with the
 # cobj ones as soon as VB writes them, before LINK runs. /make registers the DLL it builds, so the registration ends
 # up on the static one in bin\OledbSqlite.dll. Both are signed with bin\sign_OledbSqlite.bat unless -NoSign. Each gets
@@ -12,7 +12,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $vb6 = 'C:\Program Files (x86)\Microsoft Visual Studio\VB98\VB6.EXE'
-$upx = 'D:\Utils\upx.exe'
 $vbp = Join-Path $PSScriptRoot 'OledbSqlite.vbp'
 $winsqliteVbp = Join-Path $PSScriptRoot 'OledbSqlite-winsqlite.vbp'
 $bin = Join-Path $root 'bin'
@@ -101,14 +100,8 @@ if ($swapped.Count -ne 2) {
     Write-Host "COBJ SWAP FAILED ($($swapped -join ', '))"
     exit 1
 }
-& $upx -9 -q $dll | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "UPX FAILED ($LASTEXITCODE)"
-    exit 1
-}
-Write-Host "built $dll (cobj, UPX)"
+Write-Host "built $dll (cobj)"
 if (-not $NoSign) {
-    #--- signed after UPX, which would break the signature
     cmd.exe /c "`"$signBat`""
     foreach ($file in $dll, $winsqliteDll) {
         $status = (Get-AuthenticodeSignature $file).Status

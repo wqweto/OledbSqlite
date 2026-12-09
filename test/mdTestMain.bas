@@ -1057,7 +1057,20 @@ Private Sub TestExtras()
     AssertEqual "25|PRIMARY KEY:True|ix_u_name_amount:False|ix_u_name_amount:False|sqlite_autoindex_u_1:False|sqlite_autoindex_w_1:True", _
         pvSchemaInfo(cn, adSchemaIndexes, "INDEX_NAME", "CLUSTERED"), "schema indexes clustered"
     AssertEqual "25|name:1|amount:2", pvSchemaInfo(cn, adSchemaIndexes, "COLUMN_NAME", "COLLATION", Restrictions:=Array(Empty, Empty, "ix_u_name_amount")), "schema index collation"
-    TestLog "  unsupported schema: " & pvSchemaInfo(cn, adSchemaForeignKeys, "PK_TABLE_NAME", "FK_TABLE_NAME")
+    TraceLog "--- schema foreign keys and views"
+    cn.Execute "CREATE UNIQUE INDEX ix_w_qty_code ON w (qty, code);" & _
+        "CREATE TABLE fk (id INTEGER PRIMARY KEY REFERENCES u ON DELETE CASCADE, u_name TEXT REFERENCES u (name) ON UPDATE SET NULL ON DELETE RESTRICT, " & _
+        "code TEXT, qty INTEGER, other_id INTEGER, FOREIGN KEY (qty, code) REFERENCES w (qty, code), FOREIGN KEY (other_id) REFERENCES u);" & _
+        "CREATE VIEW vw AS SELECT code FROM w;CREATE TRIGGER vu_delete INSTEAD OF DELETE ON vu BEGIN DELETE FROM u WHERE id = old.id; END", , adExecuteNoRecords
+    AssertEqual "18|FK_fk_u:id|FK_fk_u_2:name|FK_fk_w:qty|FK_fk_w:code|FK_fk_u_3:id", pvSchemaInfo(cn, adSchemaForeignKeys, "FK_NAME", "PK_COLUMN_NAME"), "schema foreign keys"
+    AssertEqual "18|id:PRIMARY KEY|u_name:sqlite_autoindex_u_1|qty:ix_w_qty_code|code:ix_w_qty_code|other_id:PRIMARY KEY", _
+        pvSchemaInfo(cn, adSchemaForeignKeys, "FK_COLUMN_NAME", "PK_NAME"), "schema foreign key PK_NAME"
+    AssertEqual "18|id:NO ACTION|u_name:SET NULL|qty:NO ACTION|code:NO ACTION|other_id:NO ACTION", pvSchemaInfo(cn, adSchemaForeignKeys, "FK_COLUMN_NAME", "UPDATE_RULE"), "schema foreign key UPDATE_RULE"
+    AssertEqual "18|id:CASCADE|u_name:NO ACTION|qty:NO ACTION|code:NO ACTION|other_id:NO ACTION", pvSchemaInfo(cn, adSchemaForeignKeys, "FK_COLUMN_NAME", "DELETE_RULE"), "schema foreign key DELETE_RULE"
+    AssertEqual "18|qty:1|code:2", pvSchemaInfo(cn, adSchemaForeignKeys, "FK_COLUMN_NAME", "ORDINAL", Restrictions:=Array(Empty, Empty, "w")), "schema foreign keys of a parent"
+    AssertEqual "18", pvSchemaInfo(cn, adSchemaForeignKeys, "FK_COLUMN_NAME", "ORDINAL", Restrictions:=Array(Empty, Empty, Empty, Empty, "main", "u")), "schema foreign keys of a table without"
+    AssertEqual "9|vu:True|vw:False", pvSchemaInfo(cn, adSchemaViews, "TABLE_NAME", "IS_UPDATABLE"), "schema views updatable"
+    AssertEqual "9|vw:CREATE VIEW vw AS SELECT code FROM w", pvSchemaInfo(cn, adSchemaViews, "TABLE_NAME", "VIEW_DEFINITION", Restrictions:=Array(Empty, Empty, "vw")), "schema view definition"
     cn.Close
     Exit Sub
 EH:

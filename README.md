@@ -56,7 +56,7 @@ There is **no registered OLE DB provider**. `SqliteOpenConnection` creates light
 - **Locking:** `adLockReadOnly`, `adLockOptimistic` and `adLockBatchOptimistic`. `adLockPessimistic` is downgraded to optimistic.
 - **Commands:** multi-statement SQL, positional or named parameters (`?`, `@x`, `:x`, `$x`), records-affected counts, transactions (`BeginTrans`/`CommitTrans`/`RollbackTrans`).
 - **Navigation:** `rs.Index` and `rs.Seek` over the table's SQLite indexes, plus `rs.Find`, `rs.Resync` and `Field.UnderlyingValue`.
-- **Schema rowsets:** `cn.OpenSchema` for tables, columns, primary keys and indexes.
+- **Schema rowsets:** `cn.OpenSchema` for tables, columns, primary keys, indexes, foreign keys and views. SQLite keeps no names of foreign keys, so `FK_NAME` is made up as `FK_<table>_<parent>` (`_2`, `_3` for more keys to the same parent, in declaration order), and `PK_NAME` is the parent's unique index on the referenced columns (`PRIMARY KEY` for an `INTEGER PRIMARY KEY`, as in `adSchemaIndexes`). `VIEW_DEFINITION` is the `CREATE VIEW` statement as stored.
 - **Full-text quick filter** on server-side recordsets. A criterion of the form `= 'MATCH(query)'` runs an FTS5 (or FTS4) query, and `<> 'MATCH(query)'` keeps the rows it does not find:
 
   ```vb
@@ -426,7 +426,7 @@ Both builds share these IDs. The static `OledbSqlite.dll` is the one to use on W
 Everything is VB6, x86. The code uses `LongPtr` throughout, ready for a later twinBASIC x64 build.
 
 - `typelib\make.cmd` builds the compile-time typelib with the OLE DB interfaces. It is not needed at run time.
-- **Release DLL:** build `prj\OledbSqlite.vbp` in the VB6 IDE with the linker add-in, which replaces the SQLite stub objects with `cobj\*.cobj` (`LinkBefore=bin\replace_cobj.bat`). Alternatively, `prj\build-dll.ps1` builds both headless: `bin\OledbSqlite.dll` (embedded SQLite, compressed with UPX) and `bin\OledbSqlite-winsqlite.dll` (on `winsqlite3.dll`). It then signs both with `bin\sign_OledbSqlite.bat`, unless given `-NoSign`.
+- **Release DLL:** build `prj\OledbSqlite.vbp` in the VB6 IDE with the linker add-in, which replaces the SQLite stub objects with `cobj\*.cobj` (`LinkBefore=bin\replace_cobj.bat`). Alternatively, `prj\build-dll.ps1` builds both headless: `bin\OledbSqlite.dll` (embedded SQLite) and `bin\OledbSqlite-winsqlite.dll` (on `winsqlite3.dll`). It then signs both with `bin\sign_OledbSqlite.bat`, unless given `-NoSign`.
 - `cobj\build.bat` rebuilds the SQLite objects from the VBSQLite sources with Visual C++ 2015, compiled to link against VB6's runtime.
 - **Tests:** `test\run-tests.ps1` builds the test EXE and runs it under `cdb`. Add `-Cobj` to run on the embedded SQLite, or `-Trace` for a full OLE DB call trace.
 - **DLL lifetime test:** the test EXE compiles the sources in, so `test\test-dll-reset.ps1` checks the registered `bin\OledbSqlite.dll` itself. It must run in 32-bit PowerShell (`C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -File test\test-dll-reset.ps1 [-Query] [-KeepProvider]`). It releases the `Provider` while the connection stays open, lets COM unload unused libraries, checks that the connection still works, and checks that the DLL unloads once everything is released.
@@ -461,7 +461,7 @@ These are the OLE DB interfaces the provider implements, and the ADO features th
 | Session | `IOpenRowset` | `rs.Open` with `adCmdTableDirect`. This opens a table without SQL, and it is the only way to get an updatable server-side cursor and `rs.Index`/`rs.Seek` |
 | | `IDBCreateCommand` | `cn.Execute`, `ADODB.Command` and `rs.Open` of SQL text |
 | | `ITransactionLocal` | `cn.BeginTrans`, `CommitTrans` and `RollbackTrans` |
-| | `IDBSchemaRowset` | `cn.OpenSchema` with `adSchemaTables`, `adSchemaColumns`, `adSchemaPrimaryKeys` and `adSchemaIndexes` |
+| | `IDBSchemaRowset` | `cn.OpenSchema` with `adSchemaTables`, `adSchemaColumns`, `adSchemaPrimaryKeys`, `adSchemaIndexes`, `adSchemaForeignKeys` and `adSchemaViews` |
 | | `ISessionProperties` | Session properties |
 | | `IGetDataSource` | Getting from the session back to the data source |
 | Command | `ICommandText` (and `ICommand`) | `CommandText` and `Execute`: multi-statement SQL and records-affected counts |

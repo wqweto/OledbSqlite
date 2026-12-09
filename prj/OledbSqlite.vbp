@@ -46,9 +46,10 @@ VersionCompatible32="1"
 CondComp="OSQ_DLL = 1"
 MajorVer=1
 MinorVer=0
-RevisionVer=0
+RevisionVer=1
 AutoIncrementVer=0
 ServerSupportFiles=0
+DllBaseAddress=&H5C000000
 VersionCompanyName="Unicontsoft"
 VersionFileDescription="OLE DB provider for SQLite"
 VersionLegalCopyright="Copyright (c) 2026 wqweto@gmail.com"
