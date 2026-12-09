@@ -264,6 +264,8 @@ There are two ways to ship it, both from the same source:
 
 Only `Provider` is public. It is `GlobalMultiUse`, so `SqliteOpenConnection` can be called directly. Module names are prefixed (`mdOsq*`, `cOsq*`) so they can live next to your own code.
 
+The static `OledbSqlite.dll` also exports SQLite's C API (297 `sqlite3_*` functions and data) under the same names and with the same `stdcall` convention as `winsqlite3.dll`. So code with `Declare ... Lib "winsqlite3"` can switch to `Lib "OledbSqlite"` and use the same engine as the provider, and a handle it opens can be shared with ADO through `hDB`. The deprecated functions are not there.
+
 Without any references, for example from VBA, create `Provider` late-bound. `SqliteOpenConnection` takes a connection string or just the database file and returns a standard `ADODB.Connection`, so everything after it is plain ADO: `Execute` gives an `ADODB.Recordset`, here a client-side one, which knows its `RecordCount`:
 
 ```vb

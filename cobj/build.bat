@@ -17,11 +17,14 @@ endlocal
 setlocal
 call "C:\Program Files (x86)\Microsoft Visual Studio 14.0\VC\bin\vcvars32.bat" > nul
 set "include=C:\Program Files (x86)\Microsoft SDKs\Windows\v7.1A\include;%include%"
-:: /Zl /GS- /arch:IA32 keep out the v140 CRT, osq_sqlite3.c adds the few helpers VC98 lacks
-cl.exe /nologo /c /MD /Zl /O2 /Gz /GS- /arch:IA32 /I"%lib_dir%" "%~dp0osq_sqlite3.c" /Fosqlite3win32helper.obj || goto :failed
+:: /Zl /GS- /arch:IA32 keep out the v140 CRT, osq_sqlite3.c adds the few helpers VC98 lacks, /Oy- keeps the frame
+:: pointers, the PDB has no frame data of these functions and a debugger walks the stack through SQLite only by EBP
+cl.exe /nologo /c /MD /Zl /O2 /Oy- /Gz /GS- /arch:IA32 /I"%lib_dir%" "%~dp0osq_sqlite3.c" /Fosqlite3win32helper.obj || goto :failed
 endlocal
-:: the VB6 LINK.EXE fails on the CodeView C13 records of v140 under /DEBUG (CodeViewDebugInfo=-1)
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0strip-debug.ps1" -Path "%work_dir%\sqlite3win32helper.obj" || goto :failed
+:: the VB6 LINK.EXE fails on the CodeView C13 records of v140 under /DEBUG (CodeViewDebugInfo=-1) and writes only
+:: external symbols to the PDB, so fix-object.ps1 drops the former and makes the static functions external, then
+:: adds /EXPORT directives of the sqlite3_* API, so the static DLL exports it as winsqlite3.dll does
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0fix-object.ps1" -Path "%work_dir%\sqlite3win32helper.obj" -ExportApi || goto :failed
 
 copy /y sqlite3win32stubs.obj "%out_dir%\sqlite3win32stubs.cobj" > nul
 copy /y sqlite3win32helper.obj "%out_dir%\sqlite3win32helper.cobj" > nul

@@ -3,7 +3,7 @@ param(
     [switch]$NoSign
 )
 # Builds prj\OledbSqlite.vbp twice: bin\OledbSqlite-winsqlite.dll on winsqlite3.dll and bin\OledbSqlite.dll with
-# SQLite linked in from cobj\*.cobj. VB6 /make skips the LinkBefore=replace_cobj.bat step of the
+# SQLite linked in from cobj\*.cobj, whose directives export the sqlite3_* API as winsqlite3.dll does. VB6 /make skips the LinkBefore=replace_cobj.bat step of the
 # IDE linker add-in, so for the static one a background job swaps the objects of the sqlite3win32 modules with the
 # cobj ones as soon as VB writes them, before LINK runs. /make registers the DLL it builds, so the registration ends
 # up on the static one in bin\OledbSqlite.dll. Both are signed with bin\sign_OledbSqlite.bat unless -NoSign. Each gets
