@@ -195,6 +195,9 @@ Friend Sub frInit(sDbFile As String, sLogFile As String, Optional ByVal CacheSiz
     End If
     cboDb.AddItem STR_DB_FIRST
     cboDb.AddItem STR_DB_SECOND
+    If LenB(g_sDb3File) <> 0 Then
+        cboDb.AddItem STR_DB_THIRD
+    End If
     For lIdx = 0 To cboDb.ListCount - 1
         If StrComp(GetDbFile(cboDb.List(lIdx)), m_sDbFile, vbTextCompare) = 0 Then
             cboDb.ListIndex = lIdx

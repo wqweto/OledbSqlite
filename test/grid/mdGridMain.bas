@@ -8,7 +8,8 @@ Attribute VB_Name = "mdGridMain"
 ' documents instead of the contragents, /cachemb:N sets CacheSizeMB of the
 ' connection, /filter:text (or "/filter:text with spaces") is the quick
 ' filter of the first load, /trace writes the provider trace to
-' test\grid\gridtrace.log
+' test\grid\gridtrace.log, /db3:file adds file as DB3 to the databases and
+' loads it
 '
 '=========================================================================
 Option Explicit
@@ -43,6 +44,8 @@ Public Const STR_DB_FIRST               As String = "DB1"
 Public Const STR_DB_SECOND              As String = "DB2"
 Public Const STR_LIST_CG                As String = "cg"
 Public Const STR_LIST_INVDOCS           As String = "inv-docs"
+Public Const STR_DB_THIRD               As String = "DB3"
+Public g_sDb3File                   As String
 
 '=========================================================================
 ' Functions
@@ -61,7 +64,10 @@ Public Sub Main()
     InitCommonControls
     aArgs = SplitArgs(Command$)
     bAuto = pvHasArg(aArgs, "auto")
-    If pvHasArg(aArgs, "db2") Then
+    g_sDb3File = pvGetArgValue(aArgs, "db3")
+    If LenB(g_sDb3File) <> 0 Then
+        sDbFile = GetDbFile(STR_DB_THIRD)
+    ElseIf pvHasArg(aArgs, "db2") Then
         sDbFile = GetDbFile(STR_DB_SECOND)
     Else
         sDbFile = GetDbFile(STR_DB_FIRST)
@@ -99,8 +105,12 @@ Public Sub Main()
     End If
 End Sub
 
-'--- test\test_xxx.db of database sName, next to the test EXE
+'--- test\test_xxx.db of database sName, next to the test EXE, the /db3 file for DB3
 Public Function GetDbFile(sName As String) As String
+    If sName = STR_DB_THIRD Then
+        GetDbFile = g_sDb3File
+        Exit Function
+    End If
     GetDbFile = String$(1000, 0)
     GetDbFile = Left$(GetDbFile, GetFullPathName(StrPtr(App.Path & "\..\test_" & LCase$(sName) & ".db"), Len(GetDbFile), StrPtr(GetDbFile), NULL_PTR))
 End Function

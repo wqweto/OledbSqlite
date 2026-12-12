@@ -5,6 +5,7 @@ param(
     [switch]$Db2,
     [switch]$InvDocs,
     [switch]$Trace,
+    [string]$Db3,
     [int]$TimeoutSec = 300,
     [string]$Cdb = 'D:\TEMP\windbg\cdb.exe',
     [string]$Rc = 'C:\Program Files (x86)\Microsoft SDKs\Windows\v7.1A\Bin\RC.Exe'
@@ -16,7 +17,8 @@ param(
 # GridEX20 hits hundreds of those under On Error Resume Next.
 # -Interactive starts the form without /auto and without cdb, -ServerOnly skips the client cursor pass,
 # -Db2 loads test\test_db2.db instead of test\test_db1.db, -InvDocs the sales documents (frmInvDocs, table documents)
-# instead of the contragents, -Trace writes the provider trace to test\grid\gridtrace.log.
+# instead of the contragents, -Trace writes the provider trace to test\grid\gridtrace.log, -Db3 <file> adds <file>
+# as DB3 to the databases combo and loads it (e.g. -Db3 \\server\share\test_db1.db).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $root
@@ -42,10 +44,12 @@ if (-not $NoBuild) {
         exit 1
     }
 }
+$db3Arg = if ($Db3) { ' "/db3:' + $Db3 + '"' } else { '' }
 if ($Interactive) {
     $exeArgs = @()
     if ($Db2) { $exeArgs += '/db2' }
     if ($InvDocs) { $exeArgs += '/invdocs' }
+    if ($Db3) { $exeArgs += $db3Arg }
     if ($exeArgs) { Start-Process -FilePath $exe -ArgumentList $exeArgs } else { Start-Process -FilePath $exe }
     exit 0
 }
@@ -65,7 +69,7 @@ $traceLog = Join-Path $outDir 'gridtrace.log'
 if (Test-Path $traceLog) { Remove-Item $traceLog }
 # a process started under a debugger gets the slow debug heap otherwise
 $env:_NO_DEBUG_HEAP = '1'
-$proc = Start-Process -FilePath $Cdb -ArgumentList "-y `"$outDir;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`" /auto$(if ($ServerOnly) { ' /server' })$(if ($Db2) { ' /db2' })$(if ($InvDocs) { ' /invdocs' })$(if ($Trace) { ' /trace' })" -PassThru -WindowStyle Hidden
+$proc = Start-Process -FilePath $Cdb -ArgumentList "-y `"$outDir;srv*`" -logo `"$cdbLog`" -cf `"$script`" `"$exe`" /auto$(if ($ServerOnly) { ' /server' })$(if ($Db2) { ' /db2' })$(if ($InvDocs) { ' /invdocs' })$(if ($Trace) { ' /trace' })$db3Arg" -PassThru -WindowStyle Hidden
 $hung = -not $proc.WaitForExit($TimeoutSec * 1000)
 if ($hung) {
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
