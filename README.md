@@ -183,6 +183,7 @@ The `Properties` collections of ADO objects show the provider's OLE DB propertie
 | `Command Timeout` | 30 | `cn.CommandTimeout` in whole seconds, 0 for none. A statement still running past it is interrupted with "Query timeout expired" (`DB_E_ABORTLIMITREACHED`). It limits `Execute` and the snapshot of a scrolling recordset, not the reading of a forward-only one. An `ADODB.Command` has its own `CommandTimeout`, 30 by default |
 | `Text Column Size` | 0 | Report `TEXT` columns as `adVarWChar(n)` instead of memo fields |
 | `Journal Mode` | (file's own) | `WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY` or `OFF`, set on read/write connections |
+| `Page Size` | 4096, 8192 with `RC6 Compat` | Page size in bytes of a new database, a power of two from 512 to 65536. An existing file keeps its own. Not with `Password`, whose format sets it |
 | `Synchronous` | (SQLite's `FULL`) | `OFF`, `NORMAL`, `FULL` or `EXTRA` |
 | `Locking Mode` | (SQLite's `NORMAL`) | `NORMAL` or `EXCLUSIVE` |
 | `Foreign Keys` | (unchanged) | `True` turns foreign key checks on, `False` off. Without it SQLite's default (off) stays |
@@ -243,6 +244,8 @@ Recordsets follow RC6's `cRecordset` too:
 
 - a result column without a declared type, such as an expression, a `PRAGMA` column or a column of an untyped table, takes the type of its first value: a number, integer or real, is `adDouble` (SQLite stores both as numbers, and an integer would otherwise be the `Decimal` of `adBigInt`), and text is `adVarWChar(4000)` (or `Text Column Size`), so `Find`, `Filter` and `Sort` of client-side recordsets work on them. A later value that the column type cannot hold reads as `NULL`. Examples are text that is not a number in a number column, or a blob. Without a first value (`NULL` or no rows, as in `NULL AS Discount`) the column is `adVariant` and each value keeps its own type, so a `Double` set into it stays a `Double`. The cursor engine cannot find, filter or sort on `adVariant` columns;
 - every column can be written, expressions included, so a client-side recordset can change calculated columns. The cursor engine writes back only the columns of a base table.
+
+A new database gets RC6's page size of 8192 bytes instead of SQLite's 4096, unless `Page Size` says otherwise. Like RC6, the provider leaves the journal mode alone, so a new file is in `DELETE` mode.
 
 ### Differences and limits
 

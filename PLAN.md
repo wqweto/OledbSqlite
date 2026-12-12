@@ -29,7 +29,20 @@ Source: `C:\Work\Temp\TC6` (`src\sqlite3win32stubs.bas`, `src\sqlite3win32helper
 
 The wrappers are needed because VB6 calls a `Declare` through `DllFunctionCall` in the calling module, not through the module that declares it. With plain `Public Declare` stubs (until 2026-12-06) the replaced `sqlite3win32stubs.obj` was never used and every "static" build still loaded winsqlite3.dll. The cobj defines naked jumps `?stub_sqlite3_X@sqlite3win32stubs@@AAGXXZ`, so the module may only hold the stubs listed in VBSQLite's `sqlite3win32stubs.cpp` (`DECLFUNC`), otherwise LNK2001. A static build is checked by its loaded modules (no winsqlite3.dll): the string `winsqlite3` stays in VB's Declare table in both builds.
 
-`cobj\build.bat` builds the `.cobj` files from VBSQLite's source (`Lib`): the stubs with VC98, the helper with Visual C++ 2015 (v140) through `cobj\osq_sqlite3.c` (`/MD /Zl /GS- /arch:IA32`, `SQLITE_OMIT_SEH`, shims for CRT functions), so the VB6 linker links it against the VC98 MSVCRT. It runs twice as fast as a VC98 build. The build has `ENABLE_COLUMN_METADATA`, `THREADSAFE`, FTS3/4/5, RTREE, math functions, `OMIT_DEPRECATED` and `OMIT_AUTOINIT` (`SqliteOpen` calls `sqlite3_initialize`). It has every function we need: `column_table_name`, `column_origin_name`, `column_decltype16`, `table_column_metadata`, `soft_heap_limit64`, `changes64`, `last_insert_rowid`, `libversion_number`, `win32_set_directory16`.
+`cobj\build.bat` builds the `.cobj` files from VBSQLite's source (`Lib`): the stubs with VC98, the helper with Visual C++ 2015 (v140) through `cobj\osq_sqlite3.c` (`/MD /Zl /GS- /arch:IA32`, `SQLITE_OMIT_SEH`, shims for CRT functions), so the VB6 linker links it against the VC98 MSVCRT. It runs twice as fast as a VC98 build. The build has `ENABLE_COLUMN_METADATA`, `THREADSAFE`, FTS3/4/5, RTREE, math functions and `OMIT_DEPRECATED`. `OMIT_AUTOINIT` is out since 2026-12-09, so callers of the exported API need no `sqlite3_initialize` (`SqliteOpen` still calls it). It has every function we need: `column_table_name`, `column_origin_name`, `column_decltype16`, `table_column_metadata`, `soft_heap_limit64`, `changes64`, `last_insert_rowid`, `libversion_number`, `win32_set_directory16`.
+
+**The helper stays on VS2015 with `/arch:IA32` (decided 2026-12-10).** Compilers compared on the static SQLite alone (one DLL per compiler linked by VC98, i9-12900K, best of two passes, 83,758 rows × 56 text columns), ms:
+
+| | VC6 `/O2 /Og-` (VBSQLite's own) | VC6 `/O2` | VS2015 | VS2015 SSE2 | VS2026 (19.52) | VS2026 SSE | VS2026 SSE2 |
+|---|---|---|---|---|---|---|---|
+| FTS5 index build | 4173 | 3302 | **2020** | 2023 | 2024 | 2241 | 2283 |
+| FTS5 prefix queries (quick filter) | 31.7 | 26.8 | **13.0** | 12.5 | 12.0 | 11.9 | 12.1 |
+| FTS4 index build | 5143 | 4227 | **2723** | 2793 | 2775 | 3010 | 3082 |
+| Scan of all columns | 900 | 699 | **500** | 507 | 526 | 528 | 537 |
+| All FTS tests vs VS2015 (geometric mean) | 1.91× | 1.50× | **1.00×** | 1.00× | 0.99× | 1.04× | 1.06× |
+
+- VS2026 gains nothing (differences under 5% are noise) and makes the DLL 15% bigger. It works for XP on paper: one more CRT shim (`__ftoul2_legacy`), the same imports, subsystem 4.00, but it was not run on XP and Microsoft does not support XP with it.
+- SSE is no gain either. With VS2026 it slows the index build by 11–22%, most likely because of `cmov`, which comes with `/arch:SSE` already. XP itself requires no SSE (Pentium 233 MHz), and `/arch:SSE2`, the default of both compilers, needs more shims for the VC98 CRT.
 
 What follows for us:
 - **We copied** `sqlite3win32stubs.bas` (later with the wrappers above), `sqlite3win32helper.bas`, `replace_cobj.bat` and `cobj\`, and added the `[VBCompiler]` section to our `.vbp`. The `.cobj` files are now built by `cobj\build.bat`. The UTF-8 helpers (`ToUtf8Array`/`FromUtf8Array`) come from TC6's `mdGlobals.bas` or are rewritten. The `*16` (UTF-16) variants can be used for names and text to avoid conversions.
@@ -163,6 +176,7 @@ The whole string goes to the DSO as the provider string and is parsed by OLE DB 
 | `Busy Timeout` | 5 | seconds (a Double) → `sqlite3_busy_timeout` in ms |
 | `Text Column Size` | 0 | TEXT columns without a length as `adVarWChar(n)` |
 | `Journal Mode` | the file's own | `PRAGMA journal_mode` (`WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `OFF`) on read/write connections only. WAL is stored in the file: a commit does not wait for open readers, and they see their snapshot. Not the default, because it changes the user's file and does not work on network shares or read-only media |
+| `Page Size` | SQLite's 4096, 8192 with `RC6 Compat` | `PRAGMA page_size` before the first write of a new file (`page_count` 0, read/write), so `VACUUM` never changes an existing file. 512..65536, a power of two. Not with `Password`, the cipher format sets it. The default follows RC6, whose SQLite is built with `DEFAULT_PAGE_SIZE=8192` |
 | `Synchronous` | SQLite's `FULL` | `PRAGMA synchronous` (`OFF`, `NORMAL`, `FULL`, `EXTRA`) |
 | `Locking Mode` | SQLite's `NORMAL` | `PRAGMA locking_mode` (`NORMAL`, `EXCLUSIVE`) |
 | `Foreign Keys` | unchanged | tri-state as in Microsoft.Data.Sqlite: empty leaves `PRAGMA foreign_keys` alone |

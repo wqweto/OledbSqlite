@@ -57,6 +57,9 @@ Private Const STR_MODULE_NAME As String = "mdOsqProvider"
 '   Journal Mode    -- PRAGMA journal_mode set on read/write connections i.e. WAL,
 '                      DELETE, TRUNCATE, PERSIST, MEMORY or OFF (default none i.e.
 '                      the file keeps its mode, WAL stays set in the file)
+'   Page Size       -- PRAGMA page_size of a new (empty) file, a power of two
+'                      from 512 to 65536 (default SQLite's 4096, 8192 with RC6
+'                      Compat as in RC6), not with Password
 '   Synchronous     -- PRAGMA synchronous i.e. OFF, NORMAL, FULL or EXTRA
 '                      (default none i.e. SQLite's FULL)
 '   Locking Mode    -- PRAGMA locking_mode i.e. NORMAL or EXCLUSIVE (default none)

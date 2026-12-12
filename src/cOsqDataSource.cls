@@ -18,14 +18,15 @@ Attribute VB_Exposed = False
 '
 ' Initialize opens DBPROP_INIT_DATASOURCE with the options of the provider
 ' string (Mode, Cache Size, Temp Directory, Cursor Cache Rows, Busy Timeout,
-' Text Column Size, Journal Mode, Synchronous, Locking Mode, Foreign Keys,
-' DateTime Format, Binary GUID, Integer As BigInt) through SqliteOpen,
+' Text Column Size, Journal Mode, Page Size, Synchronous, Locking Mode,
+' Foreign Keys, DateTime Format, Binary GUID, Integer As BigInt) through SqliteOpen,
 ' which also registers the osq_sortkey, osq_guid and osq_guid_str
 ' functions. Mode=ReadWrite opens without SQLITE_OPEN_CREATE. The main
 ' page cache gets Cache Size MB and the on-disk temp store (view
 ' snapshots, temp FTS indexes) a fifth of it. Journal Mode applies to
-' read/write connections only, else the file keeps its mode; the other
-' PRAGMAs only when given. frValueFlags carries the value formats to
+' read/write connections only, else the file keeps its mode. Page Size
+' applies to a new (empty) file only, 8192 by default with RC6 Compat as in
+' RC6, not with Password whose format sets it; the other PRAGMAs only when given. frValueFlags carries the value formats to
 ' the rowsets, commands and views.
 ' hDB=<sqlite3*> shares an open connection instead (another cn's
 ' Database Handle property or a handle of the same SQLite library, any thread):
@@ -61,6 +62,7 @@ Private Const DEF_BUSY_TIMEOUT_MS       As Long = 5000
 Private Const STR_JOURNAL_MODES         As String = "|DELETE|TRUNCATE|PERSIST|MEMORY|WAL|OFF|"
 Private Const STR_SYNCHRONOUS_MODES     As String = "|OFF|NORMAL|FULL|EXTRA|"
 Private Const STR_LOCKING_MODES         As String = "|NORMAL|EXCLUSIVE|"
+Private Const DEF_RC6_PAGE_SIZE         As Long = 8192
 
 
 Private m_lHeaderPtr                As LongPtr
@@ -73,6 +75,7 @@ Private m_lCursorCacheRows          As Long
 Private m_lBusyTimeoutMs            As Long
 Private m_lTextColumnSize           As Long
 Private m_sJournalMode              As String
+Private m_lPageSize                 As Long
 Private m_sSynchronous              As String
 Private m_sLockingMode              As String
 Private m_sForeignKeys              As String
@@ -248,6 +251,12 @@ Friend Function frInitialize() As Long
     '--- temp tables, sorts and statement journals of an encrypted database stay off the disk
     If m_eEncryption <> ucsCfmNone Then
         SqliteExec m_hDb, "PRAGMA temp_store = MEMORY"
+    End If
+    '--- SQLite takes it until page 1 is written, which Journal Mode WAL does as well
+    If m_lPageSize > 0 And Not frIsReadOnly Then
+        If SqliteQueryValue(m_hDb, "PRAGMA page_count") = 0 Then
+            SqliteExec m_hDb, "PRAGMA page_size = " & m_lPageSize
+        End If
     End If
     '--- persistent in the file for WAL, a read-only connection keeps the mode of the file
     If LenB(m_sJournalMode) <> 0 And Not frIsReadOnly Then
@@ -535,6 +544,7 @@ Private Sub pvParseOptions(sText As String)
     m_eRegexpEngine = pvGetRegexpEngine(sText)
     m_sPassword = GetConnStrOption(sText, STR_PASSWORD_KEYS)
     m_eEncryption = pvGetEncryption(sText)
+    m_lPageSize = pvGetLongOption(sText, "pagesize", IIf(m_bRc6Compat And m_eEncryption = ucsCfmNone, DEF_RC6_PAGE_SIZE, 0))
     '--- the key is given when the file is opened, a shared handle is opened already
     If m_eEncryption <> ucsCfmNone And m_bSharedDb Then
         On Error GoTo 0
@@ -549,6 +559,17 @@ Private Sub pvParseOptions(sText As String)
     If m_bRc6Compat And m_bSharedDb Then
         On Error GoTo 0
         Err.Raise E_INVALIDARG, , "RC6 Compat cannot be used with hDB"
+    End If
+    '--- the cipher format has its own page size
+    If m_eEncryption <> ucsCfmNone And m_lPageSize <> 0 Then
+        On Error GoTo 0
+        Err.Raise E_INVALIDARG, , "Page Size cannot be used with Password"
+    End If
+    If m_lPageSize <> 0 Then
+        If m_lPageSize < 512 Or m_lPageSize > 65536 Or (m_lPageSize And (m_lPageSize - 1)) <> 0 Then
+            On Error GoTo 0
+            Err.Raise E_INVALIDARG, , "Invalid Page Size " & m_lPageSize & " (expected a power of two from 512 to 65536)"
+        End If
     End If
     If LenB(m_sJournalMode) <> 0 Then
         If InStr(STR_JOURNAL_MODES, "|" & m_sJournalMode & "|") = 0 Or InStr(m_sJournalMode, "|") > 0 Then

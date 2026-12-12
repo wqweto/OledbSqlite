@@ -30,7 +30,7 @@ Loop
 
 ## How they work
 
-- **Connection.** `cConnection` creates `OledbSqlite.Provider` with `CreateObject` and calls its `SqliteOpenConnection` with `RC6 Compat=True`. That option makes `NOCASE`, `LIKE`, `lower`/`upper`, the VB functions in SQL and untyped result columns behave as in RC6 (see "Connection string" in the [main README](../../README.md)). `OpenDB` opens an existing file (`Mode=ReadWrite`), and `CreateNewDB` creates it if it is missing (`Mode=ReadWriteCreate`). `Command Timeout=0` lets long statements run, as RC6 does.
+- **Connection.** `cConnection` creates `OledbSqlite.Provider` with `CreateObject` and calls its `SqliteOpenConnection` with `RC6 Compat=True`. That option makes `NOCASE`, `LIKE`, `lower`/`upper`, the VB functions in SQL and untyped result columns behave as in RC6 (see "Connection string" in the [main README](../../README.md)). `OpenDB` opens an existing file (`Mode=ReadWrite`), and `CreateNewDB` creates it if it is missing (`Mode=ReadWriteCreate`). `Command Timeout=0` lets long statements run, as RC6 does. The option also gives a new file RC6's page size of 8192 bytes.
 - **Transactions.** `BeginTrans` runs `BEGIN IMMEDIATE` and nests with a counter, so only the outermost `CommitTrans` commits. `RollbackTrans` at any level rolls back the whole transaction.
 - **Recordsets.** `OpenRecordset` opens a client-side static `ADODB.Recordset` and disconnects it, so the whole result is in memory, as with RC6. `Bookmark` is the absolute position. `FindFirst`/`FindNext` use ADO's `Find` and keep the position when nothing is found.
 - **NULL values.** `MapDbNullToEmpty` is True by default, as in RC6, so `NULL` reads as `Empty` in `cField.Value`, `OriginalValue` and `GetRows`, and an `Empty` written to a field is stored as `NULL`.

@@ -109,7 +109,7 @@ Public Function SqliteOpen(sFile As String, ByVal bReadOnly As Boolean, Optional
     Else
         lFlags = SQLITE_OPEN_READWRITE Or SQLITE_OPEN_CREATE
     End If
-    '--- the SQLite of the release DLL is built with SQLITE_OMIT_AUTOINIT, a no-op once initialized
+    '--- SQLite initializes itself on open, explicit so a failure has its own error, a no-op once initialized
     lResult = stub_sqlite3_initialize()
     If lResult <> SQLITE_OK Then
         On Error GoTo 0

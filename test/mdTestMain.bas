@@ -99,6 +99,7 @@ Public Sub Main()
     TestChapterValues
     TestGuidColumns
     TestJournalMode
+    TestPageSize
     TestDbHandle
     TestDropOnRelease
     TestRc6Compat
@@ -1887,6 +1888,38 @@ EH:
     TestError FUNC_NAME
 End Sub
 
+'--- Page Size of a new file, 8192 by default with RC6Compat as RC6 makes them, an existing file keeps its own
+Private Sub TestPageSize()
+    Const FUNC_NAME     As String = "TestPageSize"
+    Dim sFile           As String
+    Dim cn              As ADODB.Connection
+    Dim sError          As String
+
+    On Error GoTo EH
+    TestBegin FUNC_NAME
+    sFile = pvCreateDb("pagesize")
+    TraceLog "=== " & FUNC_NAME
+    AssertEqual "4096", pvMeasureNewPageSize(sFile, vbNullString), "default page_size"
+    AssertEqual "8192", pvMeasureNewPageSize(sFile, ";RC6Compat=True"), "RC6Compat page_size"
+    AssertEqual "4096", pvMeasureNewPageSize(sFile, ";RC6 Compat=True;Page Size=4096"), "RC6Compat with Page Size"
+    AssertEqual "16384", pvMeasureNewPageSize(sFile, ";page_size=16384"), "Page Size"
+    AssertEqual "8192|wal", pvMeasureNewPageSize(sFile, ";RC6Compat=True;Journal Mode=WAL", WithJournalMode:=True), "RC6Compat with WAL"
+    AssertEqual "4096", pvMeasureNewPageSize(sFile, ";RC6Compat=True;Password=secret"), "RC6Compat with Password"
+    '--- a file made with the default page size keeps it, VACUUM too
+    AssertEqual "4096", pvMeasureNewPageSize(sFile, vbNullString), "default page_size again"
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """;RC6Compat=True")
+    cn.Execute "VACUUM", , adExecuteNoRecords
+    AssertEqual "4096", pvQueryValue(cn, "PRAGMA page_size") & vbNullString, "existing file with RC6Compat"
+    cn.Close
+    sError = pvOpenError("Data Source=""" & sFile & """;Page Size=1000")
+    AssertTrue InStr(sError, "Page Size") > 0, "invalid Page Size: " & sError
+    sError = pvOpenError("Data Source=""" & sFile & """;Page Size=8192;Password=secret")
+    AssertTrue InStr(sError, "Page Size") > 0, "Page Size with Password: " & sError
+    Exit Sub
+EH:
+    TestError FUNC_NAME
+End Sub
+
 '--- hDB shares the sqlite3* of another connection or of other code, the last of our owners closes only ours
 Private Sub TestDbHandle()
     Const FUNC_NAME     As String = "TestDbHandle"
@@ -3321,6 +3354,22 @@ Private Function pvCreateDb(sName As String, Optional Sql As String) As String
         SqliteExec hDb, Sql
         SqliteClose hDb
     End If
+End Function
+
+'--- page_size of sFile made anew through a connection with sOptions and a first table, with journal_mode
+Private Function pvMeasureNewPageSize(sFile As String, sOptions As String, Optional ByVal WithJournalMode As Boolean) As String
+    Dim cn              As ADODB.Connection
+
+    pvDeleteFile sFile
+    pvDeleteFile sFile & "-wal"
+    pvDeleteFile sFile & "-shm"
+    Set cn = SqliteOpenConnection("Data Source=""" & sFile & """" & sOptions)
+    cn.Execute "CREATE TABLE t (v INTEGER)", , adExecuteNoRecords
+    pvMeasureNewPageSize = pvQueryValue(cn, "PRAGMA page_size") & vbNullString
+    If WithJournalMode Then
+        pvMeasureNewPageSize = pvMeasureNewPageSize & "|" & pvQueryValue(cn, "PRAGMA journal_mode")
+    End If
+    cn.Close
 End Function
 
 Private Function pvQueryDb(sFile As String, sSql As String) As String
