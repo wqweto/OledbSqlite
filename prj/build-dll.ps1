@@ -6,7 +6,7 @@ param(
 # SQLite linked in from cobj\*.cobj, whose directives export the sqlite3_* API as winsqlite3.dll does. VB6 /make skips the LinkBefore=replace_cobj.bat step of the
 # IDE linker add-in, so for the static one a background job swaps the objects of the sqlite3win32 modules with the
 # cobj ones as soon as VB writes them, before LINK runs. /make registers the DLL it builds, so the registration ends
-# up on the static one in bin\OledbSqlite.dll. Both are signed with bin\sign_OledbSqlite.bat unless -NoSign. Each gets
+# up on the static one in bin\OledbSqlite.dll. Both are unbound with unbind-dll.ps1 (Windows XP) and signed with bin\sign_OledbSqlite.bat unless -NoSign. Each gets
 # its PDB next to it (CodeViewDebugInfo in the vbp). The winsqlite one is made from a temporary copy of the vbp with its
 # own ExeName32, so its PDB gets its own name and the debug directory of the DLL points to it
 $ErrorActionPreference = 'Stop'
@@ -53,7 +53,9 @@ foreach ($file in $dll, $winsqliteDll) {
     Remove-Dll ([IO.Path]::ChangeExtension($file, '.pdb'))
 }
 #--- dynamic: winsqlite3.dll
-(Get-Content $vbp) -replace '^ExeName32=.*', ('ExeName32="{0}"' -f (Split-Path $winsqliteDll -Leaf)) | Set-Content $winsqliteVbp -Encoding Ascii
+$ansi = [Text.Encoding]::GetEncoding(1251)
+$text = [IO.File]::ReadAllText($vbp, $ansi) -replace '(?m)^ExeName32=[^\r\n]*', ('ExeName32="{0}"' -f (Split-Path $winsqliteDll -Leaf))
+[IO.File]::WriteAllText($winsqliteVbp, $text, $ansi)
 try {
     $built = Invoke-Make $winsqliteVbp $winsqliteDll
 }
@@ -101,6 +103,7 @@ if ($swapped.Count -ne 2) {
     exit 1
 }
 Write-Host "built $dll (cobj)"
+& (Join-Path $PSScriptRoot 'unbind-dll.ps1') $dll $winsqliteDll
 if (-not $NoSign) {
     cmd.exe /c "`"$signBat`""
     foreach ($file in $dll, $winsqliteDll) {
